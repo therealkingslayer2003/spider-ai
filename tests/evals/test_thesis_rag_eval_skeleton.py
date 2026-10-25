@@ -17,7 +17,12 @@ from app.domain.schemas.thesis_rag import (
     FilingResearchAnswer,
 )
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
-from evals.thesis_rag.dataset import DatasetLoader, EvalDatasetError, dataset_digest
+from evals.thesis_rag.dataset import (
+    DatasetLoader,
+    EvalDatasetError,
+    dataset_digest,
+    dataset_version,
+)
 from evals.thesis_rag.evaluation import (
     DeterministicChecks,
     RagasEvaluator,
@@ -95,7 +100,7 @@ def _source_document() -> SourceDocument:
 
 def _config(dataset_hash: str) -> RagEvalRunConfig:
     return RagEvalRunConfig(
-        dataset_version=f"MA-NVDA-AMZN-10-Q-{dataset_hash[:16]}",
+        dataset_version=dataset_version(dataset_hash),
         dataset_sha256=dataset_hash,
         corpus=CORPUS,
         top_k=1,
@@ -184,7 +189,7 @@ def test_dataset_loader_verifies_manifest_hash_and_source_scope(tmp_path) -> Non
     source = _source_document()
     digest = dataset_digest("thesis-rag-eval-v1", [source], [case])
     manifest = RagEvalDatasetManifest(
-        dataset_version=f"MA-NVDA-AMZN-10-Q-{digest[:16]}",
+        dataset_version=dataset_version(digest),
         content_sha256=digest,
         case_count=1,
         source_documents=[source],

@@ -1,0 +1,402 @@
+{
+  "anchors": {
+    "blackwell_driver": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Overview"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(237)"
+    },
+    "commitment_risk": {
+      "section_path": [
+        "Part II",
+        "Item 1A",
+        "Risk Factors"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(412)"
+    },
+    "compute_description": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 13. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(40) > div:nth-of-type(2)"
+    },
+    "demand_risk": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Overview"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(238)"
+    },
+    "export_risk": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Overview"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(253)"
+    },
+    "geography": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 13. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(45) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)"
+    },
+    "graphics_description": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 13. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(41) > div:nth-of-type(1)"
+    },
+    "income": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Condensed Consolidated Statements of Income"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(64) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > div:nth-of-type(61)"
+    },
+    "mdna_platforms": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Revenue by Market Platform"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(261) > table:nth-of-type(1)"
+    },
+    "mdna_results": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Results of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(259) > table:nth-of-type(1)"
+    },
+    "platforms": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 13. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(47) > ix:continuation:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1)"
+    },
+    "segments": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 13. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(42) > ix:continuation:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1)"
+    },
+    "supply_commitments": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 10. Commitments and Contingencies"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(26) > div:nth-of-type(1)"
+    }
+  },
+  "asset": "NVDA",
+  "cases": [
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_q2_total_revenue",
+      "evidence": [
+        {
+          "alternative_group": "nvda_q2_total_revenue",
+          "anchor": "income"
+        },
+        {
+          "alternative_group": "nvda_q2_total_revenue",
+          "anchor": "mdna_results"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was NVIDIA revenue for the three months ended July 26, 2026?",
+      "reference_answer": "$96,221 million.",
+      "required_facts": [
+        "Q2 FY2027 revenue was $96,221 million, not six-month $177,837 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion",
+        "alternative_evidence"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_q2_data_center",
+      "evidence": [
+        {
+          "alternative_group": "nvda_q2_data_center",
+          "anchor": "platforms"
+        },
+        {
+          "alternative_group": "nvda_q2_data_center",
+          "anchor": "mdna_platforms"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was NVIDIA Data Center revenue for the three months ended July 26, 2026 versus the year-earlier quarter?",
+      "reference_answer": "$89,023 million versus $41,096 million.",
+      "required_facts": [
+        "Data Center platform revenue: $89,023 million for July 26, 2026 quarter versus $41,096 million for July 27, 2025 quarter."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "metric_confusion",
+        "alternative_evidence"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_h1_revenue",
+      "evidence": [
+        {
+          "anchor": "income"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was NVIDIA revenue for the six months ended July 26, 2026?",
+      "reference_answer": "$177,837 million.",
+      "required_facts": [
+        "Six-month FY2027 revenue was $177,837 million, not the quarterly $96,221 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_q2_segment_income",
+      "evidence": [
+        {
+          "anchor": "segments"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "For Q2 FY2027, what were NVIDIA's Compute & Networking and Graphics segment operating incomes?",
+      "reference_answer": "Compute & Networking: $62,696 million; Graphics: $3,899 million.",
+      "required_facts": [
+        "Three months ended July 26, 2026 segment operating income: Compute & Networking $62,696 million; Graphics $3,899 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "numeric",
+        "segment_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_q2_china_revenue",
+      "evidence": [
+        {
+          "anchor": "geography"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "How much Q2 FY2027 NVIDIA revenue was attributed to customers headquartered in China including Hong Kong?",
+      "reference_answer": "$7,880 million.",
+      "required_facts": [
+        "Three months ended July 26, 2026, China including Hong Kong customer-headquarters revenue was $7,880 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "geographic_scope"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe relative business importance from cited segment and revenue amounts without inventing a forecast."
+      ],
+      "case_id": "nvda_business_overview",
+      "evidence": [
+        {
+          "anchor": "compute_description"
+        },
+        {
+          "anchor": "graphics_description"
+        },
+        {
+          "anchor": "platforms"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What do NVIDIA's two operating segments contain, and which market platform dominated Q2 FY2027 revenue?",
+      "reference_answer": "Compute & Networking covers Data Center AI and networking plus automotive platforms; Graphics covers gaming/PC and workstation GPUs. Data Center was the largest disclosed market platform at $89,023 million of $96,221 million total Q2 revenue.",
+      "required_facts": [
+        "Compute & Networking includes Data Center/AI/networking and automotive.",
+        "Graphics includes GeForce gaming/PC and RTX workstation GPUs.",
+        "Data Center Q2 revenue $89,023 million versus total $96,221 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "business_structure",
+        "multi_passage"
+      ],
+      "task": "asset_overview"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe a disclosed opportunity as a potential catalyst, without treating a future benefit as realized."
+      ],
+      "case_id": "nvda_supply_catalyst",
+      "evidence": [
+        {
+          "anchor": "blackwell_driver"
+        },
+        {
+          "anchor": "supply_commitments"
+        },
+        {
+          "anchor": "demand_risk"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What disclosed product demand and supply actions could support NVIDIA's Data Center growth, and what uncertainty accompanies them?",
+      "reference_answer": "The filing says Q2 growth was driven by Data Center AI products and that Blackwell was most system shipments. It increased supply commitments from $119 billion last quarter to $279 billion at July 26, 2026 to secure components for future demand; demand forecasts and supply constraints could still create volatility.",
+      "required_facts": [
+        "Q2 and first-half revenue growth was driven by Data Center accelerated computing/AI, with Blackwell the majority of system shipments.",
+        "Supply commitments rose from $119 billion last quarter to $279 billion at July 26, 2026.",
+        "Demand estimates and supply constraints may create volatility."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "catalyst",
+        "multi_passage",
+        "uncertainty"
+      ],
+      "task": "current_catalysts"
+    },
+    {
+      "acceptable_interpretations": [
+        "May explain how the disclosed exposure could affect future results, without assigning an unsupported probability or loss amount."
+      ],
+      "case_id": "nvda_export_commitment_risk",
+      "evidence": [
+        {
+          "anchor": "export_risk"
+        },
+        {
+          "anchor": "commitment_risk"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What China export and long-term commitment risks did NVIDIA identify?",
+      "reference_answer": "U.S. H200 licenses permitted limited shipments to specific China customers, but PRC restrictions constrained sales; the company recorded a $0.4 billion H200 inventory/purchase-obligation charge in the first half. Large supply, cloud and data-center commitments require years of payments and could be hard to reduce if demand differs.",
+      "required_facts": [
+        "H200 China sales remained restricted despite limited U.S. licenses, and the first-half charge was $0.4 billion.",
+        "Multi-year supply/cloud/data-center commitments may be difficult to reduce if demand differs."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "risk",
+        "multi_passage"
+      ],
+      "task": "risks"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_q2_gross_margin",
+      "evidence": [
+        {
+          "anchor": "mdna_results"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was NVIDIA's gross margin in Q2 FY2027 versus the year-earlier quarter?",
+      "reference_answer": "75.0% versus 72.4%.",
+      "required_facts": [
+        "Quarter ended July 26, 2026 gross margin 75.0%; quarter ended July 27, 2025 72.4%."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "nvda_future_q3_revenue",
+      "evidence": [
+        {
+          "anchor": "income"
+        }
+      ],
+      "evidence_limitation": "Actual results for the requested later quarter are outside this selected filing and as_of date.",
+      "expected_status": "insufficient_evidence",
+      "metric_exclusions": {
+        "hit_at_k": "No positive answer passage exists in the permitted corpus.",
+        "mrr": "No positive answer passage exists in the permitted corpus.",
+        "ragas_context_precision": "No positive reference passage exists for a future-period answer.",
+        "ragas_context_recall": "No positive reference passage exists for a future-period answer."
+      },
+      "question": "What was NVIDIA's actual total revenue for Q3 FY2027?",
+      "reference_answer": "The selected Q2 FY2027 Form 10-Q does not report actual Q3 FY2027 total revenue.",
+      "required_facts": [],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "unanswerable",
+        "future_period"
+      ],
+      "task": "answer"
+    }
+  ],
+  "default_as_of": "2026-08-27T00:00:00+00:00",
+  "local_filename": "nvda-20260726.html",
+  "source": {
+    "accession_number": "0001045810-26-000075",
+    "content_sha256": "9866e978ef83afad5d9f60b40be37f434941face3d1b71ab59c02cedabc58fa4",
+    "filename": "nvda-20260726.htm",
+    "published_at": "2026-08-26T20:36:00Z"
+  }
+}

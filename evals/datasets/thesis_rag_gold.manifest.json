@@ -1,0 +1,42 @@
+{
+  "case_count": 30,
+  "content_sha256": "43e79c94638bc12cdfdc3cbaf24ba06ef831e205dc7c6259127125378d682ce7",
+  "dataset_version": "THESIS-RAG-GOLD-43e79c94638bc12c",
+  "hash_algorithm": "sha256-canonical-json-v1",
+  "schema_version": "thesis-rag-eval-v1",
+  "source_documents": [
+    {
+      "accession_number": "0001018724-26-000026",
+      "content_sha256": "39a7bbabb1c21b489404be65449bd83320b30099ee2f9fdfa1957d0db5ea26e7",
+      "document_id": "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586",
+      "filename": "amzn-20260630.htm",
+      "form": "10-Q",
+      "issuer_cik": "0001018724",
+      "published_at": "2026-07-30T22:11:13Z",
+      "report_period_end": "2026-06-30",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000026/amzn-20260630.htm"
+    },
+    {
+      "accession_number": "0001141391-26-000083",
+      "content_sha256": "c961b20f1f5cf573bfff9e3c07d3c7cec712cc1b5523d464122fa666d509d7f7",
+      "document_id": "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb",
+      "filename": "ma-20260630.htm",
+      "form": "10-Q",
+      "issuer_cik": "0001141391",
+      "published_at": "2026-07-30T14:28:40Z",
+      "report_period_end": "2026-06-30",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1141391/000114139126000083/ma-20260630.htm"
+    },
+    {
+      "accession_number": "0001045810-26-000075",
+      "content_sha256": "9866e978ef83afad5d9f60b40be37f434941face3d1b71ab59c02cedabc58fa4",
+      "document_id": "sec-doc-d77b2c042ad6b1f148319b1bda366baaf4e20f0b80a202487c48a0866abe291b",
+      "filename": "nvda-20260726.htm",
+      "form": "10-Q",
+      "issuer_cik": "0001045810",
+      "published_at": "2026-08-26T20:36:00Z",
+      "report_period_end": "2026-07-26",
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000075/nvda-20260726.htm"
+    }
+  ]
+}

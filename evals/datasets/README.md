@@ -1,5 +1,9 @@
 # Stock Snapshot v1 Dataset
 
+For the separate Thesis RAG dataset, see
+[`thesis_rag_gold_review.md`](thesis_rag_gold_review.md) and
+[`evals/thesis_rag/README.md`](../thesis_rag/README.md).
+
 `stock_snapshot_v1.jsonl` is a versioned synthetic seed dataset for the
 production Stock Asset Snapshot workflow. Each line is one independently
 validated `StockSnapshotEvalCase`.

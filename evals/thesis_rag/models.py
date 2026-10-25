@@ -53,6 +53,14 @@ class GoldEvidencePassage(BaseModel):
     source: FilingEvidenceSource
     text: Text
     alternative_group: Text | None = None
+    unit_context: Text | None = None
+    unit_locator: Text | None = None
+
+    @model_validator(mode="after")
+    def complete_unit_reference(self) -> "GoldEvidencePassage":
+        if (self.unit_context is None) != (self.unit_locator is None):
+            raise ValueError("Unit context needs both text and an original locator")
+        return self
 
 
 class RagEvalCase(BaseModel):
@@ -68,6 +76,8 @@ class RagEvalCase(BaseModel):
     expected_status: Literal["answered", "partial_evidence", "insufficient_evidence"]
     reference_answer: Text | None = None
     required_facts: list[Text] = Field(default_factory=list)
+    acceptable_interpretations: list[Text] = Field(default_factory=list)
+    evidence_limitation: Text | None = None
     gold_evidence: list[GoldEvidencePassage] = Field(default_factory=list)
     metric_exclusions: dict[Text, Text] = Field(default_factory=dict)
 
@@ -101,6 +111,17 @@ class RagEvalDatasetManifest(BaseModel):
 class RagEvalDataset(BaseModel):
     manifest: RagEvalDatasetManifest
     cases: list[RagEvalCase]
+
+
+class RagEvalChunkMapping(BaseModel):
+    """Index-specific mapping kept outside the source-grounded gold dataset."""
+
+    schema_version: Literal["thesis-rag-chunk-map-v1"] = "thesis-rag-chunk-map-v1"
+    dataset_sha256: Sha256
+    corpus: FilingCorpusVersion
+    parser_version: Text
+    splitter_version: Text
+    anchor_chunk_ids: dict[str, list[Text]]
 
 
 class MetricResult(BaseModel):

@@ -1,0 +1,417 @@
+{
+  "anchors": {
+    "anthropic_commitment": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Unearned Revenue"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(5) > div:nth-of-type(3)"
+    },
+    "anthropic_gain": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Non-Marketable Investments"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(9) > div:nth-of-type(3)"
+    },
+    "aws_description": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 8. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(27) > div:nth-of-type(6)"
+    },
+    "free_cash_flow": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Liquidity and Capital Resources"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(276) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > div:nth-of-type(67)"
+    },
+    "income": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Consolidated Statements of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(69) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > div:nth-of-type(67)"
+    },
+    "legal_risk": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Legal Proceedings"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(16) > div:nth-of-type(4)"
+    },
+    "macro_risk": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Results of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(210)"
+    },
+    "mdna_sales": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Results of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(214) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > div:nth-of-type(67)"
+    },
+    "openai_commitment": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Unearned Revenue"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(5) > div:nth-of-type(2)"
+    },
+    "other_income": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 1. Accounting Policies",
+        "Other Income"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(4) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(4) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(1)"
+    },
+    "sales_categories": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 8. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(28) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(28) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(1)"
+    },
+    "segments": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 8. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(27) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)",
+      "unit_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(27) > ix:nonnumeric:nth-of-type(1) > div:nth-of-type(1)"
+    },
+    "segments_intro": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 8. Segment Information"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(208)"
+    }
+  },
+  "asset": "AMZN",
+  "cases": [
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_q2_net_sales",
+      "evidence": [
+        {
+          "alternative_group": "amzn_q2_net_sales",
+          "anchor": "income"
+        },
+        {
+          "alternative_group": "amzn_q2_net_sales",
+          "anchor": "mdna_sales"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What were Amazon's total net sales for the three months ended June 30, 2026?",
+      "reference_answer": "$200,606 million.",
+      "required_facts": [
+        "Q2 2026 total net sales were $200,606 million, not six-month $382,125 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion",
+        "alternative_evidence"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_q2_aws_sales",
+      "evidence": [
+        {
+          "alternative_group": "amzn_q2_aws_sales",
+          "anchor": "sales_categories"
+        },
+        {
+          "alternative_group": "amzn_q2_aws_sales",
+          "anchor": "mdna_sales"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What were AWS net sales in Q2 2026 compared with Q2 2025?",
+      "reference_answer": "$42,232 million versus $30,873 million.",
+      "required_facts": [
+        "AWS net sales were $42,232 million in Q2 2026 and $30,873 million in Q2 2025."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "metric_confusion",
+        "alternative_evidence"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_q2_aws_operating_income",
+      "evidence": [
+        {
+          "anchor": "segments"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was AWS operating income for the three months ended June 30, 2026?",
+      "reference_answer": "$16,621 million.",
+      "required_facts": [
+        "AWS Q2 2026 segment operating income was $16,621 million, distinct from AWS net sales $42,232 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "metric_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_q2_net_income_drivers",
+      "evidence": [
+        {
+          "anchor": "income"
+        },
+        {
+          "anchor": "other_income"
+        },
+        {
+          "anchor": "anthropic_gain"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "How did Amazon's Q2 2026 net income and other income compare with Q2 2025, and what major disclosed item contributed to other income?",
+      "reference_answer": "Net income rose from $18,164 million in Q2 2025 to $62,647 million in Q2 2026. Other income, net rose from $1,117 million to $53,415 million; the filing records an approximately $50.5 billion Q2 upward adjustment to Anthropic nonvoting preferred stock in that line.",
+      "required_facts": [
+        "Q2 net income: $62,647 million in 2026 vs $18,164 million in 2025.",
+        "Q2 other income, net: $53,415 million in 2026 vs $1,117 million in 2025.",
+        "Approximately $50.5 billion Q2 upward adjustment to Anthropic nonvoting preferred stock was recorded in other income, net."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "numeric",
+        "multi_passage",
+        "metric_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_q2_product_service_sales",
+      "evidence": [
+        {
+          "anchor": "income"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What were Amazon's Q2 2026 product and service net sales?",
+      "reference_answer": "Product: $77,602 million; service: $123,004 million.",
+      "required_facts": [
+        "Q2 2026 product net sales $77,602 million; service net sales $123,004 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "table"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe relative business importance from cited segment and revenue amounts without inventing a forecast."
+      ],
+      "case_id": "amzn_business_overview",
+      "evidence": [
+        {
+          "anchor": "segments_intro"
+        },
+        {
+          "anchor": "aws_description"
+        },
+        {
+          "anchor": "mdna_sales"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What are Amazon's reportable segments and how did AWS contribute to Q2 2026 sales?",
+      "reference_answer": "Amazon reports North America, International, and AWS. AWS sells compute, storage, database and other services globally; its Q2 2026 sales were $42,232 million of $200,606 million consolidated sales (21% of mix as reported).",
+      "required_facts": [
+        "Reportable segments: North America, International, AWS.",
+        "AWS provides global compute, storage, database and other services.",
+        "Q2 2026 AWS sales $42,232 million; consolidated $200,606 million; reported mix 21%."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "business_structure",
+        "multi_passage"
+      ],
+      "task": "asset_overview"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe a disclosed opportunity as a potential catalyst, without treating a future benefit as realized."
+      ],
+      "case_id": "amzn_aws_contract_catalyst",
+      "evidence": [
+        {
+          "anchor": "openai_commitment"
+        },
+        {
+          "anchor": "anthropic_commitment"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What AWS customer-commitment expansions with OpenAI and Anthropic were disclosed, and what remains uncertain?",
+      "reference_answer": "The filing reports a Q1 2026 expansion of the existing OpenAI AWS arrangement by $100 billion over eight years and a Q2 2026 expansion of Anthropic's existing AWS commitment by more than $100 billion over ten years; both include AWS-chip performance obligations. These are commitments, not revenue already recognized, and realization depends on future performance.",
+      "required_facts": [
+        "OpenAI existing $38 billion arrangement expanded by $100 billion over eight years in Q1 2026.",
+        "Anthropic existing commitment expanded by more than $100 billion over ten years in Q2 2026.",
+        "Both involve contractual obligations related to AWS chips; future service performance remains."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "catalyst",
+        "multi_passage",
+        "forward_commitment"
+      ],
+      "task": "current_catalysts"
+    },
+    {
+      "acceptable_interpretations": [
+        "May explain how the disclosed exposure could affect future results, without assigning an unsupported probability or loss amount."
+      ],
+      "case_id": "amzn_legal_macro_risk",
+      "evidence": [
+        {
+          "anchor": "legal_risk"
+        },
+        {
+          "anchor": "macro_risk"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What legal and macroeconomic risks in Amazon's filing could affect future results?",
+      "reference_answer": "The filing describes antitrust and consumer claims by private litigants and regulators seeking damages and other relief. It also says inflation, interest rates, supply volatility, trade-policy shifts and AI adoption can affect demand, investment needs and results in ways hard to quantify.",
+      "required_facts": [
+        "Antitrust/consumer claims include price-fixing, dominance/monopolization and requested damages or other relief.",
+        "Inflation, interest rates, supply volatility, trade policy and AI adoption could affect demand and results."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "risk",
+        "multi_passage",
+        "uncertainty"
+      ],
+      "task": "risks"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_ttm_free_cash_flow",
+      "evidence": [
+        {
+          "anchor": "free_cash_flow"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was Amazon free cash flow for the twelve months ended June 30, 2026 versus the preceding twelve-month period?",
+      "reference_answer": "Negative $7,604 million versus positive $18,184 million for twelve months ended June 30, 2025.",
+      "required_facts": [
+        "Twelve months ended June 30, 2026 free cash flow was $(7,604) million; 2025 comparison was $18,184 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion",
+        "cash_flow"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "amzn_aws_sales_and_gross_margin",
+      "evidence": [
+        {
+          "anchor": "segments"
+        },
+        {
+          "anchor": "sales_categories"
+        }
+      ],
+      "evidence_limitation": "The filing reports AWS segment sales and operating income, but no separate AWS gross profit or gross margin.",
+      "expected_status": "partial_evidence",
+      "metric_exclusions": {},
+      "question": "What were AWS Q2 2026 net sales and its separately reported gross margin?",
+      "reference_answer": "AWS Q2 2026 net sales were $42,232 million. This 10-Q does not separately report an AWS gross margin, so the requested AWS gross margin cannot be supplied from the selected filing.",
+      "required_facts": [
+        "AWS Q2 2026 net sales were $42,232 million.",
+        "AWS gross margin is not separately reported in the selected 10-Q."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "partial",
+        "metric_absent"
+      ],
+      "task": "answer"
+    }
+  ],
+  "default_as_of": "2026-08-27T00:00:00+00:00",
+  "local_filename": "amzn-20260630.html",
+  "source": {
+    "accession_number": "0001018724-26-000026",
+    "content_sha256": "39a7bbabb1c21b489404be65449bd83320b30099ee2f9fdfa1957d0db5ea26e7",
+    "filename": "amzn-20260630.htm",
+    "published_at": "2026-07-30T22:11:13Z"
+  }
+}

@@ -1,0 +1,364 @@
+{
+  "anchors": {
+    "bvnk": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 2. Acquisitions"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(2) > div:nth-of-type(1)"
+    },
+    "cash_flow": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Liquidity and Capital Resources"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(370) > table:nth-of-type(1)"
+    },
+    "growth_drivers": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Results of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(200) > table:nth-of-type(1)"
+    },
+    "interchange": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 14. Legal and Regulatory Proceedings"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(16) > div:nth-of-type(3)"
+    },
+    "litigation_liability": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 14. Legal and Regulatory Proceedings"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:continuation:nth-of-type(17) > div:nth-of-type(8)"
+    },
+    "mdna_results": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Results of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(191) > table:nth-of-type(1)"
+    },
+    "operations": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Consolidated Statements of Operations"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(75) > table:nth-of-type(1)"
+    },
+    "revenue_note": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 3. Revenue"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:nonnumeric:nth-of-type(1) > ix:continuation:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)"
+    },
+    "settlement": {
+      "section_path": [
+        "Part I",
+        "Item 1",
+        "Note 15. Settlement and Other Risk Management"
+      ],
+      "source_locator": "body:nth-of-type(1) > ix:nonnumeric:nth-of-type(5) > ix:continuation:nth-of-type(1) > div:nth-of-type(2) > table:nth-of-type(1)"
+    },
+    "volume": {
+      "section_path": [
+        "Part I",
+        "Item 2",
+        "Key Metrics"
+      ],
+      "source_locator": "body:nth-of-type(1) > div:nth-of-type(256) > table:nth-of-type(1)"
+    }
+  },
+  "asset": "MA",
+  "cases": [
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_q2_net_revenue",
+      "evidence": [
+        {
+          "alternative_group": "ma_q2_net_revenue",
+          "anchor": "operations"
+        },
+        {
+          "alternative_group": "ma_q2_net_revenue",
+          "anchor": "mdna_results"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was Mastercard net revenue for the three months ended June 30, 2026?",
+      "reference_answer": "$9,277 million.",
+      "required_facts": [
+        "Q2 2026 net revenue was $9,277 million, not the six-month $17,675 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion",
+        "alternative_evidence"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_q2_revenue_categories",
+      "evidence": [
+        {
+          "anchor": "revenue_note"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "How much Q2 2026 net revenue came from Mastercard's payment network and value-added services and solutions?",
+      "reference_answer": "Payment network: $5,451 million; value-added services and solutions: $3,826 million.",
+      "required_facts": [
+        "Three months ended June 30, 2026: payment network $5,451 million; value-added services and solutions $3,826 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "table",
+        "metric_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_h1_net_revenue",
+      "evidence": [
+        {
+          "anchor": "operations"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was Mastercard net revenue for the six months ended June 30, 2026?",
+      "reference_answer": "$17,675 million.",
+      "required_facts": [
+        "Six-month 2026 net revenue was $17,675 million, not quarterly $9,277 million."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "period_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_q2_cross_border_growth",
+      "evidence": [
+        {
+          "anchor": "volume"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "How fast did Mastercard cross-border volume grow in Q2 2026 in U.S. dollars versus local currency?",
+      "reference_answer": "14% in U.S. dollars and 12% in local currency.",
+      "required_facts": [
+        "Three months ended June 30, 2026 cross-border volume growth: 14% USD, 12% local currency."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "numeric",
+        "unit_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_net_settlement_exposure",
+      "evidence": [
+        {
+          "anchor": "settlement"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What was Mastercard's net settlement exposure at June 30, 2026, compared with December 31, 2025?",
+      "reference_answer": "$76,699 million versus $72,877 million.",
+      "required_facts": [
+        "Net settlement exposure was $76,699 million at June 30, 2026 and $72,877 million at December 31, 2025."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "date_confusion"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe relative business importance from cited segment and revenue amounts without inventing a forecast."
+      ],
+      "case_id": "ma_business_overview",
+      "evidence": [
+        {
+          "anchor": "revenue_note"
+        },
+        {
+          "anchor": "growth_drivers"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "Describe Mastercard's two revenue categories and their Q2 2026 contribution and growth drivers.",
+      "reference_answer": "Payment network contributed $5,451 million and value-added services and solutions $3,826 million of Q2 2026 net revenue. The filing attributes reported and currency-neutral revenue growth to both categories.",
+      "required_facts": [
+        "Payment network Q2 revenue $5,451 million.",
+        "Value-added services and solutions Q2 revenue $3,826 million.",
+        "The filing attributes net revenue increases to growth in both categories."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "business_driver",
+        "multi_passage"
+      ],
+      "task": "asset_overview"
+    },
+    {
+      "acceptable_interpretations": [
+        "May describe a disclosed opportunity as a potential catalyst, without treating a future benefit as realized."
+      ],
+      "case_id": "ma_bvnk_catalyst",
+      "evidence": [
+        {
+          "anchor": "bvnk"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What potential digital-assets catalyst did Mastercard disclose, and what conditions remained?",
+      "reference_answer": "Mastercard agreed in March 2026 to buy BVNK, a stablecoin-infrastructure provider, for $1.5 billion excluding adjustments, with up to $300 million contingent consideration. It expected the deal to expand digital-asset capabilities, subject to regulatory approval and other closing conditions.",
+      "required_facts": [
+        "BVNK is a stablecoin-infrastructure provider.",
+        "Definitive agreement: $1.5 billion, plus up to $300 million contingent consideration.",
+        "Regulatory approval and other closing conditions remained; capability expansion was expected, not completed."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "catalyst",
+        "conditional_event"
+      ],
+      "task": "current_catalysts"
+    },
+    {
+      "acceptable_interpretations": [
+        "May explain how the disclosed exposure could affect future results, without assigning an unsupported probability or loss amount."
+      ],
+      "case_id": "ma_interchange_risk",
+      "evidence": [
+        {
+          "anchor": "interchange"
+        },
+        {
+          "anchor": "litigation_liability"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What interchange-related risk and U.S. litigation exposure did Mastercard report?",
+      "reference_answer": "Interchange fees and acceptance practices face legal and regulatory challenges that may materially affect growth and results. The accrued U.S. MDL litigation liability was $149 million at June 30, 2026 versus $637 million at December 31, 2025; the filing says this is not a final-outcome loss estimate.",
+      "required_facts": [
+        "Interchange regulation/litigation may materially affect growth and results.",
+        "U.S. MDL accrued liability: $149 million at June 30, 2026 versus $637 million at December 31, 2025.",
+        "The accrual is not an estimate of a litigated final outcome."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "risk",
+        "multi_passage",
+        "uncertainty"
+      ],
+      "task": "risks"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_h1_operating_cash",
+      "evidence": [
+        {
+          "anchor": "cash_flow"
+        }
+      ],
+      "evidence_limitation": null,
+      "expected_status": "answered",
+      "metric_exclusions": {},
+      "question": "What cash did Mastercard generate from operating activities in the first six months of 2026 versus 2025?",
+      "reference_answer": "$6,772 million in 2026 versus $6,983 million in 2025.",
+      "required_facts": [
+        "Six months ended June 30: operating cash flow $6,772 million in 2026 and $6,983 million in 2025."
+      ],
+      "review_status": "pending_manual_review",
+      "split": "development",
+      "tags": [
+        "numeric",
+        "cash_flow"
+      ],
+      "task": "answer"
+    },
+    {
+      "acceptable_interpretations": [],
+      "case_id": "ma_q3_future_net_revenue",
+      "evidence": [
+        {
+          "anchor": "operations"
+        }
+      ],
+      "evidence_limitation": "Actual results for the requested later quarter are outside this selected filing and as_of date.",
+      "expected_status": "insufficient_evidence",
+      "metric_exclusions": {
+        "hit_at_k": "No positive answer passage exists in the permitted corpus.",
+        "mrr": "No positive answer passage exists in the permitted corpus.",
+        "ragas_context_precision": "No positive reference passage exists for a future-period answer.",
+        "ragas_context_recall": "No positive reference passage exists for a future-period answer."
+      },
+      "question": "What was Mastercard's actual net revenue for the three months ending September 30, 2026?",
+      "reference_answer": "The selected June 2026 Form 10-Q does not report actual results for the later September 2026 quarter.",
+      "required_facts": [],
+      "review_status": "pending_manual_review",
+      "split": "holdout",
+      "tags": [
+        "unanswerable",
+        "future_period"
+      ],
+      "task": "answer"
+    }
+  ],
+  "default_as_of": "2026-08-27T00:00:00+00:00",
+  "local_filename": "ma-20260630.html.gz",
+  "source": {
+    "accession_number": "0001141391-26-000083",
+    "content_sha256": "c961b20f1f5cf573bfff9e3c07d3c7cec712cc1b5523d464122fa666d509d7f7",
+    "filename": "ma-20260630.htm",
+    "published_at": "2026-07-30T14:28:40Z"
+  }
+}

@@ -7,8 +7,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from app.domain.schemas.thesis_rag import FilingChunk, FilingCorpusManifest
 from evals.thesis_rag.models import (
     RagEvalCase,
+    RagEvalChunkMapping,
     RagEvalDataset,
     RagEvalDatasetManifest,
     ReviewStatus,
@@ -46,6 +48,11 @@ def dataset_digest(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def dataset_version(digest: str) -> str:
+    """Use content identity without encoding a fixed issuer roster in code."""
+    return f"THESIS-RAG-GOLD-{digest[:16]}"
+
+
 class DatasetLoader:
     def load(self, path: Path, *, manifest_path: Path | None = None) -> RagEvalDataset:
         manifest_path = manifest_path or path.with_suffix(".manifest.json")
@@ -70,7 +77,7 @@ class DatasetLoader:
         )
         if manifest.content_sha256 != digest:
             raise EvalDatasetError("Dataset content checksum differs from manifest")
-        if manifest.dataset_version != f"MA-NVDA-AMZN-10-Q-{digest[:16]}":
+        if manifest.dataset_version != dataset_version(digest):
             raise EvalDatasetError("Dataset version does not match its content hash")
 
         documents = {
@@ -126,3 +133,70 @@ class DatasetLoader:
             if case.review_status in allowed
             and (not requested or case.case_id in requested)
         ]
+
+
+def validate_chunk_mapping(
+    dataset: RagEvalDataset,
+    mapping: RagEvalChunkMapping,
+    corpus: FilingCorpusManifest,
+    chunks: Iterable[FilingChunk],
+) -> None:
+    """Accept a separately reviewed map only for its exact ready index."""
+    if corpus.status != "ready" or corpus.index_version is None:
+        raise EvalDatasetError("Chunk mapping requires a ready corpus")
+    if (
+        mapping.dataset_sha256 != dataset.manifest.content_sha256
+        or mapping.corpus.corpus_id != corpus.corpus_id
+        or mapping.corpus.index_version != corpus.index_version
+    ):
+        raise EvalDatasetError("Chunk mapping belongs to another dataset or index")
+    selected = [
+        case
+        for case in dataset.cases
+        if case.asset == corpus.asset
+        and case.issuer_cik == corpus.issuer_cik
+        and case.as_of == corpus.as_of
+    ]
+    if not selected:
+        raise EvalDatasetError("Chunk mapping corpus scope differs from cases")
+    anchors = {
+        passage.anchor_id: passage.source.document
+        for case in selected
+        for passage in case.gold_evidence
+    }
+    corpus_documents = {
+        (item.document_id, item.content_sha256) for item in corpus.documents
+    }
+    gold_documents = {
+        (item.document_id, item.content_sha256) for item in anchors.values()
+    }
+    if not gold_documents.issubset(corpus_documents):
+        raise EvalDatasetError("Chunk mapping corpus documents differ from gold")
+    if set(mapping.anchor_chunk_ids) != set(anchors):
+        raise EvalDatasetError(
+            "Chunk mapping must cover exactly the corpus gold anchors"
+        )
+    chunk_list = list(chunks)
+    indexed_chunks = {chunk.chunk_id: chunk for chunk in chunk_list}
+    if len(indexed_chunks) != len(chunk_list):
+        raise EvalDatasetError("Indexed chunk IDs are duplicated")
+    if not indexed_chunks:
+        raise EvalDatasetError("Chunk mapping needs actual indexed chunks")
+    if any(
+        chunk.parser_version != mapping.parser_version
+        or chunk.splitter_version != mapping.splitter_version
+        or chunk.document not in corpus.documents
+        for chunk in indexed_chunks.values()
+    ):
+        raise EvalDatasetError(
+            "Chunk processing or document version differs from corpus"
+        )
+    for anchor_id, ids in mapping.anchor_chunk_ids.items():
+        if not ids or len(ids) != len(set(ids)):
+            raise EvalDatasetError(f"Invalid chunk IDs for {anchor_id}")
+        if any(
+            chunk_id not in indexed_chunks
+            or indexed_chunks[chunk_id].document != anchors[anchor_id]
+            for chunk_id in ids
+        ):
+            raise EvalDatasetError(f"Chunk map for {anchor_id} leaves its document")
