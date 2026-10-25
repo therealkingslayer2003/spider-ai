@@ -1,7 +1,9 @@
 # Spider-AI Evals
 
 This directory contains project-owned, local-first evaluation harnesses. The
-current implementation evaluates the production Stock Asset Snapshot workflow.
+Stock Asset Snapshot evaluation is runnable. The Thesis RAG stage-one harness
+under [`thesis_rag/`](thesis_rag/README.md) validates gold-data contracts and
+records real service executions; its metrics and semantic judges await stage 3.
 
 The dependency direction is intentionally one-way:
 
