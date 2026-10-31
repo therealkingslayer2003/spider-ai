@@ -1,18 +1,19 @@
-"""Stage-one checks and explicit, score-free Ragas/judge boundaries."""
+"""Deterministic retrieval checks and isolated Ragas metric adapter."""
 
-from typing import Literal
+import asyncio
+import math
+from typing import Any
 
 from pydantic import BaseModel
 
 from app.domain.schemas.thesis_rag import FilingResearchAnswer
+from evals.thesis_rag.judges import SemanticJudges as SemanticJudges
 from evals.thesis_rag.models import (
     CheckResult,
-    EvalMode,
     MetricResult,
-    MetricStatus,
     RagEvalCase,
+    RagEvalChunkMapping,
     RagEvalRunArtifact,
-    SemanticJudgeResult,
 )
 
 RAGAS_METRICS = (
@@ -22,7 +23,6 @@ RAGAS_METRICS = (
     "ragas_factual_correctness",
     "ragas_noise_sensitivity",
 )
-RETRIEVAL_METRICS = ("hit_at_k", "mrr")
 
 
 class RagasInputs(BaseModel):
@@ -35,7 +35,153 @@ class RagasInputs(BaseModel):
     reference: str | None
 
 
+def render_answer(answer: FilingResearchAnswer) -> str:
+    """Score the complete narrative, including claims outside the lead answer."""
+    lines: list[str] = []
+    if answer.answer is not None:
+        lines.append(f"Answer: {answer.answer.text}")
+    for field in (
+        "supported_claims",
+        "interpretations",
+        "assumptions",
+        "uncertainties",
+        "missing_data",
+    ):
+        lines.extend(f"{field}: {claim.text}" for claim in getattr(answer, field))
+    return "\n".join(lines)
+
+
+class DeterministicRetrievalMetrics:
+    """ID-based Hit@k/MRR; alternatives are a union of verified chunk IDs."""
+
+    @staticmethod
+    def evaluate(
+        artifact: RagEvalRunArtifact,
+        case: RagEvalCase,
+        mapping: RagEvalChunkMapping | None,
+    ) -> list[MetricResult]:
+        names = ("candidate_hit_at_k", "candidate_mrr", "final_hit_at_k", "final_mrr")
+        if artifact.mode == "fixed_context":
+            return [
+                MetricResult(metric=n, status="not_applicable", reason="No retrieval")
+                for n in names
+            ]
+        if case.expected_status == "insufficient_evidence":
+            return [
+                MetricResult(
+                    metric=n,
+                    status="not_applicable",
+                    reason="No expected positive evidence",
+                )
+                for n in names
+            ]
+        if mapping is None:
+            return [
+                MetricResult(
+                    metric=n, status="error", reason="Verified chunk mapping missing"
+                )
+                for n in names
+            ]
+        if (
+            mapping.dataset_sha256 != artifact.configuration.dataset_sha256
+            or mapping.corpus != artifact.configuration.corpus
+        ):
+            return [
+                MetricResult(
+                    metric=n,
+                    status="error",
+                    reason="Mapping belongs to another dataset/index",
+                )
+                for n in names
+            ]
+        anchors = [passage.anchor_id for passage in case.gold_evidence]
+        if not anchors or any(
+            anchor not in mapping.anchor_chunk_ids for anchor in anchors
+        ):
+            return [
+                MetricResult(
+                    metric=n, status="error", reason="Gold anchor mapping incomplete"
+                )
+                for n in names
+            ]
+        relevant = {
+            chunk_id
+            for anchor in anchors
+            for chunk_id in mapping.anchor_chunk_ids[anchor]
+        }
+        if not relevant:
+            return [
+                MetricResult(
+                    metric=n, status="error", reason="Gold anchor mapping has no chunks"
+                )
+                for n in names
+            ]
+        candidate = artifact.candidate_results
+        final = (
+            artifact.retrieval_result.excerpts if artifact.retrieval_result else None
+        )
+        output: list[MetricResult] = []
+        for label, ranked in (("candidate", candidate), ("final", final)):
+            if not ranked:
+                output.extend(
+                    MetricResult(
+                        metric=f"{label}_{suffix}",
+                        status="error",
+                        reason="Ranking trace missing",
+                    )
+                    for suffix in ("hit_at_k", "mrr")
+                )
+                continue
+            limit = (
+                int(artifact.configuration.settings.get("candidate_k", len(ranked)))
+                if label == "candidate"
+                else artifact.configuration.top_k
+            )
+            limit = min(limit, len(ranked))
+            first = next(
+                (
+                    position
+                    for position, item in enumerate(ranked[:limit], 1)
+                    if item.chunk_id in relevant
+                ),
+                None,
+            )
+            output.extend(
+                (
+                    MetricResult(
+                        metric=f"{label}_hit_at_k",
+                        status="scored",
+                        score=float(first is not None),
+                        mode=f"k={limit}",
+                    ),
+                    MetricResult(
+                        metric=f"{label}_mrr",
+                        status="scored",
+                        score=1.0 / first if first else 0.0,
+                        mode=f"k={limit}",
+                    ),
+                )
+            )
+        return output
+
+
 class RagasEvaluator:
+    def __init__(
+        self,
+        llm: Any | None,
+        *,
+        timeout_seconds: float,
+        retries: int,
+        concurrency: int,
+    ) -> None:
+        if timeout_seconds <= 0 or retries < 0 or concurrency <= 0:
+            raise ValueError("Invalid Ragas execution limits")
+        self._llm = llm
+        self._timeout = timeout_seconds
+        self._retries = retries
+        self._semaphore = asyncio.Semaphore(concurrency)
+        self._cache: dict[tuple[str, str], float] = {}
+
     @staticmethod
     def metric_types() -> dict[str, type]:
         """Import only the pinned v0.4 collections API inside the adapter."""
@@ -65,39 +211,151 @@ class RagasEvaluator:
             if evidence
             else [],
             packed_contexts=(
-                [item.text for item in artifact.packed_context.citations.values()]
-                if artifact.packed_context
+                [artifact.packed_context.formatted_context]
+                if artifact.packed_context and artifact.packed_context.formatted_context
                 else []
             ),
-            response=(
-                response.answer.answer.text
-                if response and response.answer.answer
-                else None
-            ),
+            response=(render_answer(response.answer) if response else None),
             reference=case.reference_answer,
         )
 
     async def evaluate(
         self, artifact: RagEvalRunArtifact, case: RagEvalCase
     ) -> list[MetricResult]:
-        raise NotImplementedError("Ragas scoring is stage 3 work")
+        import hashlib
+        import json
+
+        inputs = self.inputs(artifact, case)
+        results: list[MetricResult] = []
+        metric_types = self.metric_types()
+        for name in RAGAS_METRICS:
+            mode = (
+                artifact.configuration.factual_correctness_mode
+                if name == "ragas_factual_correctness"
+                else artifact.configuration.noise_sensitivity_mode
+                if name == "ragas_noise_sensitivity"
+                else None
+            )
+            reason = self._inapplicable(name, artifact, case, inputs)
+            if reason:
+                results.append(
+                    MetricResult(
+                        metric=name, status="not_applicable", reason=reason, mode=mode
+                    )
+                )
+                continue
+            if self._llm is None:
+                results.append(
+                    MetricResult(
+                        metric=name,
+                        status="error",
+                        reason="Judge model not configured",
+                        mode=mode,
+                    )
+                )
+                continue
+            kwargs: dict[str, Any]
+            if name in RAGAS_METRICS[:2]:
+                kwargs = dict(
+                    user_input=inputs.user_input,
+                    reference=inputs.reference,
+                    retrieved_contexts=inputs.retrieved_contexts,
+                )
+            elif name == "ragas_faithfulness":
+                kwargs = dict(
+                    user_input=inputs.user_input,
+                    response=inputs.response,
+                    retrieved_contexts=inputs.packed_contexts,
+                )
+            elif name == "ragas_factual_correctness":
+                kwargs = dict(response=inputs.response, reference=inputs.reference)
+            else:
+                kwargs = dict(
+                    user_input=inputs.user_input,
+                    response=inputs.response,
+                    reference=inputs.reference,
+                    retrieved_contexts=inputs.packed_contexts,
+                )
+            key = (
+                name,
+                hashlib.sha256(
+                    json.dumps(
+                        {
+                            "kwargs": kwargs,
+                            "mode": mode,
+                            "judge": artifact.configuration.judge_model,
+                            "rubric": artifact.configuration.rubric_version,
+                            "ragas": artifact.configuration.ragas_version,
+                        },
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest(),
+            )
+            if key in self._cache:
+                results.append(
+                    MetricResult(
+                        metric=name, status="scored", score=self._cache[key], mode=mode
+                    )
+                )
+                continue
+            try:
+                metric = metric_types[name](
+                    self._llm, **({"mode": mode} if mode else {})
+                )
+                async with self._semaphore:
+                    for attempt in range(self._retries + 1):
+                        try:
+                            raw = await asyncio.wait_for(
+                                metric.ascore(**kwargs), timeout=self._timeout
+                            )
+                            score = float(raw.value)
+                            if not math.isfinite(score):
+                                raise ValueError("Ragas returned a non-finite score")
+                            self._cache[key] = score
+                            results.append(
+                                MetricResult(
+                                    metric=name, status="scored", score=score, mode=mode
+                                )
+                            )
+                            break
+                        except Exception:
+                            if attempt == self._retries:
+                                raise
+            except Exception as exc:
+                results.append(
+                    MetricResult(
+                        metric=name,
+                        status="error",
+                        reason=f"{type(exc).__name__}: {exc}",
+                        mode=mode,
+                    )
+                )
+        return results
 
     @staticmethod
-    def pending(case: RagEvalCase, mode: EvalMode) -> list[MetricResult]:
-        return pending_metrics(case, mode)
-
-
-class SemanticJudges:
-    def __init__(self, *, model: str | None, base_url: str | None) -> None:
-        self.model = model
-        self.base_url = base_url
-
-    async def evaluate(self, artifact: RagEvalRunArtifact) -> list[SemanticJudgeResult]:
-        raise NotImplementedError("Citation and interpretation judges are stage 3 work")
-
-    @staticmethod
-    def pending(mode: EvalMode) -> list[SemanticJudgeResult]:
-        return pending_judges(mode)
+    def _inapplicable(
+        name: str, artifact: RagEvalRunArtifact, case: RagEvalCase, inputs: RagasInputs
+    ) -> str | None:
+        if name in case.metric_exclusions:
+            return case.metric_exclusions[name]
+        if artifact.mode == "fixed_context" and name in RAGAS_METRICS[:2]:
+            return "Fixed context has no retrieval ranking"
+        if artifact.mode == "retrieval" and name in RAGAS_METRICS[2:]:
+            return "No generated response"
+        if case.expected_status == "insufficient_evidence":
+            return "Reference is an abstention case"
+        if name in RAGAS_METRICS[:2] and not inputs.retrieved_contexts:
+            return "No retrieved contexts"
+        if name in RAGAS_METRICS[2:] and not inputs.response:
+            return "No generated response"
+        if (
+            name in ("ragas_faithfulness", "ragas_noise_sensitivity")
+            and not inputs.packed_contexts
+        ):
+            return "No packed contexts"
+        if name != "ragas_faithfulness" and not inputs.reference:
+            return "No verified reference answer"
+        return None
 
 
 class DeterministicChecks:
@@ -221,40 +479,3 @@ def _cited_ids(answer: FilingResearchAnswer) -> set[str]:
     if answer.answer is not None:
         claims.append(answer.answer)
     return {evidence_id for claim in claims for evidence_id in claim.evidence_ids}
-
-
-def pending_metrics(case: RagEvalCase, mode: EvalMode) -> list[MetricResult]:
-    """Make unavailable stage-three scores explicit; never substitute zero."""
-    results = []
-    for metric in (*RETRIEVAL_METRICS, *RAGAS_METRICS):
-        status: MetricStatus
-        if metric in case.metric_exclusions:
-            status, reason = "not_applicable", case.metric_exclusions[metric]
-        elif mode == "fixed_context" and metric in (
-            *RETRIEVAL_METRICS,
-            *RAGAS_METRICS[:2],
-        ):
-            status, reason = "not_applicable", "Fixed gold context has no retrieval"
-        elif mode == "retrieval" and metric in RAGAS_METRICS[2:]:
-            status, reason = "not_applicable", "No generated answer in retrieval mode"
-        else:
-            status, reason = "unimplemented", "Metric implementation follows in stage 3"
-        results.append(MetricResult(metric=metric, status=status, reason=reason))
-    return results
-
-
-def pending_judges(mode: EvalMode) -> list[SemanticJudgeResult]:
-    status: MetricStatus = "not_applicable" if mode == "retrieval" else "unimplemented"
-    reason = (
-        "No generated answer in retrieval mode"
-        if mode == "retrieval"
-        else "Judge implementation follows in stage 3"
-    )
-    judges: tuple[Literal["citation_support", "facts_vs_interpretations"], ...] = (
-        "citation_support",
-        "facts_vs_interpretations",
-    )
-    return [
-        SemanticJudgeResult(judge=judge, status=status, reason=reason)
-        for judge in judges
-    ]

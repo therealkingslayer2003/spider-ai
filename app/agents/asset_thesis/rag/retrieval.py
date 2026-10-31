@@ -46,6 +46,13 @@ class SecFilingRetrievalService:
         self._candidate_k = candidate_k
 
     async def retrieve(self, request: FilingRetrievalRequest) -> FilingEvidenceBundle:
+        result, _ = await self.retrieve_with_candidates(request)
+        return result
+
+    async def retrieve_with_candidates(
+        self, request: FilingRetrievalRequest
+    ) -> tuple[FilingEvidenceBundle, list[FilingEvidenceExcerpt]]:
+        """Expose the dense order for diagnostics without repeating vector search."""
         with rag_run(request.research_id) as run_id:
             started = perf_counter()
             logger.info(
@@ -55,7 +62,7 @@ class SecFilingRetrievalService:
                 request.top_k,
             )
             try:
-                result = await self._retrieve(request)
+                result, candidates = await self._retrieve(request)
             except Exception:
                 log_failure_once(
                     logger,
@@ -83,9 +90,11 @@ class SecFilingRetrievalService:
                         for item in result.excerpts
                     ],
                 )
-            return result
+            return result, candidates
 
-    async def _retrieve(self, request: FilingRetrievalRequest) -> FilingEvidenceBundle:
+    async def _retrieve(
+        self, request: FilingRetrievalRequest
+    ) -> tuple[FilingEvidenceBundle, list[FilingEvidenceExcerpt]]:
         manifest = await self._metadata.get_ready_manifest(request.corpus.corpus_id)
         if manifest is None:
             raise ValueError("Filing corpus is missing or not ready")
@@ -131,8 +140,9 @@ class SecFilingRetrievalService:
         by_id = {item.chunk_id: item for item in canonical}
         ordered = (
             self._reranker.rerank(request.question, dense, by_id)[: request.top_k]
-            if self._reranker is not None else dense
-        )      
+            if self._reranker is not None
+            else dense
+        )
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
                 "thesis_rag.retrieve.ranking corpus_id=%s dense=%s final=%s",
@@ -141,32 +151,35 @@ class SecFilingRetrievalService:
                 [item.chunk_id for item in ordered],
             )
 
-        excerpts = []
-        for rank, match in enumerate(ordered, start=1):
-            chunk = by_id[match.chunk_id]
-            document = documents[
-                (chunk.document.document_id, chunk.document.content_sha256)
-            ]
-            excerpts.append(
-                FilingEvidenceExcerpt(
-                    rank=rank,
-                    chunk_id=chunk.chunk_id,
-                    text=chunk.text,
-                    retrieval_distance=match.distance,
-                    source=FilingEvidenceSource(
-                        document=chunk.document,
-                        accession_number=document.accession_number,
-                        filename=document.filename,
-                        form=document.form,
-                        exhibit_type=document.exhibit_type,
-                        source_url=document.source_url,
-                        published_at=document.published_at,
-                        report_period_end=document.report_period_end,
-                        section_path=chunk.section_path,
-                        source_locator=chunk.source_locator,
-                    ),
+        def excerpts_for(ranked):
+            excerpts = []
+            for rank, match in enumerate(ranked, start=1):
+                chunk = by_id[match.chunk_id]
+                document = documents[
+                    (chunk.document.document_id, chunk.document.content_sha256)
+                ]
+                excerpts.append(
+                    FilingEvidenceExcerpt(
+                        rank=rank,
+                        chunk_id=chunk.chunk_id,
+                        text=chunk.text,
+                        retrieval_distance=match.distance,
+                        source=FilingEvidenceSource(
+                            document=chunk.document,
+                            accession_number=document.accession_number,
+                            filename=document.filename,
+                            form=document.form,
+                            exhibit_type=document.exhibit_type,
+                            source_url=document.source_url,
+                            published_at=document.published_at,
+                            report_period_end=document.report_period_end,
+                            section_path=chunk.section_path,
+                            source_locator=chunk.source_locator,
+                        ),
+                    )
                 )
-            )
+            return excerpts
+
         return FilingEvidenceBundle(
             request=request,
             parser_version=processing[0],
@@ -175,5 +188,5 @@ class SecFilingRetrievalService:
             ranking_version=(
                 self._reranker.version if self._reranker is not None else "dense-v1"
             ),
-            excerpts=excerpts,
-        )
+            excerpts=excerpts_for(ordered),
+        ), excerpts_for(dense)

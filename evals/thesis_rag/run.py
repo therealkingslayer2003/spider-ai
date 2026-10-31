@@ -1,10 +1,13 @@
-"""Explicit CLI for the stage-one Thesis RAG evaluation harness."""
+"""Explicit CLI for Thesis RAG execution and optional judge scoring."""
 
 import argparse
 import asyncio
+import logging
 import subprocess
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
@@ -17,23 +20,99 @@ from app.api.dependencies import (
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.domain.schemas.thesis_rag import FilingCorpusVersion
+from app.domain.schemas.thesis_rag import (
+    FilingCorpusVersion,
+    FilingEvidenceExcerpt,
+    FilingRetrievalRequest,
+)
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.llm.tokenization import NomicTokenCounter
 from evals.asset_snapshot.config import get_eval_settings
-from evals.thesis_rag.dataset import DatasetLoader
+from evals.asset_snapshot.eval_llm import EvalOllamaClient
+from evals.thesis_rag.dataset import DatasetLoader, validate_chunk_mapping
 from evals.thesis_rag.evaluation import (
+    RAGAS_METRICS,
     DeterministicChecks,
     RagasEvaluator,
     SemanticJudges,
 )
 from evals.thesis_rag.models import (
+    CheckResult,
+    EvalMode,
+    MetricResult,
+    RagEvalCase,
+    RagEvalChunkMapping,
+    RagEvalRunArtifact,
     RagEvalRunConfig,
     RagEvalRunManifest,
+    RagEvalSummary,
+    SemanticJudgeResult,
 )
+from evals.thesis_rag.noise import distractors_for, load_noise_variants
+from evals.thesis_rag.ragas_llm import ProjectRagasLLM
 from evals.thesis_rag.reporting import ReportWriter, RunRecorder
 from evals.thesis_rag.runner import EvalRunner
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    exit_code: int
+    run_dir: Path | None = None
+    summary: RagEvalSummary | None = None
+
+
+def _failed_artifact(
+    case: RagEvalCase,
+    *,
+    run_id: str,
+    mode: EvalMode,
+    configuration: RagEvalRunConfig,
+    reason: str,
+    variant: Literal["standard", "clean", "noisy"] = "standard",
+) -> RagEvalRunArtifact:
+    request = FilingRetrievalRequest(
+        research_id=f"{run_id}:{case.case_id}",
+        question=case.question,
+        asset=case.asset,
+        issuer_cik=case.issuer_cik,
+        as_of=case.as_of,
+        corpus=configuration.corpus,
+        top_k=configuration.top_k,
+    )
+    names = (
+        "candidate_hit_at_k",
+        "candidate_mrr",
+        "final_hit_at_k",
+        "final_mrr",
+        *RAGAS_METRICS,
+    )
+    judge_names: tuple[Literal["citation_support", "facts_vs_interpretations"], ...] = (
+        "citation_support",
+        "facts_vs_interpretations",
+    )
+    return RagEvalRunArtifact(
+        run_id=run_id,
+        case_id=case.case_id,
+        mode=mode,
+        variant=variant,
+        task=case.task,
+        request=request,
+        configuration=configuration,
+        execution_error=reason,
+        checks=[CheckResult(check="execution", status="failed", reason=reason)],
+        metrics=[
+            MetricResult(metric=name, status="error", reason=reason) for name in names
+        ],
+        judges=[
+            SemanticJudgeResult(judge=name, status="error", reason=reason)
+            for name in judge_names
+        ]
+        if mode != "retrieval"
+        else [],
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,8 +137,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--corpus-id")
     parser.add_argument("--index-version")
     parser.add_argument("--top-k", type=int)
-    parser.add_argument("--judge-model", help="separate judge model (stage 3)")
-    parser.add_argument("--judge-base-url", help="separate judge endpoint (stage 3)")
+    parser.add_argument(
+        "--chunk-mapping", type=Path, help="reviewed map for this exact index"
+    )
+    parser.add_argument(
+        "--noise-variants",
+        type=Path,
+        help="run curated clean/noisy fixed-context pairs",
+    )
+    parser.add_argument("--judge-model", help="separate judge model")
+    parser.add_argument("--judge-base-url", help="separate judge endpoint")
     parser.add_argument("--baseline", type=Path, help="compatible prior run directory")
     return parser
 
@@ -78,7 +165,7 @@ def _code_revision() -> str | None:
     return result.stdout.strip() or None
 
 
-async def run_from_args(args: argparse.Namespace) -> int:
+async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
     loader = DatasetLoader()
     dataset = loader.load(args.dataset, manifest_path=args.manifest)
     selected = loader.select(
@@ -89,7 +176,18 @@ async def run_from_args(args: argparse.Namespace) -> int:
             f"Validated {len(dataset.cases)} cases; selected {len(selected)} "
             f"from {dataset.manifest.dataset_version}"
         )
-        return 0
+        return RunOutcome(exit_code=0)
+    noise_variants = None
+    noise_digest = None
+    if args.noise_variants:
+        if args.mode != "fixed_context":
+            raise ValueError("Noise variants require --mode fixed_context")
+        noise_variants, noise_digest = load_noise_variants(args.noise_variants, dataset)
+        selected = [
+            case
+            for case in selected
+            if case.case_id in noise_variants.distractor_anchor_ids
+        ]
     required = {
         "--output": args.output,
         "--db-path": args.db_path,
@@ -141,8 +239,12 @@ async def run_from_args(args: argparse.Namespace) -> int:
         corpus=corpus,
         top_k=top_k,
         generation_model=settings.ollama_chat_model,
-        judge_model=args.judge_model or judge_settings.eval_judge_model,
-        judge_base_url=args.judge_base_url or judge_settings.eval_judge_base_url,
+        judge_model=args.judge_model or judge_settings.eval_thesis_rag_model,
+        judge_base_url=(
+            args.judge_base_url
+            or judge_settings.eval_thesis_rag_base_url
+            or settings.ollama_base_url
+        ),
         code_revision=_code_revision(),
         ragas_version=version("ragas"),
         settings={
@@ -151,6 +253,12 @@ async def run_from_args(args: argparse.Namespace) -> int:
             "ranking_version": reranker.version if reranker else "dense-v1",
             "candidate_k": str(settings.thesis_rag_retrieval_candidate_k),
             "chat_context_window": str(settings.ollama_num_ctx),
+            "chat_temperature": str(settings.ollama_temperature),
+            "judge_temperature": "0",
+            "judge_timeout_seconds": str(judge_settings.eval_rag_timeout_seconds),
+            "judge_retries": str(judge_settings.eval_rag_retries),
+            "judge_concurrency": str(judge_settings.eval_rag_concurrency),
+            **({"noise_variant_digest": noise_digest} if noise_digest else {}),
         },
     )
     manifest = RagEvalRunManifest(
@@ -163,9 +271,39 @@ async def run_from_args(args: argparse.Namespace) -> int:
         manifest.baseline_run_id = ReportWriter.baseline_id(manifest, args.baseline)
     database = Database(args.db_path)
     try:
+        metadata = SqlFilingMetadataRepository(database)
+        ready = await metadata.get_ready_manifest(corpus.corpus_id)
+        if ready is None or ready.index_version != corpus.index_version:
+            raise ValueError(
+                "Selected eval corpus is missing or not ready at this index"
+            )
+        if any(
+            case.asset.upper() != ready.asset.upper()
+            or case.issuer_cik != ready.issuer_cik
+            or case.as_of != ready.as_of
+            for case in selected
+        ):
+            raise ValueError("All selected cases must match the prepared corpus scope")
+        mapping = None
+        if args.chunk_mapping:
+            mapping = RagEvalChunkMapping.model_validate_json(
+                args.chunk_mapping.read_text(encoding="utf-8")
+            )
+            indexed_ids = await metadata.get_indexed_chunk_ids(corpus.corpus_id)
+            indexed_chunks = await metadata.get_chunks(indexed_ids)
+            validate_chunk_mapping(
+                dataset, mapping, ready, indexed_chunks, cases=selected
+            )
+        judge_client = (
+            EvalOllamaClient(
+                model=configuration.judge_model, base_url=configuration.judge_base_url
+            )
+            if configuration.judge_model and configuration.judge_base_url
+            else None
+        )
         runner = EvalRunner(
             SecFilingRetrievalService(
-                SqlFilingMetadataRepository(database),
+                metadata,
                 embeddings,
                 ChromaFilingVectorIndex(args.chroma_path),
                 reranker=reranker,
@@ -174,30 +312,89 @@ async def run_from_args(args: argparse.Namespace) -> int:
             get_filing_context_builder(),
             get_filing_analytical_generator(),
             DeterministicChecks(),
-            RagasEvaluator(),
+            RagasEvaluator(
+                ProjectRagasLLM(judge_client) if judge_client else None,
+                timeout_seconds=judge_settings.eval_rag_timeout_seconds,
+                retries=judge_settings.eval_rag_retries,
+                concurrency=judge_settings.eval_rag_concurrency,
+            ),
             SemanticJudges(
                 model=configuration.judge_model,
                 base_url=configuration.judge_base_url,
+                client=judge_client,
+                timeout_seconds=judge_settings.eval_rag_timeout_seconds,
+                retries=judge_settings.eval_rag_retries,
             ),
         )
-        artifacts = [
-            await runner.run_case(
-                case, run_id=run_id, mode=args.mode, configuration=configuration
+        artifacts: list[RagEvalRunArtifact] = []
+        for case in selected:
+            variants: list[
+                tuple[
+                    Literal["standard", "clean", "noisy"],
+                    list[FilingEvidenceExcerpt] | None,
+                ]
+            ] = (
+                [("standard", None)]
+                if noise_variants is None
+                else [
+                    ("clean", None),
+                    ("noisy", distractors_for(case, dataset, noise_variants)),
+                ]
             )
-            for case in selected
-        ]
+            for variant, distractors in variants:
+                try:
+                    artifacts.append(
+                        await runner.run_case(
+                            case,
+                            run_id=run_id,
+                            mode=args.mode,
+                            configuration=configuration,
+                            chunk_mapping=mapping,
+                            variant=variant,
+                            distractors=distractors,
+                        )
+                    )
+                except Exception as exc:
+                    reason = f"{type(exc).__name__}: {exc}"
+                    logger.error(
+                        "thesis_rag.eval.case_failed case_id=%s variant=%s reason=%s",
+                        case.case_id,
+                        variant,
+                        reason,
+                    )
+                    artifacts.append(
+                        _failed_artifact(
+                            case,
+                            run_id=run_id,
+                            mode=args.mode,
+                            configuration=configuration,
+                            reason=reason,
+                            variant=variant,
+                        )
+                    )
     finally:
         await database.close()
     run_dir = RunRecorder().write(args.output, manifest, artifacts)
     summary = ReportWriter().write(
-        run_dir, manifest, artifacts, baseline_dir=args.baseline
+        run_dir, manifest, artifacts, baseline_dir=args.baseline, cases=selected
     )
     print(
         f"Wrote {summary.case_count} cases to {run_dir}; "
         f"structural_check_failures={summary.check_failures}; "
-        "metric scoring awaits stage 3"
+        f"execution_failures={summary.execution_failures}; "
+        f"metrics_scored={summary.metric_status_counts['scored']}"
     )
-    return 0
+    print(f"Markdown report: {run_dir / 'summary.md'}")
+    return RunOutcome(
+        exit_code=1 if summary.execution_failures else 0,
+        run_dir=run_dir,
+        summary=summary,
+    )
+
+
+async def run_from_args(args: argparse.Namespace) -> int:
+    """Preserve the low-level CLI's exit-code interface."""
+    return (await execute_from_args(args)).exit_code
 
 
 def main() -> int:

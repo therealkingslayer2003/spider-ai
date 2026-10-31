@@ -156,6 +156,10 @@ class _Retrieval:
             ],
         )
 
+    async def retrieve_with_candidates(self, request):
+        result = await self.retrieve(request)
+        return result, result.excerpts
+
 
 def _runner() -> tuple[EvalRunner, _Retrieval, _Model]:
     retriever = _Retrieval()
@@ -176,8 +180,13 @@ def _runner() -> tuple[EvalRunner, _Retrieval, _Model]:
                 model, prompts, counter, model_version="test-chat"
             ),
             DeterministicChecks(),
-            RagasEvaluator(),
-            SemanticJudges(model="judge-test", base_url="http://localhost:11434"),
+            RagasEvaluator(None, timeout_seconds=2, retries=0, concurrency=1),
+            SemanticJudges(
+                model="judge-test",
+                base_url="http://localhost:11434",
+                timeout_seconds=2,
+                retries=0,
+            ),
         ),
         retriever,
         model,
@@ -220,7 +229,7 @@ async def test_runner_modes_reuse_real_context_and_generation_services() -> None
     assert retrieval.calls == 1 and model.calls == 0
     assert retrieved.retrieval_result is not None
     assert retrieved.packed_context is None
-    assert retrieved.candidate_results is None
+    assert retrieved.candidate_results is not None
     assert all(metric.score is None for metric in retrieved.metrics)
     assert {result.status for result in retrieved.checks} <= {
         "passed",
@@ -246,7 +255,7 @@ async def test_runner_modes_reuse_real_context_and_generation_services() -> None
         == "not_applicable"
     )
     assert RagasEvaluator.inputs(fixed, case).packed_contexts == [
-        case.gold_evidence[0].text
+        fixed.packed_context.formatted_context
     ]
 
     end_to_end = await runner.run_case(
@@ -297,7 +306,7 @@ async def test_recorder_and_report_keep_unscored_metrics_distinct_from_zero(
     run_dir = RunRecorder().write(tmp_path, manifest, [artifact])
     summary = ReportWriter().write(run_dir, manifest, [artifact])
     assert summary.metric_status_counts["scored"] == 0
-    assert summary.metric_status_counts["unimplemented"] > 0
+    assert summary.metric_status_counts["error"] > 0
     assert summary.check_failures == 0
     assert (run_dir / "artifacts.jsonl").exists()
     assert (run_dir / "case_results.jsonl").exists()

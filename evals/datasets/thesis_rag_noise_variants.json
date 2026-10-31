@@ -1,0 +1,9 @@
+{
+  "schema_version": "thesis-rag-noise-v1",
+  "dataset_sha256": "43e79c94638bc12cdfdc3cbaf24ba06ef831e205dc7c6259127125378d682ce7",
+  "distractor_anchor_ids": {
+    "ma_q2_net_revenue": ["sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:settlement"],
+    "nvda_q2_total_revenue": ["sec-doc-d77b2c042ad6b1f148319b1bda366baaf4e20f0b80a202487c48a0866abe291b:geography"],
+    "amzn_q2_net_sales": ["sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:other_income"]
+  }
+}

@@ -28,6 +28,7 @@ from app.domain.schemas.thesis_rag import (
 from app.llm.prompts.thesis_filing_prompt_builder import AnalysisTask
 
 SCHEMA_VERSION: Final[Literal["thesis-rag-eval-v1"]] = "thesis-rag-eval-v1"
+JUDGE_RUBRIC_VERSION: Final = "thesis-rag-judges-v2"
 EvalMode = Literal["retrieval", "fixed_context", "end_to_end"]
 ReviewStatus = Literal["pending_manual_review", "approved", "rejected"]
 MetricStatus = Literal["scored", "not_applicable", "error", "unimplemented"]
@@ -129,6 +130,7 @@ class MetricResult(BaseModel):
     status: MetricStatus
     score: FiniteFloat | None = None
     reason: Text | None = None
+    mode: Text | None = None
 
     @model_validator(mode="after")
     def validate_score_state(self) -> "MetricResult":
@@ -158,6 +160,14 @@ class SemanticJudgeResult(BaseModel):
     findings: list[JudgeFinding] = Field(default_factory=list)
     reason: Text | None = None
 
+    @model_validator(mode="after")
+    def validate_status(self) -> "SemanticJudgeResult":
+        if self.status == "scored" and not self.findings:
+            raise ValueError("A scored judge needs claim findings")
+        if self.status != "scored" and not self.reason:
+            raise ValueError("An unscored judge needs a reason")
+        return self
+
 
 class RagEvalRunConfig(BaseModel):
     dataset_version: Text
@@ -170,6 +180,9 @@ class RagEvalRunConfig(BaseModel):
     code_revision: Text | None = None
     ragas_version: Text
     settings: dict[str, str] = Field(default_factory=dict)
+    rubric_version: Text = JUDGE_RUBRIC_VERSION
+    factual_correctness_mode: Literal["precision", "recall", "f1"] = "f1"
+    noise_sensitivity_mode: Literal["relevant", "irrelevant"] = "irrelevant"
 
 
 class RagEvalRunArtifact(BaseModel):
@@ -179,6 +192,8 @@ class RagEvalRunArtifact(BaseModel):
     task: AnalysisTask
     request: FilingRetrievalRequest
     configuration: RagEvalRunConfig
+    execution_error: Text | None = None
+    variant: Literal["standard", "clean", "noisy"] = "standard"
     candidate_results: list[FilingEvidenceExcerpt] | None = None
     retrieval_result: FilingEvidenceBundle | None = None
     fixed_context_bundle: FilingEvidenceBundle | None = None
@@ -203,7 +218,16 @@ class RagEvalSummary(BaseModel):
     run_id: Text
     case_count: int = Field(ge=0)
     check_failures: int = Field(ge=0)
+    execution_failures: int = Field(ge=0, default=0)
     metric_status_counts: dict[MetricStatus, int]
     mean_timings_ms: dict[str, FiniteFloat]
     baseline_run_id: Text | None = None
     metric_deltas: dict[str, FiniteFloat] = Field(default_factory=dict)
+    regressions: dict[str, FiniteFloat] = Field(default_factory=dict)
+    metric_means: dict[str, FiniteFloat] = Field(default_factory=dict)
+    metric_counts: dict[str, int] = Field(default_factory=dict)
+    breakdowns: dict[str, dict[str, FiniteFloat]] = Field(default_factory=dict)
+    prompt_tokens_estimated: int = Field(ge=0, default=0)
+    output_tokens_estimated: int = Field(ge=0, default=0)
+    unreviewed_cases: int = Field(ge=0, default=0)
+    clean_noisy_deltas: dict[str, FiniteFloat] = Field(default_factory=dict)

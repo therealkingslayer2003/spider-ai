@@ -1,13 +1,20 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class EvalSettings(BaseSettings):
     eval_judge_model: str | None = None
     eval_judge_base_url: str | None = None
+    eval_thesis_rag_model: str | None = None
+    eval_thesis_rag_base_url: str | None = None
+    eval_rag_timeout_seconds: float = Field(default=90, gt=0)
+    eval_rag_retries: int = Field(default=1, ge=0, le=3)
+    eval_rag_concurrency: int = Field(default=2, ge=1, le=8)
+    eval_rag_corpora_root: Path = Path("evals/reports/thesis_rag_corpora")
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -16,7 +23,13 @@ class EvalSettings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("eval_judge_model", "eval_judge_base_url", mode="before")
+    @field_validator(
+        "eval_judge_model",
+        "eval_judge_base_url",
+        "eval_thesis_rag_model",
+        "eval_thesis_rag_base_url",
+        mode="before",
+    )
     @classmethod
     def empty_string_as_none(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():

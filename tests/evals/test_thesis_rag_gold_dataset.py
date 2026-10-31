@@ -164,7 +164,7 @@ def test_chunk_map_is_bound_to_dataset_and_ready_corpus() -> None:
     }
     validate_chunk_mapping(dataset, mapping, corpus, chunks)
     mapping.anchor_chunk_ids.pop(next(iter(mapping.anchor_chunk_ids)))
-    with pytest.raises(EvalDatasetError, match="cover exactly"):
+    with pytest.raises(EvalDatasetError, match="cover selected"):
         validate_chunk_mapping(dataset, mapping, corpus, chunks)
 
 

@@ -1,6 +1,7 @@
 """Run real Thesis RAG services in three explicit evaluation modes."""
 
 from time import perf_counter
+from typing import Literal
 
 from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
@@ -12,12 +13,14 @@ from app.domain.schemas.thesis_rag import (
 )
 from evals.thesis_rag.evaluation import (
     DeterministicChecks,
+    DeterministicRetrievalMetrics,
     RagasEvaluator,
     SemanticJudges,
 )
 from evals.thesis_rag.models import (
     EvalMode,
     RagEvalCase,
+    RagEvalChunkMapping,
     RagEvalRunArtifact,
     RagEvalRunConfig,
 )
@@ -47,7 +50,14 @@ class EvalRunner:
         run_id: str,
         mode: EvalMode,
         configuration: RagEvalRunConfig,
+        chunk_mapping: RagEvalChunkMapping | None = None,
+        variant: Literal["standard", "clean", "noisy"] = "standard",
+        distractors: list[FilingEvidenceExcerpt] | None = None,
     ) -> RagEvalRunArtifact:
+        if variant not in {"standard", "clean", "noisy"}:
+            raise ValueError("Unknown evaluation context variant")
+        if variant == "noisy" and (mode != "fixed_context" or not distractors):
+            raise ValueError("Noisy context needs fixed gold context and distractors")
         request = FilingRetrievalRequest(
             research_id=f"{run_id}:{case.case_id}",
             question=case.question,
@@ -64,15 +74,40 @@ class EvalRunner:
         generation = None
         if mode == "fixed_context":
             fixed = self._fixed_bundle(case, request)
+            if variant == "noisy" and distractors:
+                existing = {item.chunk_id for item in fixed.excerpts}
+                for item in distractors:
+                    if (
+                        item.chunk_id in existing
+                        or item.source.published_at > case.as_of
+                    ):
+                        raise ValueError("Distractor duplicates gold or violates as_of")
+                    fixed.excerpts.append(
+                        item.model_copy(update={"rank": len(fixed.excerpts) + 1})
+                    )
             evidence = fixed
         else:
             started = perf_counter()
-            retrieval = await self._retrieval.retrieve(request)
+            retrieval, candidates = await self._retrieval.retrieve_with_candidates(
+                request
+            )
             timings["retrieval"] = (perf_counter() - started) * 1000
             evidence = retrieval
         if mode != "retrieval":
             started = perf_counter()
             context = self._context_builder.build(evidence, task=case.task)
+            if variant == "noisy" and distractors:
+                assert fixed is not None
+                required = {
+                    item.chunk_id for item in fixed.excerpts[: len(case.gold_evidence)]
+                }
+                distractor_ids = {item.chunk_id for item in distractors}
+                if not required.issubset(
+                    context.included_chunk_ids
+                ) or not distractor_ids.intersection(context.included_chunk_ids):
+                    raise ValueError(
+                        "Noisy context budget removed gold evidence or all distractors"
+                    )
             timings["context"] = (perf_counter() - started) * 1000
             started = perf_counter()
             generation = await self._generation.generate(context, task=case.task)
@@ -85,15 +120,24 @@ class EvalRunner:
             task=case.task,
             request=request,
             configuration=configuration,
+            variant=variant,
+            candidate_results=candidates if mode != "fixed_context" else None,
             retrieval_result=retrieval,
             fixed_context_bundle=fixed,
             packed_context=context,
             generation_result=generation,
             timings_ms=timings,
-            metrics=self._ragas.pending(case, mode),
-            judges=self._judges.pending(mode),
         )
         artifact.checks = self._checks.run(artifact)
+        started = perf_counter()
+        artifact.metrics = [
+            *DeterministicRetrievalMetrics.evaluate(artifact, case, chunk_mapping),
+            *await self._ragas.evaluate(artifact, case),
+        ]
+        artifact.timings_ms["metrics"] = (perf_counter() - started) * 1000
+        started = perf_counter()
+        artifact.judges = await self._judges.evaluate(artifact)
+        artifact.timings_ms["judges"] = (perf_counter() - started) * 1000
         return artifact
 
     @staticmethod

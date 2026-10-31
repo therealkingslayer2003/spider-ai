@@ -140,6 +140,8 @@ def validate_chunk_mapping(
     mapping: RagEvalChunkMapping,
     corpus: FilingCorpusManifest,
     chunks: Iterable[FilingChunk],
+    *,
+    cases: Iterable[RagEvalCase] | None = None,
 ) -> None:
     """Accept a separately reviewed map only for its exact ready index."""
     if corpus.status != "ready" or corpus.index_version is None:
@@ -150,20 +152,31 @@ def validate_chunk_mapping(
         or mapping.corpus.index_version != corpus.index_version
     ):
         raise EvalDatasetError("Chunk mapping belongs to another dataset or index")
-    selected = [
+    scoped = [
         case
         for case in dataset.cases
         if case.asset == corpus.asset
         and case.issuer_cik == corpus.issuer_cik
         and case.as_of == corpus.as_of
     ]
+    selected = list(cases) if cases is not None else scoped
+    scoped_ids = {item.case_id for item in scoped}
+    if any(case.case_id not in scoped_ids for case in selected):
+        raise EvalDatasetError("Selected mapping cases differ from corpus scope")
     if not selected:
         raise EvalDatasetError("Chunk mapping corpus scope differs from cases")
+    all_anchors = {
+        passage.anchor_id: passage.source.document
+        for case in scoped
+        for passage in case.gold_evidence
+    }
     anchors = {
         passage.anchor_id: passage.source.document
         for case in selected
         for passage in case.gold_evidence
     }
+    if not set(mapping.anchor_chunk_ids).issubset(all_anchors):
+        raise EvalDatasetError("Chunk mapping contains unknown corpus anchors")
     corpus_documents = {
         (item.document_id, item.content_sha256) for item in corpus.documents
     }
@@ -172,10 +185,8 @@ def validate_chunk_mapping(
     }
     if not gold_documents.issubset(corpus_documents):
         raise EvalDatasetError("Chunk mapping corpus documents differ from gold")
-    if set(mapping.anchor_chunk_ids) != set(anchors):
-        raise EvalDatasetError(
-            "Chunk mapping must cover exactly the corpus gold anchors"
-        )
+    if not set(anchors).issubset(mapping.anchor_chunk_ids):
+        raise EvalDatasetError("Chunk mapping must cover selected corpus gold anchors")
     chunk_list = list(chunks)
     indexed_chunks = {chunk.chunk_id: chunk for chunk in chunk_list}
     if len(indexed_chunks) != len(chunk_list):
@@ -196,7 +207,7 @@ def validate_chunk_mapping(
             raise EvalDatasetError(f"Invalid chunk IDs for {anchor_id}")
         if any(
             chunk_id not in indexed_chunks
-            or indexed_chunks[chunk_id].document != anchors[anchor_id]
+            or indexed_chunks[chunk_id].document != all_anchors[anchor_id]
             for chunk_id in ids
         ):
             raise EvalDatasetError(f"Chunk map for {anchor_id} leaves its document")
