@@ -1,9 +1,42 @@
 # Spider-AI Evals
 
+## Run evaluations
+
+Run these from the repository root after `uv sync --group eval` and configuring
+the Ollama models in `.env`.
+
+```bash
+# Stock Snapshot: approved cases; writes JSON and Markdown to evals/reports/stock_snapshot/
+.venv/bin/python -m evals.asset_snapshot.run
+
+# Thesis RAG: prepare isolated corpora, then evaluate every case in retrieval mode
+.venv/bin/python -m evals.thesis_rag.prepare
+.venv/bin/python -m evals.thesis_rag.run_all --all --include-pending
+
+# Thesis RAG: one case through retrieval and generation
+.venv/bin/python -m evals.thesis_rag.run_all --asset MA \
+  --case ma_q2_net_revenue --include-pending --mode end_to_end
+
+# Check the Thesis RAG judge against manually labelled examples
+.venv/bin/python -m evals.thesis_rag.calibrate \
+  --output evals/reports/thesis_rag_judge_calibration.json
+```
+
+Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
+`EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog
+supplies the output location and corpus paths. Reviewed chunk mappings are
+required for Hit@k and MRR; see [the Thesis RAG guide](thesis_rag/README.md)
+for mapping setup and report details. `--include-pending` includes provisional
+cases, so those runs are not approved baselines.
+
 This directory contains project-owned, local-first evaluation harnesses. The
-Stock Asset Snapshot evaluation is runnable. The Thesis RAG stage-one harness
-under [`thesis_rag/`](thesis_rag/README.md) validates gold-data contracts and
-records real service executions; its metrics and semantic judges await stage 3.
+Stock Asset Snapshot evaluation is runnable. The Thesis RAG harness under
+[`thesis_rag/`](thesis_rag/README.md) validates source-grounded gold data,
+records real service executions, and scores ranking, Ragas metrics, and two
+claim-level judges when configured.
+Its prepared `corpora.json` supplies per-ticker SQL/Chroma and index defaults;
+`python -m evals.thesis_rag.run_all --asset TICKER` or `--all` writes individual
+reports plus one consolidated Markdown/JSON report.
 
 The dependency direction is intentionally one-way:
 
@@ -269,7 +302,7 @@ Use the existing repeated `--case` selection for a smaller experiment:
 ```bash
 uv run python -m evals.asset_snapshot.run --compare-prompts \
   --case amzn_peer_profiles_001 --case ma_sparse_peers_001 \
-  --peer-context compact --output evals/reports/prompt_ab
+  --peer-context compact --output evals/reports/stock_snapshot/prompt_ab
 ```
 
 `--pairwise-only` keeps deterministic checks and two-order pairwise judging but
@@ -428,7 +461,7 @@ aggregate metrics, and weakest cases. Every Markdown case section also shows:
 - exact, field-addressed excerpts from the core LLM snapshot supporting each
   semantic judgment.
 
-Generated files are written under `evals/reports/` by default and ignored by
+Generated files are written under `evals/reports/stock_snapshot/` by default and ignored by
 Git. Runs containing pending cases are visibly marked:
 
 ```text

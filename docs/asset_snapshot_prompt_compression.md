@@ -127,7 +127,7 @@ equivalence or improved quality/latency; deterministic passes are not semantic
 fact-checks, and one case with one sample per variant is insufficient.
 
 Local artifacts (ignored by Git):
-`evals/reports/prompt_compression_pilot/stock_snapshot_v1_prompt_ab_20260916T204804782321Z.{json,md}`.
+`evals/reports/stock_snapshot/prompt_compression_pilot/stock_snapshot_v1_prompt_ab_20260916T204804782321Z.{json,md}`.
 `num_ctx` remains the unpinned model/server default, and no sampling seed is set.
 Token usage and actual context truncation were not measured. Repeat across the
 approved frozen set with individual semantic metrics, fixed model/server settings,

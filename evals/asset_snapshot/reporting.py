@@ -7,7 +7,7 @@ from evals.asset_snapshot.models import EvalCaseResult, StockSnapshotEvalReport
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_REPORT_DIR = Path(__file__).resolve().parents[1] / "reports"
+DEFAULT_REPORT_DIR = Path(__file__).resolve().parents[1] / "reports" / "stock_snapshot"
 
 
 def write_report(
