@@ -18,6 +18,7 @@ from evals.thesis_rag.evaluation import (
     SemanticJudges,
 )
 from evals.thesis_rag.models import (
+    CheckResult,
     EvalMode,
     RagEvalCase,
     RagEvalChunkMapping,
@@ -72,6 +73,7 @@ class EvalRunner:
         fixed = None
         context = None
         generation = None
+        generation_error = None
         if mode == "fixed_context":
             fixed = self._fixed_bundle(case, request)
             if variant == "noisy" and distractors:
@@ -110,8 +112,12 @@ class EvalRunner:
                     )
             timings["context"] = (perf_counter() - started) * 1000
             started = perf_counter()
-            generation = await self._generation.generate(context, task=case.task)
-            timings["generation"] = (perf_counter() - started) * 1000
+            try:
+                generation = await self._generation.generate(context, task=case.task)
+            except Exception as exc:
+                generation_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                timings["generation"] = (perf_counter() - started) * 1000
 
         artifact = RagEvalRunArtifact(
             run_id=run_id,
@@ -120,6 +126,7 @@ class EvalRunner:
             task=case.task,
             request=request,
             configuration=configuration,
+            execution_error=generation_error,
             variant=variant,
             candidate_results=candidates if mode != "fixed_context" else None,
             retrieval_result=retrieval,
@@ -129,6 +136,13 @@ class EvalRunner:
             timings_ms=timings,
         )
         artifact.checks = self._checks.run(artifact)
+        if generation_error:
+            artifact.checks.insert(
+                0,
+                CheckResult(
+                    check="execution", status="failed", reason=generation_error
+                ),
+            )
         started = perf_counter()
         artifact.metrics = [
             *DeterministicRetrievalMetrics.evaluate(artifact, case, chunk_mapping),

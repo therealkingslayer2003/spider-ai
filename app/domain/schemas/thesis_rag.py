@@ -180,10 +180,18 @@ class FilingPackedContext(BaseModel):
 
 class FilingResearchAnswer(BaseModel):
     status: Literal["answered", "partial_evidence", "insufficient_evidence"] = Field(
-        description="Answered, partly answered, or no supported answer."
+        description=(
+            "Answered if all requested parts are supported; partial_evidence if "
+            "some requested parts are supported and others missing; "
+            "insufficient_evidence if none are supported."
+        )
     )
     answer: ThesisClaim | None = Field(
-        default=None, description="Direct, cited answer to the research question."
+        default=None,
+        description=(
+            "Direct answer with evidence IDs; required for answered and "
+            "partial_evidence, absent only for insufficient_evidence."
+        ),
     )
     supported_claims: list[ThesisClaim] = Field(
         default_factory=list,
@@ -211,7 +219,8 @@ class FilingResearchAnswer(BaseModel):
     missing_data: list[ThesisClaim] = Field(
         default_factory=list,
         description=(
-            "Only a missing requested fact or component; empty for a complete answer."
+            "Only an explicitly requested fact or component that cannot be answered; "
+            "never optional extra detail; empty for a complete answer."
         ),
     )
 

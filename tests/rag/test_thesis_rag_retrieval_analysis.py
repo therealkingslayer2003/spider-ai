@@ -316,7 +316,8 @@ def test_chat_counter_falls_back_with_larger_margin(
 
 
 def test_chat_counter_uses_local_assets_and_smaller_margin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     settings = Settings()
@@ -390,6 +391,17 @@ ANSWER = {
     "uncertainties": [],
     "missing_data": [],
 }
+
+
+def test_generation_prompt_requires_cited_partial_answer() -> None:
+    prompt = ThesisFilingPromptBuilder().build(
+        task="asset_overview",
+        request=_request(),
+        formatted_context="[E1] Revenue increased in the reported quarter.",
+    )
+    assert "still provide a cited answer for the supported parts" in prompt
+    assert "Do not list optional extra detail as missing" in prompt
+    assert "When all requested parts are supported, use answered" in prompt
 
 
 @pytest.mark.asyncio

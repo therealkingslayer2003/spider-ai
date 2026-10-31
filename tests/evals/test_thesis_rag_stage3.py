@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.domain.schemas.thesis_rag import FilingEvidenceBundle, FilingEvidenceExcerpt
 from evals.asset_snapshot.config import EvalSettings
 from evals.thesis_rag.calibrate import CalibrationExample
 from evals.thesis_rag.dataset import DatasetLoader, dataset_digest, dataset_version
@@ -366,6 +367,131 @@ def test_execution_failure_is_recorded_as_error_without_fabricated_stage_data(
     report = (run_dir / "summary.md").read_text()
     assert "Execution error: provider unavailable" in report
     assert "No validated generation output was produced" in report
+
+
+@pytest.mark.asyncio
+async def test_generation_failure_keeps_retrieval_and_context_for_scoring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case()
+    config = _config("b" * 64)
+    runner, retrieval, model = _runner()
+
+    async def fail_generation(*args: object, **kwargs: object) -> None:
+        raise ValueError("invalid structured answer")
+
+    monkeypatch.setattr(model, "generate", fail_generation)
+    mapping = RagEvalChunkMapping(
+        dataset_sha256=config.dataset_sha256,
+        corpus=config.corpus,
+        parser_version="parser-v1",
+        splitter_version="splitter-v1",
+        anchor_chunk_ids={case.gold_evidence[0].anchor_id: ["canonical-chunk-1"]},
+    )
+    artifact = await runner.run_case(
+        case,
+        run_id="failed-generation",
+        mode="end_to_end",
+        configuration=config,
+        chunk_mapping=mapping,
+    )
+
+    assert retrieval.calls == 1
+    assert artifact.execution_error == "ValueError: invalid structured answer"
+    assert artifact.candidate_results is not None
+    assert artifact.retrieval_result is not None
+    assert artifact.packed_context is not None
+    assert artifact.generation_result is None
+    assert artifact.timings_ms["generation"] >= 0
+    assert artifact.checks[0].check == "execution"
+    assert artifact.checks[0].status == "failed"
+    assert all(
+        check.status == "passed"
+        for check in artifact.checks
+        if check.check
+        in {"schema", "scope", "versions", "publication_date", "token_budget"}
+    )
+    scores = {metric.metric: metric for metric in artifact.metrics}
+    assert all(
+        scores[name].status == "scored" and scores[name].score == 1
+        for name in (
+            "candidate_hit_at_k",
+            "candidate_mrr",
+            "final_hit_at_k",
+            "final_mrr",
+        )
+    )
+    assert scores["ragas_faithfulness"].status == "not_applicable"
+    assert all(judge.status == "not_applicable" for judge in artifact.judges)
+
+    manifest = RagEvalRunManifest(
+        run_id="failed-generation",
+        mode="end_to_end",
+        configuration=config,
+        selected_case_ids=[case.case_id],
+    )
+    run_dir = RunRecorder().write(tmp_path, manifest, [artifact])
+    summary = ReportWriter().write(run_dir, manifest, [artifact], cases=[case])
+    assert summary.execution_failures == 1
+    assert summary.metric_status_counts["scored"] == 4
+    report = (run_dir / "summary.md").read_text()
+    assert "invalid structured answer" in report
+    assert "canonical-chunk-1" in report
+    assert "No validated generation output was produced" in report
+
+
+@pytest.mark.asyncio
+async def test_ma_business_overview_keeps_real_case_evidence_on_generation_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    dataset = DatasetLoader().load(root / "evals/datasets/thesis_rag_gold.jsonl")
+    case = next(
+        item for item in dataset.cases if item.case_id == "ma_business_overview"
+    )
+    config = _config(dataset.manifest.content_sha256).model_copy(
+        update={"top_k": len(case.gold_evidence)}
+    )
+    runner, retriever, model = _runner()
+
+    async def retrieve_gold(request):
+        excerpts = [
+            FilingEvidenceExcerpt(
+                rank=rank,
+                chunk_id=f"gold:{passage.anchor_id}",
+                text=passage.text,
+                source=passage.source,
+            )
+            for rank, passage in enumerate(case.gold_evidence, start=1)
+        ]
+        bundle = FilingEvidenceBundle(
+            request=request,
+            parser_version="parser-v1",
+            splitter_version="splitter-v1",
+            embedding_version="embedding-v1",
+            excerpts=excerpts,
+        )
+        return bundle, excerpts
+
+    async def fail_generation(*args: object, **kwargs: object) -> None:
+        raise ValueError("invalid structured answer")
+
+    monkeypatch.setattr(retriever, "retrieve_with_candidates", retrieve_gold)
+    monkeypatch.setattr(model, "generate", fail_generation)
+    artifact = await runner.run_case(
+        case,
+        run_id="ma-business-overview-regression",
+        mode="end_to_end",
+        configuration=config,
+    )
+
+    assert artifact.execution_error == "ValueError: invalid structured answer"
+    assert artifact.retrieval_result is not None
+    assert len(artifact.retrieval_result.excerpts) == 2
+    assert artifact.packed_context is not None
+    assert len(artifact.packed_context.included_chunk_ids) == 2
+    assert "Payment network" in artifact.packed_context.formatted_context
+    assert artifact.generation_result is None
 
 
 @pytest.mark.asyncio

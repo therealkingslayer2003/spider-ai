@@ -23,7 +23,7 @@ _TASK_INSTRUCTIONS: dict[AnalysisTask, str] = {
 
 
 class ThesisFilingPromptBuilder:
-    version = "thesis-filing-grounded-v3"
+    version = "thesis-filing-grounded-v4"
 
     @staticmethod
     def format_excerpt(citation_id: str, item: FilingEvidenceExcerpt) -> str:
@@ -57,9 +57,14 @@ class ThesisFilingPromptBuilder:
             "period-column alignment. State the reported unit and scale in "
             "numeric answers, including units stated in table headers. Do not "
             "perform financial calculations. "
-            "Use partial_evidence only when a requested component is missing "
-            "but another can be answered; name that component in missing_data. "
-            "Use insufficient_evidence when no requested fact can be supported.\n"
+            "Answer every supported part of the question directly in answer, "
+            "with its supporting E IDs in answer.evidence_ids. When all "
+            "requested parts are supported, use answered and leave missing_data "
+            "empty. Use partial_evidence only when an explicitly requested "
+            "part is missing: still provide a cited answer for the supported "
+            "parts and name only the missing part in missing_data. Do not list "
+            "optional extra detail as missing. Use insufficient_evidence only "
+            "when no requested part can be supported; then omit answer.\n"
             f"Task: {_TASK_INSTRUCTIONS[task]}\n"
             f"Asset: {request.asset}; as_of: {request.as_of.date()}\n"
             f"Question: {request.question}\n\n"

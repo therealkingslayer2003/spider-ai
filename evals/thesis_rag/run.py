@@ -343,17 +343,24 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
             )
             for variant, distractors in variants:
                 try:
-                    artifacts.append(
-                        await runner.run_case(
-                            case,
-                            run_id=run_id,
-                            mode=args.mode,
-                            configuration=configuration,
-                            chunk_mapping=mapping,
-                            variant=variant,
-                            distractors=distractors,
-                        )
+                    artifact = await runner.run_case(
+                        case,
+                        run_id=run_id,
+                        mode=args.mode,
+                        configuration=configuration,
+                        chunk_mapping=mapping,
+                        variant=variant,
+                        distractors=distractors,
                     )
+                    if artifact.execution_error:
+                        logger.error(
+                            "thesis_rag.eval.case_failed case_id=%s variant=%s "
+                            "stage=generation reason=%s",
+                            case.case_id,
+                            variant,
+                            artifact.execution_error,
+                        )
+                    artifacts.append(artifact)
                 except Exception as exc:
                     reason = f"{type(exc).__name__}: {exc}"
                     logger.error(
