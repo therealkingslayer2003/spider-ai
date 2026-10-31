@@ -229,7 +229,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
         token_counter=counter,
     )
     reranker = (
-        LexicalFilingReranker()
+        LexicalFilingReranker(dense_weight=settings.thesis_rag_retrieval_dense_weight)
         if settings.thesis_rag_retrieval_rerank_enabled
         else None
     )
@@ -252,6 +252,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
             "embedding_version": embeddings.version,
             "ranking_version": reranker.version if reranker else "dense-v1",
             "candidate_k": str(settings.thesis_rag_retrieval_candidate_k),
+            "dense_weight": str(settings.thesis_rag_retrieval_dense_weight),
             "chat_context_window": str(settings.ollama_num_ctx),
             "chat_temperature": str(settings.ollama_temperature),
             "judge_temperature": "0",

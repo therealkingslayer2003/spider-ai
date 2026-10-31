@@ -34,5 +34,11 @@
     "question": "What were net cash flows from operations for the six months ended June 30, 2026?",
     "relevant_text": ["Other financial highlights for the six months ended June 30, 2026", "$6.8 billion"],
     "expected_answer": "$6.8 billion"
+  },
+  {
+    "name": "business_overview_category_contributions",
+    "question": "Describe Mastercard's two revenue categories and their Q2 2026 contribution and growth drivers.",
+    "relevant_text": ["Net revenue by category:", "Payment network | $ | 5,451", "Value-added services and solutions | 3,826"],
+    "expected_answer": "Payment network $5,451 million; value-added services and solutions $3,826 million"
   }
 ]

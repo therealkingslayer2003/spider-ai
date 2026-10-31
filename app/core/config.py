@@ -56,13 +56,12 @@ class Settings(BaseSettings):
     thesis_rag_chunk_max_tokens: int = Field(default=450, ge=50)
     thesis_rag_chunk_overlap_tokens: int = Field(default=40, ge=0)
     thesis_rag_retrieval_top_k: int = Field(default=6, gt=0)
-    thesis_rag_retrieval_candidate_k: int = Field(default=16, gt=0)
+    thesis_rag_retrieval_candidate_k: int = Field(default=80, gt=0)
     thesis_rag_retrieval_rerank_enabled: bool = True
+    thesis_rag_retrieval_dense_weight: float = Field(default=0.2, ge=0, le=1)
     thesis_rag_generation_reserved_output_tokens: int = Field(default=2048, gt=0)
     thesis_rag_generation_safety_margin_tokens: int = Field(default=128, ge=0)
-    thesis_rag_generation_fallback_safety_margin_tokens: int = Field(
-        default=512, ge=0
-    )
+    thesis_rag_generation_fallback_safety_margin_tokens: int = Field(default=512, ge=0)
     ollama_temperature: float = 0.2
     ollama_num_ctx: int = 16384
     fmp_enabled: bool = False

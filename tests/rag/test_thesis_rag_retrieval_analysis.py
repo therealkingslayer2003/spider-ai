@@ -450,13 +450,51 @@ async def test_reranking_prefers_matching_metric_and_period_after_dense_search()
         metadata,
         embeddings,
         index,
-        reranker=LexicalFilingReranker(),
+        reranker=LexicalFilingReranker(dense_weight=0.2),
         candidate_k=3,
     ).retrieve(request)
     assert [item.chunk_id for item in reranked.excerpts] == ["chunk-1"]
     assert reranked.excerpts[0].retrieval_distance == 0.2
-    assert reranked.ranking_version == "dense-lexical-v1"
+    assert reranked.ranking_version == "dense-lexical-v2-d0.2"
     assert metadata.chunk_reads == [["chunk-0"], ["chunk-0", "chunk-1", "chunk-2"]]
+
+
+def test_reranker_recovers_quarterly_category_table_for_compound_question() -> None:
+    question = (
+        "Describe Example Corp's two revenue categories and their Q2 2026 "
+        "contribution and growth drivers."
+    )
+    passages = [
+        "Revenue growth drivers for the six months ended 2026.",
+        "Three Months Ended June 30, 2026: operating income increased.",
+        "Revenue recognized from obligations in Q2 2026 was $20 million.",
+        "Three Months Ended June 30, | 2026 | 2025\n"
+        "(in millions)\nNet revenue by category:\n"
+        "Payment network | $ | 120 | $ | 100\n"
+        "Value-added services | 80 | 70",
+        "Net revenue growth drivers for the second quarter of 2026.",
+    ]
+    matches = [
+        FilingVectorMatch(chunk_id=f"chunk-{i}", distance=0.1 + i / 10)
+        for i in range(len(passages))
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(passages)}
+    ranked = LexicalFilingReranker(dense_weight=0.2).rerank(question, matches, chunks)
+    assert "chunk-3" in [item.chunk_id for item in ranked[:2]]
+    other_period = LexicalFilingReranker(dense_weight=0.2).rerank(
+        "What drove revenue growth for the six months ended 2026?",
+        matches,
+        chunks,
+    )
+    assert other_period[0].chunk_id == "chunk-0"
+
+
+def test_reranker_version_tracks_dense_weight() -> None:
+    assert LexicalFilingReranker(dense_weight=0.2).version != (
+        LexicalFilingReranker(dense_weight=0.2000001).version
+    )
+    with pytest.raises(ValueError, match="between zero and one"):
+        LexicalFilingReranker(dense_weight=1.1)
 
 
 @pytest.mark.asyncio

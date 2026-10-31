@@ -180,8 +180,11 @@ def get_filing_retrieval_service() -> SecFilingRetrievalService:
         embeddings,
         ChromaFilingVectorIndex(settings.spider_ai_chroma_path),
         reranker=(
-            LexicalFilingReranker()
-            if settings.thesis_rag_retrieval_rerank_enabled else None
+            LexicalFilingReranker(
+                dense_weight=settings.thesis_rag_retrieval_dense_weight
+            )
+            if settings.thesis_rag_retrieval_rerank_enabled
+            else None
         ),
         candidate_k=settings.thesis_rag_retrieval_candidate_k,
     )

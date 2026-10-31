@@ -83,11 +83,18 @@ async def _run(
                 documents=[(document, raw)],
             )
             assert corpus.index_version is not None
+            reranker = (
+                LexicalFilingReranker(
+                    dense_weight=settings.thesis_rag_retrieval_dense_weight
+                )
+                if rerank
+                else None
+            )
             retriever = SecFilingRetrievalService(
                 metadata,
                 embeddings,
                 index,
-                reranker=LexicalFilingReranker() if rerank else None,
+                reranker=reranker,
                 candidate_k=settings.thesis_rag_retrieval_candidate_k,
             )
             results = []
@@ -135,7 +142,7 @@ async def _run(
                 "embedding_version": embeddings.version,
                 "index_version": corpus.index_version,
                 "top_k": top_k,
-                "ranking_version": "dense-lexical-v1" if rerank else "dense-v1",
+                "ranking_version": reranker.version if reranker else "dense-v1",
                 "coverage_at_k": sum(rank is not None for rank in ranks) / len(ranks),
                 "mean_reciprocal_rank": sum(
                     1 / rank for rank in ranks if rank is not None

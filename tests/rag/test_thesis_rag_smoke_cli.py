@@ -39,9 +39,7 @@ from tests.rag.test_inspect_thesis_rag_cli import _load_fixture, _processing_com
 REPORT_ROOT = Path(__file__).resolve().parent / "rag_retrieval_test_runs"
 
 
-def _save_report(
-    run: FilingRagRun, *, fixture: str, task: str
-) -> tuple[Path, str]:
+def _save_report(run: FilingRagRun, *, fixture: str, task: str) -> tuple[Path, str]:
     report_id = uuid4().hex
     report = {
         "report_id": report_id,
@@ -119,8 +117,11 @@ async def _run(args: argparse.Namespace) -> None:
                     embeddings,
                     index,
                     reranker=(
-                        LexicalFilingReranker()
-                        if settings.thesis_rag_retrieval_rerank_enabled else None
+                        LexicalFilingReranker(
+                            dense_weight=settings.thesis_rag_retrieval_dense_weight
+                        )
+                        if settings.thesis_rag_retrieval_rerank_enabled
+                        else None
                     ),
                     candidate_k=settings.thesis_rag_retrieval_candidate_k,
                 ),

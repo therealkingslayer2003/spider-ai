@@ -253,10 +253,15 @@ current Nomic embedding version before dense search. The
 per-corpus Chroma collection provides the scope filter; only returned IDs are
 batch-loaded as canonical SQL chunks. Retrieval does not rescan every indexed
 chunk on each query. Dense mode preserves ascending Chroma L2 distance. The
-configured `dense-lexical-v1` mode retrieves a bounded candidate set and
-reranks its canonical text by query-term and adjacent-phrase overlap, using
-dense rank as a small tie-breaker. It returns the final `top_k` and retains each
-candidate's original distance. `THESIS_RAG_RETRIEVAL_RERANK_ENABLED=false`
+configured `dense-lexical-v2` mode retrieves a bounded candidate set and
+reranks its canonical text by BM25 term frequency with plural normalization
+and a quarter-to-three-month query expansion. Dense rank remains a configurable
+prior (`THESIS_RAG_RETRIEVAL_DENSE_WEIGHT`, default 0.2) recorded in the ranking
+version.
+The default candidate limit is 80, measured against the MA overview case where
+the relevant table ranked 67th in dense search. It returns the final `top_k` and
+retains each candidate's original distance.
+`THESIS_RAG_RETRIEVAL_RERANK_ENABLED=false`
 reproduces the dense baseline; `THESIS_RAG_RETRIEVAL_CANDIDATE_K` controls the
 candidate set separately from `THESIS_RAG_RETRIEVAL_TOP_K`. Results include a
 `ranking_version` so comparisons remain explicit. Retrieval preserves
