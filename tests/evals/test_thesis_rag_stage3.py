@@ -5,7 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from ragas.metrics.collections.factual_correctness.util import ClaimDecompositionInput
+from ragas.metrics.collections.faithfulness.util import StatementFaithfulnessAnswer
 
+import evals.thesis_rag.evaluation as evaluation_module
 from app.domain.schemas.thesis_rag import FilingEvidenceBundle, FilingEvidenceExcerpt
 from evals.asset_snapshot.config import EvalSettings
 from evals.thesis_rag.calibrate import CalibrationExample
@@ -21,6 +24,13 @@ from evals.thesis_rag.models import (
     SemanticJudgeResult,
 )
 from evals.thesis_rag.noise import distractors_for, load_noise_variants
+from evals.thesis_rag.ragas_metrics import align_statement_verdicts
+from evals.thesis_rag.ragas_prompts import (
+    ThesisClaimDecompositionPrompt,
+    ThesisContextPrecisionPrompt,
+    ThesisContextRecallPrompt,
+    ThesisStatementGeneratorPrompt,
+)
 from evals.thesis_rag.reporting import ReportWriter, RunRecorder
 from evals.thesis_rag.rescore import rescore
 from evals.thesis_rag.run import _failed_artifact
@@ -35,7 +45,36 @@ from tests.evals.test_thesis_rag_eval_skeleton import (
 
 
 def _ragas(llm: object) -> RagasEvaluator:
-    return RagasEvaluator(llm, timeout_seconds=2, retries=0, concurrency=1)
+    return RagasEvaluator(
+        llm,
+        timeout_seconds=2,
+        context_precision_per_chunk_timeout_seconds=1,
+        factual_timeout_seconds=4,
+        retries=0,
+        concurrency=1,
+    )
+
+
+def test_ragas_statement_verdicts_align_to_requested_order() -> None:
+    first = StatementFaithfulnessAnswer(
+        statement="First claim.", reason="supported", verdict=1
+    )
+    second = StatementFaithfulnessAnswer(
+        statement="Second claim.", reason="unsupported", verdict=0
+    )
+    extra = StatementFaithfulnessAnswer(
+        statement="Unrequested claim.", reason="irrelevant", verdict=1
+    )
+    assert align_statement_verdicts(
+        ["First claim.", "Second claim."], [second, extra, first]
+    ) == [first, second]
+    with pytest.raises(ValueError, match="omitted or rewrote"):
+        align_statement_verdicts(["First claim.", "Missing claim."], [first, second])
+    with pytest.raises(ValueError, match="non-binary"):
+        align_statement_verdicts(
+            ["First claim."],
+            [first.model_copy(update={"verdict": 2})],
+        )
 
 
 @pytest.mark.asyncio
@@ -57,6 +96,7 @@ async def test_hit_mrr_separate_dense_candidates_and_final_ranking() -> None:
         anchor_chunk_ids={
             case.gold_evidence[0].anchor_id: ["alternative-valid", relevant.chunk_id]
         },
+        case_relevant_chunk_ids={case.case_id: [relevant.chunk_id]},
     )
     scores = {
         result.metric: result
@@ -73,7 +113,7 @@ async def test_hit_mrr_separate_dense_candidates_and_final_ranking() -> None:
         for item in DeterministicRetrievalMetrics.evaluate(artifact, case, wrong)
     )
     missing = mapping.model_copy(
-        update={"anchor_chunk_ids": {case.gold_evidence[0].anchor_id: ["absent"]}}
+        update={"case_relevant_chunk_ids": {case.case_id: ["absent"]}}
     )
     missed = {
         result.metric: result
@@ -81,6 +121,83 @@ async def test_hit_mrr_separate_dense_candidates_and_final_ranking() -> None:
     }
     assert missed["candidate_hit_at_k"].score == 0.0
     assert missed["final_mrr"].score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_shared_anchor_uses_question_specific_relevance() -> None:
+    case = _case()
+    other_case = case.model_copy(update={"case_id": "same_anchor_other_question"})
+    runner, _, _ = _runner()
+    artifact = await runner.run_case(
+        case, run_id="run", mode="end_to_end", configuration=_config("b" * 64)
+    )
+    assert artifact.retrieval_result is not None
+    source = artifact.retrieval_result.excerpts[0]
+    alternative = source.model_copy(update={"chunk_id": "other-fact", "rank": 1})
+    artifact.candidate_results = [alternative, source.model_copy(update={"rank": 2})]
+    mapping = RagEvalChunkMapping(
+        dataset_sha256="b" * 64,
+        corpus=CORPUS,
+        parser_version="parser-v1",
+        splitter_version="splitter-v1",
+        anchor_chunk_ids={case.gold_evidence[0].anchor_id: [source.chunk_id]},
+        case_relevant_chunk_ids={
+            case.case_id: [source.chunk_id],
+            other_case.case_id: ["other-fact"],
+        },
+    )
+    first = {
+        m.metric: m
+        for m in DeterministicRetrievalMetrics.evaluate(artifact, case, mapping)
+    }
+    second = {
+        m.metric: m
+        for m in DeterministicRetrievalMetrics.evaluate(artifact, other_case, mapping)
+    }
+    assert first["candidate_mrr"].score == 0.5
+    assert second["candidate_mrr"].score == 1.0
+
+
+def test_baseline_rejects_different_relevance_mapping() -> None:
+    current = RagEvalRunManifest(
+        run_id="current",
+        mode="retrieval",
+        configuration=_config("b" * 64),
+        selected_case_ids=[_case().case_id],
+    )
+    baseline = current.model_copy(deep=True)
+    current.configuration.settings["chunk_mapping_sha256"] = "a" * 64
+    baseline.configuration.settings["chunk_mapping_sha256"] = "c" * 64
+    with pytest.raises(ValueError, match="Baseline uses a different"):
+        ReportWriter._require_compatible(current, baseline)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ragas_metric_set",
+        "judge_num_predict",
+        "judge_reasoning",
+        "factual_decomposition_prompt_version",
+        "statement_generator_prompt_version",
+        "nli_alignment_version",
+        "context_precision_prompt_version",
+        "context_precision_reference_version",
+        "context_recall_prompt_version",
+    ],
+)
+def test_baseline_rejects_different_judge_processing(key: str) -> None:
+    current = RagEvalRunManifest(
+        run_id="current",
+        mode="end_to_end",
+        configuration=_config("b" * 64),
+        selected_case_ids=[_case().case_id],
+    )
+    baseline = current.model_copy(deep=True)
+    current.configuration.settings[key] = "current"
+    baseline.configuration.settings[key] = "baseline"
+    with pytest.raises(ValueError, match="Baseline uses a different"):
+        ReportWriter._require_compatible(current, baseline)
 
 
 @pytest.mark.asyncio
@@ -99,6 +216,7 @@ async def test_ragas_uses_retrieved_for_context_metrics_and_packed_for_generatio
     )
     artifact.retrieval_result.excerpts.append(extra)
     observed: dict[str, tuple[dict, dict]] = {}
+    prompts: dict[str, type] = {}
 
     def metric_type(name: str):
         class FakeMetric:
@@ -107,6 +225,10 @@ async def test_ragas_uses_retrieved_for_context_metrics_and_packed_for_generatio
 
             async def ascore(self, **kwargs):
                 observed[name] = (self.options, kwargs)
+                if hasattr(self, "prompt"):
+                    prompts[name] = type(self.prompt)
+                if hasattr(self, "statement_generator_prompt"):
+                    prompts[name] = type(self.statement_generator_prompt)
                 return SimpleNamespace(value=0.75)
 
         return FakeMetric
@@ -122,7 +244,6 @@ async def test_ragas_uses_retrieved_for_context_metrics_and_packed_for_generatio
                     "ragas_context_recall",
                     "ragas_faithfulness",
                     "ragas_factual_correctness",
-                    "ragas_noise_sensitivity",
                 )
             }
         ),
@@ -136,13 +257,92 @@ async def test_ragas_uses_retrieved_for_context_metrics_and_packed_for_generatio
         "unpacked extra" not in observed["ragas_faithfulness"][1]["retrieved_contexts"]
     )
     assert observed["ragas_factual_correctness"][0]["mode"] == "f1"
-    assert observed["ragas_noise_sensitivity"][0]["mode"] == "irrelevant"
+    assert prompts["ragas_context_precision"] is ThesisContextPrecisionPrompt
+    assert prompts["ragas_context_recall"] is ThesisContextRecallPrompt
+    assert prompts["ragas_factual_correctness"] is ThesisClaimDecompositionPrompt
+    assert prompts["ragas_faithfulness"] is ThesisStatementGeneratorPrompt
+    assert observed["ragas_context_recall"][1]["reference"].startswith("- ")
+    assert (
+        observed["ragas_context_recall"][1]["user_input"]
+        == observed["ragas_context_recall"][1]["reference"]
+    )
+    assert observed["ragas_context_precision"][1]["reference"].startswith("- ")
+    factual_inputs = observed["ragas_factual_correctness"][1]
+    assert factual_inputs["response"].startswith(f"Question: {case.question}\nAnswer:")
+    assert factual_inputs["reference"].startswith(f"Question: {case.question}\nAnswer:")
     artifact.generation_result = None
     statuses = {
         result.metric: result.status
         for result in await _ragas(object()).evaluate(artifact, case)
     }
     assert statuses["ragas_faithfulness"] == "not_applicable"
+
+
+def test_factual_decomposition_prompt_preserves_metric_period_and_amount() -> None:
+    prompt = ThesisClaimDecompositionPrompt().to_string(
+        ClaimDecompositionInput(
+            response=(
+                "Question: What were AWS net sales in Q2 2026?\n"
+                "Answer: AWS net sales were $42,232 million in Q2 2026."
+            ),
+            atomicity="low",
+            coverage="low",
+        )
+    )
+    assert "AWS net sales" in prompt
+    assert "$42,232 million" in prompt
+    assert "Q2 2026" in prompt
+    assert "Preserve exact metric names, amounts, units, and periods" in prompt
+    assert "Albert Einstein" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_context_precision_timeout_scales_with_chunk_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = _case()
+    runner, _, _ = _runner()
+    artifact = await runner.run_case(
+        case, run_id="run", mode="retrieval", configuration=_config("b" * 64)
+    )
+    assert artifact.retrieval_result is not None
+    artifact.retrieval_result.excerpts.append(
+        artifact.retrieval_result.excerpts[0].model_copy(
+            update={"chunk_id": "second", "rank": 2}
+        )
+    )
+    waits: list[float] = []
+    metrics: list[object] = []
+
+    async def record_wait(awaitable, *, timeout):
+        waits.append(timeout)
+        return await awaitable
+
+    class FakeMetric:
+        def __init__(self, _llm, **kwargs):
+            metrics.append(self)
+
+        async def ascore(self, **kwargs):
+            return SimpleNamespace(value=1.0)
+
+    monkeypatch.setattr(evaluation_module.asyncio, "wait_for", record_wait)
+    monkeypatch.setattr(
+        RagasEvaluator,
+        "metric_types",
+        staticmethod(
+            lambda: {name: FakeMetric for name in evaluation_module.RAGAS_METRICS}
+        ),
+    )
+    await RagasEvaluator(
+        object(),
+        timeout_seconds=2,
+        context_precision_per_chunk_timeout_seconds=3,
+        factual_timeout_seconds=4,
+        retries=0,
+        concurrency=1,
+    ).evaluate(artifact, case)
+    assert waits == [6, 2]
+    assert isinstance(metrics[0].prompt, ThesisContextPrecisionPrompt)
 
 
 @pytest.mark.asyncio
@@ -214,7 +414,10 @@ async def test_judges_cover_all_narrative_fields_and_reject_wrong_citations() ->
     assert any(finding.verdict == "unsupported" for finding in result[0].findings)
     assert "full_packed_context" not in client.prompts[0]
     assert "full_packed_context" not in client.prompts[1]
+    assert "question" not in client.prompts[0]
+    assert "question" not in client.prompts[1]
     assert "full_packed_context" in client.prompts[2]
+    assert "question" in client.prompts[2]
     bad = await SemanticJudges(
         model="test",
         base_url="http://localhost",
@@ -251,7 +454,8 @@ def test_labelled_calibration_paths_cover_claim_fields() -> None:
         .read_text(encoding="utf-8")
         .splitlines()
     ]
-    assert len(examples) == 3
+    assert len(examples) == 12
+    assert len({item.example_id for item in examples}) == len(examples)
     for example in examples:
         paths = set(_claims(example.answer))
         assert all(set(labels) == paths for labels in example.expected.values())
@@ -336,7 +540,13 @@ async def test_rescore_saved_artifact_without_retrieval_or_generation(
     )
     assert retriever.calls == 0 and model.calls == 1
     assert (output / "summary.json").is_file()
-    assert "Judge model not configured" in (output / "case_results.jsonl").read_text()
+    case_results = (output / "case_results.jsonl").read_text()
+    assert "Judge model not configured" in case_results
+    assert "ragas_noise_sensitivity" not in case_results
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["configuration"]["settings"]["ragas_metric_set"] == ",".join(
+        evaluation_module.RAGAS_METRICS
+    )
 
 
 def test_execution_failure_is_recorded_as_error_without_fabricated_stage_data(
@@ -387,6 +597,7 @@ async def test_generation_failure_keeps_retrieval_and_context_for_scoring(
         parser_version="parser-v1",
         splitter_version="splitter-v1",
         anchor_chunk_ids={case.gold_evidence[0].anchor_id: ["canonical-chunk-1"]},
+        case_relevant_chunk_ids={case.case_id: ["canonical-chunk-1"]},
     )
     artifact = await runner.run_case(
         case,
@@ -567,6 +778,16 @@ async def test_markdown_report_shows_candidate_and_final_retrieval_ranks(
     assert "| 1 | `canonical-chunk-1` | 0.2000 |" in report
     assert "Net Revenue \\| $ \\| 9,277" in report
     assert "No validated generation output was produced" in report
+
+    assert artifact.retrieval_result is not None
+    artifact.retrieval_result.ranking_version = "hybrid-rrf-v2-example"
+    hybrid = artifact.model_copy(deep=True, update={"run_id": "ranked-hybrid"})
+    hybrid_manifest = manifest.model_copy(update={"run_id": "ranked-hybrid"})
+    hybrid_dir = RunRecorder().write(tmp_path, hybrid_manifest, [hybrid])
+    ReportWriter().write(hybrid_dir, hybrid_manifest, [hybrid], cases=[case])
+    hybrid_report = (hybrid_dir / "summary.md").read_text()
+    assert "Hybrid candidates" in hybrid_report
+    assert "Dense candidates" not in hybrid_report
 
 
 def test_baseline_delta_requires_same_scored_case_and_variant() -> None:

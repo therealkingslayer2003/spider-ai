@@ -105,6 +105,8 @@ class ReportWriter:
             for stage, value in artifact.timings_ms.items():
                 timings[stage].append(value)
             for metric in artifact.metrics:
+                if metric.duration_ms is not None:
+                    timings[f"metric:{metric.metric}"].append(metric.duration_ms)
                 if metric.status == "scored" and metric.score is not None:
                     scores[metric.metric].append(metric.score)
                     case = case_by_id.get(artifact.case_id)
@@ -115,6 +117,9 @@ class ReportWriter:
                         breakdown[f"task:{case.task}"][metric.metric].append(
                             metric.score
                         )
+            for judge in artifact.judges:
+                if judge.duration_ms is not None:
+                    timings[f"judge:{judge.judge}"].append(judge.duration_ms)
         summary = RagEvalSummary(
             run_id=manifest.run_id,
             case_count=len(artifacts),
@@ -135,9 +140,7 @@ class ReportWriter:
             baseline_run_id=baseline_id,
             metric_deltas=metric_deltas,
             regressions={
-                name: delta
-                for name, delta in metric_deltas.items()
-                if (delta > 0 if name == "ragas_noise_sensitivity" else delta < 0)
+                name: delta for name, delta in metric_deltas.items() if delta < 0
             },
             metric_means={
                 name: sum(values) / len(values) for name, values in scores.items()
@@ -241,12 +244,32 @@ class ReportWriter:
             != baseline.configuration.ragas_version
             or current.configuration.factual_correctness_mode
             != baseline.configuration.factual_correctness_mode
-            or current.configuration.noise_sensitivity_mode
-            != baseline.configuration.noise_sensitivity_mode
             or current.configuration.settings.get("noise_variant_digest")
             != baseline.configuration.settings.get("noise_variant_digest")
+            or current.configuration.settings.get("chunk_mapping_sha256")
+            != baseline.configuration.settings.get("chunk_mapping_sha256")
+            or any(
+                current.configuration.settings.get(key)
+                != baseline.configuration.settings.get(key)
+                for key in (
+                    "ragas_metric_set",
+                    "judge_num_ctx",
+                    "judge_num_predict",
+                    "judge_reasoning",
+                    "factual_correctness_input_version",
+                    "factual_decomposition_prompt_version",
+                    "statement_generator_prompt_version",
+                    "nli_alignment_version",
+                    "context_recall_reference_version",
+                    "context_precision_prompt_version",
+                    "context_precision_reference_version",
+                    "context_recall_prompt_version",
+                )
+            )
         ):
-            raise ValueError("Baseline uses a different dataset, corpus, mode or cases")
+            raise ValueError(
+                "Baseline uses a different dataset, corpus, mapping, mode or cases"
+            )
 
     @staticmethod
     def _metric_deltas(

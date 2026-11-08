@@ -131,6 +131,7 @@ def test_chunk_map_is_bound_to_dataset_and_ready_corpus() -> None:
         parser_version="parser-v1",
         splitter_version="splitter-v1",
         anchor_chunk_ids={},
+        case_relevant_chunk_ids={},
     )
     with pytest.raises(EvalDatasetError, match="another dataset or index"):
         validate_chunk_mapping(dataset, mapping, corpus, [])
@@ -162,9 +163,24 @@ def test_chunk_map_is_bound_to_dataset_and_ready_corpus() -> None:
         anchor_id: [chunk.chunk_id]
         for anchor_id, chunk in zip(anchors, chunks, strict=True)
     }
+    mapping.case_relevant_chunk_ids = {
+        case.case_id: [mapping.anchor_chunk_ids[case.gold_evidence[0].anchor_id][0]]
+        for case in dataset.cases
+        if case.asset == selected.asset
+        and case.expected_status != "insufficient_evidence"
+    }
     validate_chunk_mapping(dataset, mapping, corpus, chunks)
-    mapping.anchor_chunk_ids.pop(next(iter(mapping.anchor_chunk_ids)))
+    removed_anchor = next(iter(mapping.anchor_chunk_ids))
+    removed_chunk_ids = mapping.anchor_chunk_ids.pop(removed_anchor)
     with pytest.raises(EvalDatasetError, match="cover selected"):
+        validate_chunk_mapping(dataset, mapping, corpus, chunks)
+    mapping.anchor_chunk_ids[removed_anchor] = removed_chunk_ids
+    removed_case_ids = mapping.case_relevant_chunk_ids.pop(selected.case_id)
+    with pytest.raises(EvalDatasetError, match="Case relevance mapping missing"):
+        validate_chunk_mapping(dataset, mapping, corpus, chunks)
+    mapping.case_relevant_chunk_ids[selected.case_id] = removed_case_ids
+    mapping.case_relevant_chunk_ids[selected.case_id] = ["outside-corpus"]
+    with pytest.raises(EvalDatasetError, match="leaves its corpus"):
         validate_chunk_mapping(dataset, mapping, corpus, chunks)
 
 

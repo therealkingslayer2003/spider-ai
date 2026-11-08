@@ -28,7 +28,7 @@ from app.domain.schemas.thesis_rag import (
 from app.llm.prompts.thesis_filing_prompt_builder import AnalysisTask
 
 SCHEMA_VERSION: Final[Literal["thesis-rag-eval-v1"]] = "thesis-rag-eval-v1"
-JUDGE_RUBRIC_VERSION: Final = "thesis-rag-judges-v2"
+JUDGE_RUBRIC_VERSION: Final = "thesis-rag-judges-v7-claim-only-citation-v1"
 EvalMode = Literal["retrieval", "fixed_context", "end_to_end"]
 ReviewStatus = Literal["pending_manual_review", "approved", "rejected"]
 MetricStatus = Literal["scored", "not_applicable", "error", "unimplemented"]
@@ -115,14 +115,15 @@ class RagEvalDataset(BaseModel):
 
 
 class RagEvalChunkMapping(BaseModel):
-    """Index-specific mapping kept outside the source-grounded gold dataset."""
+    """Index-specific source locations and question relevance labels."""
 
-    schema_version: Literal["thesis-rag-chunk-map-v1"] = "thesis-rag-chunk-map-v1"
+    schema_version: Literal["thesis-rag-chunk-map-v2"] = "thesis-rag-chunk-map-v2"
     dataset_sha256: Sha256
     corpus: FilingCorpusVersion
     parser_version: Text
     splitter_version: Text
     anchor_chunk_ids: dict[str, list[Text]]
+    case_relevant_chunk_ids: dict[str, list[Text]]
 
 
 class MetricResult(BaseModel):
@@ -131,6 +132,7 @@ class MetricResult(BaseModel):
     score: FiniteFloat | None = None
     reason: Text | None = None
     mode: Text | None = None
+    duration_ms: FiniteFloat | None = None
 
     @model_validator(mode="after")
     def validate_score_state(self) -> "MetricResult":
@@ -159,6 +161,7 @@ class SemanticJudgeResult(BaseModel):
     status: MetricStatus
     findings: list[JudgeFinding] = Field(default_factory=list)
     reason: Text | None = None
+    duration_ms: FiniteFloat | None = None
 
     @model_validator(mode="after")
     def validate_status(self) -> "SemanticJudgeResult":
@@ -182,7 +185,6 @@ class RagEvalRunConfig(BaseModel):
     settings: dict[str, str] = Field(default_factory=dict)
     rubric_version: Text = JUDGE_RUBRIC_VERSION
     factual_correctness_mode: Literal["precision", "recall", "f1"] = "f1"
-    noise_sensitivity_mode: Literal["relevant", "irrelevant"] = "irrelevant"
 
 
 class RagEvalRunArtifact(BaseModel):

@@ -180,7 +180,14 @@ def _runner() -> tuple[EvalRunner, _Retrieval, _Model]:
                 model, prompts, counter, model_version="test-chat"
             ),
             DeterministicChecks(),
-            RagasEvaluator(None, timeout_seconds=2, retries=0, concurrency=1),
+            RagasEvaluator(
+                None,
+                timeout_seconds=2,
+                context_precision_per_chunk_timeout_seconds=1,
+                factual_timeout_seconds=4,
+                retries=0,
+                concurrency=1,
+            ),
             SemanticJudges(
                 model="judge-test",
                 base_url="http://localhost:11434",
@@ -280,11 +287,20 @@ async def test_runner_modes_reuse_real_context_and_generation_services() -> None
     assert (
         next(
             check
-            for check in DeterministicChecks.run(tampered)
+            for check in DeterministicChecks.run(tampered, case)
             if check.check == "publication_date"
         ).status
         == "failed"
     )
+
+    future_case = case.model_copy(update={"expected_status": "insufficient_evidence"})
+    status_check = next(
+        check
+        for check in DeterministicChecks.run(end_to_end, future_case)
+        if check.check == "expected_status"
+    )
+    assert status_check.status == "failed"
+    assert status_check.reason == "Expected insufficient_evidence, got answered"
 
 
 @pytest.mark.asyncio
@@ -329,5 +345,4 @@ def test_pinned_ragas_metric_api_is_available() -> None:
         "ragas_context_recall",
         "ragas_faithfulness",
         "ragas_factual_correctness",
-        "ragas_noise_sensitivity",
     }

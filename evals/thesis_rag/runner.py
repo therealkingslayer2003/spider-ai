@@ -135,7 +135,7 @@ class EvalRunner:
             generation_result=generation,
             timings_ms=timings,
         )
-        artifact.checks = self._checks.run(artifact)
+        artifact.checks = self._checks.run(artifact, case)
         if generation_error:
             artifact.checks.insert(
                 0,

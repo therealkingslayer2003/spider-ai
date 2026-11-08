@@ -39,7 +39,7 @@ def build_markdown_report(
             f"judge rubric: `{config.rubric_version}`",
             f"- Cases: `{summary.case_count}`; "
             f"unreviewed: `{summary.unreviewed_cases}`",
-            f"- Structural check failures: `{summary.check_failures}`; "
+            f"- Check failures: `{summary.check_failures}`; "
             f"execution failures: `{summary.execution_failures}`",
             "- Estimated generation tokens: "
             f"input `{summary.prompt_tokens_estimated}`; "
@@ -112,8 +112,6 @@ def build_markdown_report(
             [
                 "",
                 "## Noisy minus clean",
-                "",
-                "Paired score deltas are separate from Ragas Noise Sensitivity.",
                 "",
                 "| Metric | Delta |",
                 "|---|---:|",
@@ -266,7 +264,20 @@ def _append_retrieval(lines: list[str], artifact: RagEvalRunArtifact) -> None:
     if artifact.mode == "fixed_context":
         lines.extend(["Retrieval was skipped for this fixed-context case.", ""])
         return
-    lines.extend(["**Dense candidates** (lower distance is closer)", ""])
+    hybrid = bool(
+        artifact.retrieval_result
+        and artifact.retrieval_result.ranking_version.startswith("hybrid-")
+    )
+    lines.extend(
+        [
+            (
+                "**Hybrid candidates** (distance shown only for dense matches)"
+                if hybrid
+                else "**Dense candidates** (lower distance is closer)"
+            ),
+            "",
+        ]
+    )
     candidates = artifact.candidate_results or []
     if candidates:
         lines.extend(["| Rank | Chunk ID | Distance |", "|---:|---|---:|"])

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import subprocess
 from dataclasses import dataclass
@@ -12,7 +13,10 @@ from uuid import uuid4
 
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
-from app.agents.asset_thesis.rag.reranking import LexicalFilingReranker
+from app.agents.asset_thesis.rag.reranking import (
+    HybridFilingCandidateRanker,
+    LexicalFilingReranker,
+)
 from app.agents.asset_thesis.rag.retrieval import SecFilingRetrievalService
 from app.api.dependencies import (
     get_filing_analytical_generator,
@@ -32,7 +36,15 @@ from evals.asset_snapshot.config import get_eval_settings
 from evals.asset_snapshot.eval_llm import EvalOllamaClient
 from evals.thesis_rag.dataset import DatasetLoader, validate_chunk_mapping
 from evals.thesis_rag.evaluation import (
+    CONTEXT_PRECISION_PROMPT_VERSION,
+    CONTEXT_PRECISION_REFERENCE_VERSION,
+    CONTEXT_RECALL_PROMPT_VERSION,
+    CONTEXT_RECALL_REFERENCE_VERSION,
+    FACTUAL_CORRECTNESS_INPUT_VERSION,
+    FACTUAL_DECOMPOSITION_PROMPT_VERSION,
+    NLI_ALIGNMENT_VERSION,
     RAGAS_METRICS,
+    STATEMENT_GENERATOR_PROMPT_VERSION,
     DeterministicChecks,
     RagasEvaluator,
     SemanticJudges,
@@ -209,6 +221,11 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
     ):
         raise ValueError("Evaluation stores must be separate from application stores")
     judge_settings = get_eval_settings()
+    mapping_sha256 = (
+        hashlib.sha256(args.chunk_mapping.read_bytes()).hexdigest()
+        if args.chunk_mapping
+        else None
+    )
     top_k = (
         args.top_k if args.top_k is not None else settings.thesis_rag_retrieval_top_k
     )
@@ -229,9 +246,30 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
         token_counter=counter,
     )
     reranker = (
-        LexicalFilingReranker(dense_weight=settings.thesis_rag_retrieval_dense_weight)
+        LexicalFilingReranker(
+            dense_weight=settings.thesis_rag_retrieval_dense_weight,
+            numeric_table_bonus=(
+                settings.thesis_rag_retrieval_numeric_table_bonus
+                if settings.thesis_rag_retrieval_hybrid_enabled
+                else 0.0
+            ),
+        )
         if settings.thesis_rag_retrieval_rerank_enabled
         else None
+    )
+    hybrid_ranker = (
+        HybridFilingCandidateRanker(
+            lexical_k=settings.thesis_rag_retrieval_lexical_k,
+            dense_weight=settings.thesis_rag_retrieval_fusion_dense_weight,
+            rrf_k=settings.thesis_rag_retrieval_fusion_rrf_k,
+            facet_diversity=settings.thesis_rag_retrieval_facet_diversity_enabled,
+        )
+        if settings.thesis_rag_retrieval_hybrid_enabled
+        else None
+    )
+    ranking_version = (
+        "+".join(item.version for item in (hybrid_ranker, reranker) if item is not None)
+        or "dense-v1"
     )
     configuration = RagEvalRunConfig(
         dataset_version=dataset.manifest.dataset_version,
@@ -250,15 +288,50 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
         settings={
             "embedding_model": settings.ollama_embedding_model,
             "embedding_version": embeddings.version,
-            "ranking_version": reranker.version if reranker else "dense-v1",
+            "ranking_version": ranking_version,
             "candidate_k": str(settings.thesis_rag_retrieval_candidate_k),
             "dense_weight": str(settings.thesis_rag_retrieval_dense_weight),
+            "numeric_table_bonus": str(
+                settings.thesis_rag_retrieval_numeric_table_bonus
+                if settings.thesis_rag_retrieval_hybrid_enabled
+                else 0.0
+            ),
+            "hybrid_enabled": str(settings.thesis_rag_retrieval_hybrid_enabled),
+            "facet_diversity_enabled": str(
+                settings.thesis_rag_retrieval_facet_diversity_enabled
+            ),
+            "lexical_k": str(settings.thesis_rag_retrieval_lexical_k),
+            "fusion_dense_weight": str(
+                settings.thesis_rag_retrieval_fusion_dense_weight
+            ),
+            "fusion_rrf_k": str(settings.thesis_rag_retrieval_fusion_rrf_k),
             "chat_context_window": str(settings.ollama_num_ctx),
             "chat_temperature": str(settings.ollama_temperature),
             "judge_temperature": "0",
+            "ragas_metric_set": ",".join(RAGAS_METRICS),
             "judge_timeout_seconds": str(judge_settings.eval_rag_timeout_seconds),
+            "context_precision_per_chunk_timeout_seconds": str(
+                judge_settings.eval_rag_context_precision_per_chunk_timeout_seconds
+            ),
+            "factual_timeout_seconds": str(
+                judge_settings.eval_rag_factual_timeout_seconds
+            ),
             "judge_retries": str(judge_settings.eval_rag_retries),
             "judge_concurrency": str(judge_settings.eval_rag_concurrency),
+            "judge_num_ctx": str(judge_settings.eval_thesis_rag_num_ctx),
+            "judge_num_predict": str(judge_settings.eval_thesis_rag_num_predict),
+            "judge_reasoning": str(judge_settings.eval_thesis_rag_reasoning),
+            "factual_correctness_input_version": FACTUAL_CORRECTNESS_INPUT_VERSION,
+            "context_recall_reference_version": CONTEXT_RECALL_REFERENCE_VERSION,
+            "context_precision_prompt_version": CONTEXT_PRECISION_PROMPT_VERSION,
+            "context_precision_reference_version": CONTEXT_PRECISION_REFERENCE_VERSION,
+            "context_recall_prompt_version": CONTEXT_RECALL_PROMPT_VERSION,
+            "factual_decomposition_prompt_version": (
+                FACTUAL_DECOMPOSITION_PROMPT_VERSION
+            ),
+            "statement_generator_prompt_version": (STATEMENT_GENERATOR_PROMPT_VERSION),
+            "nli_alignment_version": NLI_ALIGNMENT_VERSION,
+            **({"chunk_mapping_sha256": mapping_sha256} if mapping_sha256 else {}),
             **({"noise_variant_digest": noise_digest} if noise_digest else {}),
         },
     )
@@ -297,7 +370,11 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
             )
         judge_client = (
             EvalOllamaClient(
-                model=configuration.judge_model, base_url=configuration.judge_base_url
+                model=configuration.judge_model,
+                base_url=configuration.judge_base_url,
+                num_ctx=judge_settings.eval_thesis_rag_num_ctx,
+                num_predict=judge_settings.eval_thesis_rag_num_predict,
+                reasoning=judge_settings.eval_thesis_rag_reasoning,
             )
             if configuration.judge_model and configuration.judge_base_url
             else None
@@ -309,6 +386,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
                 ChromaFilingVectorIndex(args.chroma_path),
                 reranker=reranker,
                 candidate_k=settings.thesis_rag_retrieval_candidate_k,
+                hybrid_ranker=hybrid_ranker,
             ),
             get_filing_context_builder(),
             get_filing_analytical_generator(),
@@ -316,6 +394,10 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
             RagasEvaluator(
                 ProjectRagasLLM(judge_client) if judge_client else None,
                 timeout_seconds=judge_settings.eval_rag_timeout_seconds,
+                context_precision_per_chunk_timeout_seconds=(
+                    judge_settings.eval_rag_context_precision_per_chunk_timeout_seconds
+                ),
+                factual_timeout_seconds=judge_settings.eval_rag_factual_timeout_seconds,
                 retries=judge_settings.eval_rag_retries,
                 concurrency=judge_settings.eval_rag_concurrency,
             ),
@@ -388,7 +470,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
     )
     print(
         f"Wrote {summary.case_count} cases to {run_dir}; "
-        f"structural_check_failures={summary.check_failures}; "
+        f"check_failures={summary.check_failures}; "
         f"execution_failures={summary.execution_failures}; "
         f"metrics_scored={summary.metric_status_counts['scored']}"
     )

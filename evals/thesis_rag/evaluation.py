@@ -1,7 +1,9 @@
 """Deterministic retrieval checks and isolated Ragas metric adapter."""
 
 import asyncio
+import logging
 import math
+from time import perf_counter
 from typing import Any
 
 from pydantic import BaseModel
@@ -15,14 +17,29 @@ from evals.thesis_rag.models import (
     RagEvalChunkMapping,
     RagEvalRunArtifact,
 )
+from evals.thesis_rag.ragas_metrics import AlignedFaithfulness
+from evals.thesis_rag.ragas_prompts import (
+    ThesisClaimDecompositionPrompt,
+    ThesisContextPrecisionPrompt,
+    ThesisContextRecallPrompt,
+    ThesisStatementGeneratorPrompt,
+)
 
 RAGAS_METRICS = (
     "ragas_context_precision",
     "ragas_context_recall",
     "ragas_faithfulness",
     "ragas_factual_correctness",
-    "ragas_noise_sensitivity",
 )
+FACTUAL_CORRECTNESS_INPUT_VERSION = "question-answer-v1"
+CONTEXT_RECALL_REFERENCE_VERSION = "required-facts-question-free-v2"
+CONTEXT_PRECISION_REFERENCE_VERSION = "required-facts-v1"
+CONTEXT_PRECISION_PROMPT_VERSION = "thesis-context-precision-v2"
+CONTEXT_RECALL_PROMPT_VERSION = "thesis-context-recall-v2-literal-fact"
+FACTUAL_DECOMPOSITION_PROMPT_VERSION = "thesis-factual-decomposition-v1"
+STATEMENT_GENERATOR_PROMPT_VERSION = "thesis-statement-generator-v1"
+NLI_ALIGNMENT_VERSION = "statement-alignment-v1"
+logger = logging.getLogger(__name__)
 
 
 class RagasInputs(BaseModel):
@@ -33,6 +50,7 @@ class RagasInputs(BaseModel):
     packed_contexts: list[str]
     response: str | None
     reference: str | None
+    required_fact_reference: str | None = None
 
 
 def render_answer(answer: FilingResearchAnswer) -> str:
@@ -52,7 +70,7 @@ def render_answer(answer: FilingResearchAnswer) -> str:
 
 
 class DeterministicRetrievalMetrics:
-    """ID-based Hit@k/MRR; alternatives are a union of verified chunk IDs."""
+    """ID-based Hit@k/MRR against reviewed question-specific relevance labels."""
 
     @staticmethod
     def evaluate(
@@ -94,25 +112,11 @@ class DeterministicRetrievalMetrics:
                 )
                 for n in names
             ]
-        anchors = [passage.anchor_id for passage in case.gold_evidence]
-        if not anchors or any(
-            anchor not in mapping.anchor_chunk_ids for anchor in anchors
-        ):
-            return [
-                MetricResult(
-                    metric=n, status="error", reason="Gold anchor mapping incomplete"
-                )
-                for n in names
-            ]
-        relevant = {
-            chunk_id
-            for anchor in anchors
-            for chunk_id in mapping.anchor_chunk_ids[anchor]
-        }
+        relevant = set(mapping.case_relevant_chunk_ids.get(case.case_id, []))
         if not relevant:
             return [
                 MetricResult(
-                    metric=n, status="error", reason="Gold anchor mapping has no chunks"
+                    metric=n, status="error", reason="Case relevance mapping incomplete"
                 )
                 for n in names
             ]
@@ -171,13 +175,25 @@ class RagasEvaluator:
         llm: Any | None,
         *,
         timeout_seconds: float,
+        context_precision_per_chunk_timeout_seconds: float,
+        factual_timeout_seconds: float,
         retries: int,
         concurrency: int,
     ) -> None:
-        if timeout_seconds <= 0 or retries < 0 or concurrency <= 0:
+        if (
+            timeout_seconds <= 0
+            or context_precision_per_chunk_timeout_seconds <= 0
+            or factual_timeout_seconds <= 0
+            or retries < 0
+            or concurrency <= 0
+        ):
             raise ValueError("Invalid Ragas execution limits")
         self._llm = llm
         self._timeout = timeout_seconds
+        self._context_precision_per_chunk_timeout = (
+            context_precision_per_chunk_timeout_seconds
+        )
+        self._factual_timeout = factual_timeout_seconds
         self._retries = retries
         self._semaphore = asyncio.Semaphore(concurrency)
         self._cache: dict[tuple[str, str], float] = {}
@@ -189,16 +205,13 @@ class RagasEvaluator:
             ContextPrecisionWithReference,
             ContextRecall,
             FactualCorrectness,
-            Faithfulness,
-            NoiseSensitivity,
         )
 
         return {
             "ragas_context_precision": ContextPrecisionWithReference,
             "ragas_context_recall": ContextRecall,
-            "ragas_faithfulness": Faithfulness,
+            "ragas_faithfulness": AlignedFaithfulness,
             "ragas_factual_correctness": FactualCorrectness,
-            "ragas_noise_sensitivity": NoiseSensitivity,
         }
 
     @staticmethod
@@ -217,6 +230,11 @@ class RagasEvaluator:
             ),
             response=(render_answer(response.answer) if response else None),
             reference=case.reference_answer,
+            required_fact_reference=(
+                "\n".join(f"- {fact}" for fact in case.required_facts)
+                if case.required_facts
+                else case.reference_answer
+            ),
         )
 
     async def evaluate(
@@ -232,8 +250,6 @@ class RagasEvaluator:
             mode = (
                 artifact.configuration.factual_correctness_mode
                 if name == "ragas_factual_correctness"
-                else artifact.configuration.noise_sensitivity_mode
-                if name == "ragas_noise_sensitivity"
                 else None
             )
             reason = self._inapplicable(name, artifact, case, inputs)
@@ -255,10 +271,16 @@ class RagasEvaluator:
                 )
                 continue
             kwargs: dict[str, Any]
-            if name in RAGAS_METRICS[:2]:
+            if name == "ragas_context_precision":
                 kwargs = dict(
                     user_input=inputs.user_input,
-                    reference=inputs.reference,
+                    reference=inputs.required_fact_reference,
+                    retrieved_contexts=inputs.retrieved_contexts,
+                )
+            elif name == "ragas_context_recall":
+                kwargs = dict(
+                    user_input=inputs.required_fact_reference,
+                    reference=inputs.required_fact_reference,
                     retrieved_contexts=inputs.retrieved_contexts,
                 )
             elif name == "ragas_faithfulness":
@@ -268,13 +290,11 @@ class RagasEvaluator:
                     retrieved_contexts=inputs.packed_contexts,
                 )
             elif name == "ragas_factual_correctness":
-                kwargs = dict(response=inputs.response, reference=inputs.reference)
-            else:
                 kwargs = dict(
-                    user_input=inputs.user_input,
-                    response=inputs.response,
-                    reference=inputs.reference,
-                    retrieved_contexts=inputs.packed_contexts,
+                    response=(f"Question: {inputs.user_input}\n{inputs.response}"),
+                    reference=(
+                        f"Question: {inputs.user_input}\nAnswer: {inputs.reference}"
+                    ),
                 )
             key = (
                 name,
@@ -286,6 +306,31 @@ class RagasEvaluator:
                             "judge": artifact.configuration.judge_model,
                             "rubric": artifact.configuration.rubric_version,
                             "ragas": artifact.configuration.ragas_version,
+                            "context_precision_prompt": (
+                                CONTEXT_PRECISION_PROMPT_VERSION
+                                if name == "ragas_context_precision"
+                                else None
+                            ),
+                            "factual_decomposition_prompt": (
+                                FACTUAL_DECOMPOSITION_PROMPT_VERSION
+                                if name == "ragas_factual_correctness"
+                                else None
+                            ),
+                            "statement_generator_prompt": (
+                                STATEMENT_GENERATOR_PROMPT_VERSION
+                                if name == "ragas_faithfulness"
+                                else None
+                            ),
+                            "nli_alignment": (
+                                NLI_ALIGNMENT_VERSION
+                                if name == "ragas_faithfulness"
+                                else None
+                            ),
+                            "context_recall_prompt": (
+                                CONTEXT_RECALL_PROMPT_VERSION
+                                if name == "ragas_context_recall"
+                                else None
+                            ),
                         },
                         sort_keys=True,
                     ).encode()
@@ -299,35 +344,83 @@ class RagasEvaluator:
                 )
                 continue
             try:
+                metric_started = perf_counter()
                 metric = metric_types[name](
                     self._llm, **({"mode": mode} if mode else {})
+                )
+                if name == "ragas_context_precision":
+                    metric.prompt = ThesisContextPrecisionPrompt()
+                elif name == "ragas_context_recall":
+                    metric.prompt = ThesisContextRecallPrompt()
+                elif name == "ragas_factual_correctness":
+                    metric.prompt = ThesisClaimDecompositionPrompt()
+                elif name == "ragas_faithfulness":
+                    metric.statement_generator_prompt = ThesisStatementGeneratorPrompt()
+                timeout = (
+                    max(
+                        self._timeout,
+                        len(inputs.retrieved_contexts)
+                        * self._context_precision_per_chunk_timeout,
+                    )
+                    if name == "ragas_context_precision"
+                    else self._factual_timeout
+                    if name == "ragas_factual_correctness"
+                    else self._timeout
+                )
+                logger.info(
+                    "thesis_rag.eval.metric.start case_id=%s metric=%s "
+                    "timeout_seconds=%s",
+                    case.case_id,
+                    name,
+                    timeout,
                 )
                 async with self._semaphore:
                     for attempt in range(self._retries + 1):
                         try:
                             raw = await asyncio.wait_for(
-                                metric.ascore(**kwargs), timeout=self._timeout
+                                metric.ascore(**kwargs), timeout=timeout
                             )
                             score = float(raw.value)
                             if not math.isfinite(score):
                                 raise ValueError("Ragas returned a non-finite score")
                             self._cache[key] = score
+                            duration_ms = (perf_counter() - metric_started) * 1000
                             results.append(
                                 MetricResult(
-                                    metric=name, status="scored", score=score, mode=mode
+                                    metric=name,
+                                    status="scored",
+                                    score=score,
+                                    mode=mode,
+                                    duration_ms=duration_ms,
                                 )
+                            )
+                            logger.info(
+                                "thesis_rag.eval.metric.done case_id=%s metric=%s "
+                                "score=%.4f duration_ms=%.1f",
+                                case.case_id,
+                                name,
+                                score,
+                                duration_ms,
                             )
                             break
                         except Exception:
                             if attempt == self._retries:
                                 raise
             except Exception as exc:
+                logger.error(
+                    "thesis_rag.eval.metric.failed case_id=%s metric=%s reason=%s: %s",
+                    case.case_id,
+                    name,
+                    type(exc).__name__,
+                    exc,
+                )
                 results.append(
                     MetricResult(
                         metric=name,
                         status="error",
                         reason=f"{type(exc).__name__}: {exc}",
                         mode=mode,
+                        duration_ms=(perf_counter() - metric_started) * 1000,
                     )
                 )
         return results
@@ -348,12 +441,14 @@ class RagasEvaluator:
             return "No retrieved contexts"
         if name in RAGAS_METRICS[2:] and not inputs.response:
             return "No generated response"
-        if (
-            name in ("ragas_faithfulness", "ragas_noise_sensitivity")
-            and not inputs.packed_contexts
-        ):
+        if name == "ragas_faithfulness" and not inputs.packed_contexts:
             return "No packed contexts"
-        if name != "ragas_faithfulness" and not inputs.reference:
+        if name == "ragas_context_recall" and not inputs.required_fact_reference:
+            return "No reviewed required facts"
+        if (
+            name not in ("ragas_faithfulness", "ragas_context_recall")
+            and not inputs.reference
+        ):
             return "No verified reference answer"
         return None
 
@@ -362,12 +457,34 @@ class DeterministicChecks:
     """Check observable contract invariants without calling an LLM."""
 
     @staticmethod
-    def run(artifact: RagEvalRunArtifact) -> list[CheckResult]:
+    def run(artifact: RagEvalRunArtifact, case: RagEvalCase) -> list[CheckResult]:
         request = artifact.request
         evidence = artifact.retrieval_result or artifact.fixed_context_bundle
         context = artifact.packed_context
         generation = artifact.generation_result
         results = [CheckResult(check="schema", status="passed")]
+        results.append(
+            CheckResult(
+                check="expected_status",
+                status=(
+                    "not_applicable"
+                    if artifact.mode == "retrieval" or generation is None
+                    else "passed"
+                    if generation.answer.status == case.expected_status
+                    else "failed"
+                ),
+                reason=(
+                    "No generated answer"
+                    if artifact.mode == "retrieval" or generation is None
+                    else None
+                    if generation.answer.status == case.expected_status
+                    else (
+                        f"Expected {case.expected_status}, got "
+                        f"{generation.answer.status}"
+                    )
+                ),
+            )
+        )
         if evidence is None:
             return results + [
                 CheckResult(

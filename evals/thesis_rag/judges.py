@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from time import perf_counter
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
@@ -13,6 +14,10 @@ from evals.thesis_rag.models import (
     JudgeFinding,
     RagEvalRunArtifact,
     SemanticJudgeResult,
+)
+from evals.thesis_rag.numeric_support import (
+    missing_fiscal_period_citation,
+    numeric_table_mismatch,
 )
 
 _JUDGES: tuple[Literal["citation_support", "facts_vs_interpretations"], ...] = (
@@ -100,10 +105,33 @@ class SemanticJudges:
             ]
         results = []
         for name in _JUDGES:
+            judge_started = perf_counter()
             claim_groups = [{path: claim} for path, claim in claims.items()]
             try:
                 findings: list[JudgeFinding] = []
                 for group in claim_groups:
+                    path, claim = next(iter(group.items()))
+                    if path == "answer.text" or path.startswith("supported_claims["):
+                        cited = {
+                            evidence_id: artifact.packed_context.citations[
+                                evidence_id
+                            ].text
+                            for evidence_id in claim["evidence_ids"]
+                            if evidence_id in artifact.packed_context.citations
+                        }
+                        contradiction = missing_fiscal_period_citation(
+                            claim["text"], cited
+                        ) or numeric_table_mismatch(claim["text"], cited)
+                        if contradiction:
+                            findings.append(
+                                JudgeFinding(
+                                    field_path=path,
+                                    verdict="unsupported",
+                                    reason=contradiction,
+                                    evidence_ids=list(cited),
+                                )
+                            )
+                            continue
                     prompt = self._prompt(name, artifact, group)
                     for attempt in range(self._retries + 1):
                         try:
@@ -125,6 +153,7 @@ class SemanticJudges:
                         judge=name,
                         status="scored",
                         findings=findings,
+                        duration_ms=(perf_counter() - judge_started) * 1000,
                     )
                 )
             except Exception as exc:
@@ -133,6 +162,7 @@ class SemanticJudges:
                         judge=name,
                         status="error",
                         reason=f"{type(exc).__name__}: {exc}",
+                        duration_ms=(perf_counter() - judge_started) * 1000,
                     )
                 )
         return results
@@ -157,6 +187,13 @@ class SemanticJudges:
             "supported by its OWN cited excerpts. Evidence cited by another claim "
             "cannot rescue it. Match numeric value, unit, period and metric exactly. "
             "A near number is not support. A fact with no citation is unsupported. "
+            "The cited excerpts must establish the claimed reporting period as "
+            "well as the amount. Do not infer a fiscal quarter from a calendar "
+            "date without an explicit link in the cited text; if the link is "
+            "missing, mark the full claim unsupported and say only that the "
+            "fiscal period is unestablished. "
+            "Judge the claim's own words: when it states only a calendar table "
+            "date, do not add a fiscal-year assertion from the question. "
             "If a cited source explicitly reports a value, period or label, a "
             "claim calling it merely assumed or undisclosed is contradicted. "
             "A clearly labelled hypothesis is not an asserted fact."
@@ -166,11 +203,16 @@ class SemanticJudges:
             "correctly distinguished. Check all narrative fields, including "
             "assumptions, uncertainties and missing_data. A period, value or "
             "label explicitly reported in the source is a fact, not an assumption. "
+            "A direct factual claim with an unsupported metric or reporting "
+            "period is unsupported, not an interpretation. Do not infer a fiscal "
+            "quarter from a calendar date without an explicit link in the "
+            "supplied excerpts. Judge the claim as written; a claim that names "
+            "only a calendar table date does not assert a fiscal-year label "
+            "merely because the question asks about one. "
             "A labelled hypothesis is not a source fact. Use supplied excerpts "
             "only, not model memory."
         )
-        payload = {
-            "question": artifact.request.question,
+        payload: dict[str, object] = {
             "status": artifact.generation_result.answer.status
             if artifact.generation_result
             else None,
@@ -178,6 +220,7 @@ class SemanticJudges:
             "cited_excerpts_by_claim": evidence,
         }
         if name == "facts_vs_interpretations":
+            payload["question"] = artifact.request.question
             payload["full_packed_context"] = context.formatted_context
         return (
             f"Rubric version: {JUDGE_RUBRIC_VERSION}. Judge: {name}. {rubric}\n"

@@ -211,3 +211,33 @@ def validate_chunk_mapping(
             for chunk_id in ids
         ):
             raise EvalDatasetError(f"Chunk map for {anchor_id} leaves its document")
+    cases_by_id = {case.case_id: case for case in scoped}
+    if not set(mapping.case_relevant_chunk_ids).issubset(cases_by_id):
+        raise EvalDatasetError("Chunk map contains unknown corpus cases")
+    for case in selected:
+        if (
+            case.expected_status != "insufficient_evidence"
+            and case.case_id not in mapping.case_relevant_chunk_ids
+        ):
+            raise EvalDatasetError(f"Case relevance mapping missing for {case.case_id}")
+    for case_id, ids in mapping.case_relevant_chunk_ids.items():
+        case = cases_by_id[case_id]
+        if (
+            case.expected_status == "insufficient_evidence"
+            or not ids
+            or len(ids) != len(set(ids))
+        ):
+            raise EvalDatasetError(f"Invalid relevant chunk IDs for {case_id}")
+        if any(chunk_id not in indexed_chunks for chunk_id in ids):
+            raise EvalDatasetError(
+                f"Case relevance map for {case_id} leaves its corpus"
+            )
+        source_ids = {
+            chunk_id
+            for passage in case.gold_evidence
+            for chunk_id in mapping.anchor_chunk_ids.get(passage.anchor_id, [])
+        }
+        if not source_ids.intersection(ids):
+            raise EvalDatasetError(
+                f"Case relevance map for {case_id} needs a source-anchor chunk"
+            )

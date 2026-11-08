@@ -15,6 +15,15 @@ from evals.asset_snapshot.config import get_eval_settings
 from evals.asset_snapshot.eval_llm import EvalOllamaClient
 from evals.thesis_rag.dataset import DatasetLoader, validate_chunk_mapping
 from evals.thesis_rag.evaluation import (
+    CONTEXT_PRECISION_PROMPT_VERSION,
+    CONTEXT_PRECISION_REFERENCE_VERSION,
+    CONTEXT_RECALL_PROMPT_VERSION,
+    CONTEXT_RECALL_REFERENCE_VERSION,
+    FACTUAL_CORRECTNESS_INPUT_VERSION,
+    FACTUAL_DECOMPOSITION_PROMPT_VERSION,
+    NLI_ALIGNMENT_VERSION,
+    RAGAS_METRICS,
+    STATEMENT_GENERATOR_PROMPT_VERSION,
     DeterministicChecks,
     DeterministicRetrievalMetrics,
     RagasEvaluator,
@@ -88,11 +97,23 @@ async def rescore(
         or get_settings().ollama_base_url
     )
     client = (
-        EvalOllamaClient(model=model, base_url=base_url) if model and base_url else None
+        EvalOllamaClient(
+            model=model,
+            base_url=base_url,
+            num_ctx=settings.eval_thesis_rag_num_ctx,
+            num_predict=settings.eval_thesis_rag_num_predict,
+            reasoning=settings.eval_thesis_rag_reasoning,
+        )
+        if model and base_url
+        else None
     )
     ragas = RagasEvaluator(
         ProjectRagasLLM(client) if client else None,
         timeout_seconds=settings.eval_rag_timeout_seconds,
+        context_precision_per_chunk_timeout_seconds=(
+            settings.eval_rag_context_precision_per_chunk_timeout_seconds
+        ),
+        factual_timeout_seconds=settings.eval_rag_factual_timeout_seconds,
         retries=settings.eval_rag_retries,
         concurrency=settings.eval_rag_concurrency,
     )
@@ -111,6 +132,39 @@ async def rescore(
             "ragas_version": version("ragas"),
             "rubric_version": JUDGE_RUBRIC_VERSION,
             "code_revision": _code_revision(),
+            "settings": {
+                **{
+                    key: value
+                    for key, value in original.configuration.settings.items()
+                    if key != "noise_timeout_seconds"
+                },
+                "ragas_metric_set": ",".join(RAGAS_METRICS),
+                "judge_num_ctx": str(settings.eval_thesis_rag_num_ctx),
+                "judge_num_predict": str(settings.eval_thesis_rag_num_predict),
+                "judge_reasoning": str(settings.eval_thesis_rag_reasoning),
+                "factual_correctness_input_version": (
+                    FACTUAL_CORRECTNESS_INPUT_VERSION
+                ),
+                "context_recall_reference_version": CONTEXT_RECALL_REFERENCE_VERSION,
+                "context_precision_prompt_version": CONTEXT_PRECISION_PROMPT_VERSION,
+                "context_precision_reference_version": (
+                    CONTEXT_PRECISION_REFERENCE_VERSION
+                ),
+                "context_recall_prompt_version": CONTEXT_RECALL_PROMPT_VERSION,
+                "factual_decomposition_prompt_version": (
+                    FACTUAL_DECOMPOSITION_PROMPT_VERSION
+                ),
+                "statement_generator_prompt_version": (
+                    STATEMENT_GENERATOR_PROMPT_VERSION
+                ),
+                "nli_alignment_version": NLI_ALIGNMENT_VERSION,
+                "context_precision_per_chunk_timeout_seconds": str(
+                    settings.eval_rag_context_precision_per_chunk_timeout_seconds
+                ),
+                "factual_timeout_seconds": str(
+                    settings.eval_rag_factual_timeout_seconds
+                ),
+            },
         }
     )
     rescored = []
@@ -126,7 +180,7 @@ async def rescore(
         if refreshed.execution_error is not None:
             rescored.append(refreshed)
             continue
-        refreshed.checks = DeterministicChecks.run(refreshed)
+        refreshed.checks = DeterministicChecks.run(refreshed, case)
         started = perf_counter()
         refreshed.metrics = [
             *DeterministicRetrievalMetrics.evaluate(refreshed, case, mapping),

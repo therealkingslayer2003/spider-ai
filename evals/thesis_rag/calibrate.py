@@ -5,6 +5,7 @@ import asyncio
 import json
 from importlib.metadata import version
 from pathlib import Path
+from time import perf_counter
 
 from pydantic import BaseModel
 
@@ -59,7 +60,13 @@ async def calibrate(
     judges = SemanticJudges(
         model=model,
         base_url=base_url,
-        client=EvalOllamaClient(model=model, base_url=base_url),
+        client=EvalOllamaClient(
+            model=model,
+            base_url=base_url,
+            num_ctx=settings.eval_thesis_rag_num_ctx,
+            num_predict=settings.eval_thesis_rag_num_predict,
+            reasoning=settings.eval_thesis_rag_reasoning,
+        ),
         timeout_seconds=settings.eval_rag_timeout_seconds,
         retries=settings.eval_rag_retries,
     )
@@ -109,6 +116,7 @@ async def calibrate(
             packed_context=context,
             generation_result=generation,
         )
+        started = perf_counter()
         judged = await judges.evaluate(artifact)
         observed = {
             item.judge: {
@@ -124,6 +132,7 @@ async def calibrate(
                 "passed": passed,
                 "expected": example.expected,
                 "observed": observed,
+                "duration_ms": (perf_counter() - started) * 1000,
                 "judges": [item.model_dump(mode="json") for item in judged],
             }
         )
@@ -134,6 +143,9 @@ async def calibrate(
                 "dataset_sha256": dataset.manifest.content_sha256,
                 "judge_model": model,
                 "judge_base_url": base_url,
+                "judge_num_ctx": settings.eval_thesis_rag_num_ctx,
+                "judge_num_predict": settings.eval_thesis_rag_num_predict,
+                "judge_reasoning": settings.eval_thesis_rag_reasoning,
                 "rubric_version": JUDGE_RUBRIC_VERSION,
                 "examples": results,
             },

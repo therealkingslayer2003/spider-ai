@@ -45,6 +45,19 @@ def client(request):
     return EvalOllamaClient(model="test-judge", base_url="http://localhost:11434")
 
 
+def test_eval_judge_limits_are_passed_to_ollama() -> None:
+    judge = EvalOllamaClient(
+        model="test-judge",
+        base_url="http://localhost:11434",
+        num_ctx=16384,
+        num_predict=2048,
+        reasoning=False,
+    )
+    assert judge._llm.num_ctx == 16384
+    assert judge._llm.num_predict == 2048
+    assert judge._llm.reasoning is False
+
+
 @pytest.mark.asyncio
 async def test_plain_generation_remains_unstructured(client, model_call):
     model_call.return_value = model_result("An ordinary chat answer.")

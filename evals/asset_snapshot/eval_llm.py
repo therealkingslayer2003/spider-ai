@@ -18,13 +18,26 @@ class EvalOllamaClient(BaseChatModelClient):
         model: str,
         base_url: str,
         temperature: float = 0.0,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
+        reasoning: bool | None = None,
     ) -> None:
+        if num_ctx is not None and num_ctx <= 0:
+            raise ValueError("Judge context window must be positive")
+        if num_predict is not None and num_predict <= 0:
+            raise ValueError("Judge output limit must be positive")
         self._settings = get_settings()
         self._model_name = model
+        self.num_ctx = num_ctx
+        self.num_predict = num_predict
+        self.reasoning = reasoning
         self._llm = ChatOllama(
             model=model,
             base_url=base_url,
             temperature=temperature,
+            num_ctx=num_ctx,
+            num_predict=num_predict,
+            reasoning=reasoning,
         )
 
     @overload
