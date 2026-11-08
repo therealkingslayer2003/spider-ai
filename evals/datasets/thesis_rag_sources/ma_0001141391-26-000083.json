@@ -104,7 +104,7 @@
       "required_facts": [
         "Q2 2026 net revenue was $9,277 million, not the six-month $17,675 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -129,7 +129,7 @@
       "required_facts": [
         "Three months ended June 30, 2026: payment network $5,451 million; value-added services and solutions $3,826 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -154,7 +154,7 @@
       "required_facts": [
         "Six-month 2026 net revenue was $17,675 million, not quarterly $9,277 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -178,7 +178,7 @@
       "required_facts": [
         "Three months ended June 30, 2026 cross-border volume growth: 14% USD, 12% local currency."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "numeric",
@@ -202,7 +202,7 @@
       "required_facts": [
         "Net settlement exposure was $76,699 million at June 30, 2026 and $72,877 million at December 31, 2025."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -233,7 +233,7 @@
         "Value-added services and solutions Q2 revenue $3,826 million.",
         "The filing attributes net revenue increases to growth in both categories."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "business_driver",
@@ -261,7 +261,7 @@
         "Definitive agreement: $1.5 billion, plus up to $300 million contingent consideration.",
         "Regulatory approval and other closing conditions remained; capability expansion was expected, not completed."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "catalyst",
@@ -292,7 +292,7 @@
         "U.S. MDL accrued liability: $149 million at June 30, 2026 versus $637 million at December 31, 2025.",
         "The accrual is not an estimate of a litigated final outcome."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "risk",
@@ -317,7 +317,7 @@
       "required_facts": [
         "Six months ended June 30: operating cash flow $6,772 million in 2026 and $6,983 million in 2025."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -344,7 +344,7 @@
       "question": "What was Mastercard's actual net revenue for the three months ending September 30, 2026?",
       "reference_answer": "The selected June 2026 Form 10-Q does not report actual results for the later September 2026 quarter.",
       "required_facts": [],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "unanswerable",

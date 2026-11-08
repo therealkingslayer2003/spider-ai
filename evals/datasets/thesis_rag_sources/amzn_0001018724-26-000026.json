@@ -135,7 +135,7 @@
       "required_facts": [
         "Q2 2026 total net sales were $200,606 million, not six-month $382,125 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -165,7 +165,7 @@
       "required_facts": [
         "AWS net sales were $42,232 million in Q2 2026 and $30,873 million in Q2 2025."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -190,7 +190,7 @@
       "required_facts": [
         "AWS Q2 2026 segment operating income was $16,621 million, distinct from AWS net sales $42,232 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -222,7 +222,7 @@
         "Q2 other income, net: $53,415 million in 2026 vs $1,117 million in 2025.",
         "Approximately $50.5 billion Q2 upward adjustment to Anthropic nonvoting preferred stock was recorded in other income, net."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "numeric",
@@ -247,7 +247,7 @@
       "required_facts": [
         "Q2 2026 product net sales $77,602 million; service net sales $123,004 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -281,7 +281,7 @@
         "AWS provides global compute, storage, database and other services.",
         "Q2 2026 AWS sales $42,232 million; consolidated $200,606 million; reported mix 21%."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "business_structure",
@@ -312,7 +312,7 @@
         "Anthropic existing commitment expanded by more than $100 billion over ten years in Q2 2026.",
         "Both involve contractual obligations related to AWS chips; future service performance remains."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "catalyst",
@@ -337,13 +337,13 @@
       "evidence_limitation": null,
       "expected_status": "answered",
       "metric_exclusions": {},
-      "question": "What legal and macroeconomic risks in Amazon's filing could affect future results?",
-      "reference_answer": "The filing describes antitrust and consumer claims by private litigants and regulators seeking damages and other relief. It also says inflation, interest rates, supply volatility, trade-policy shifts and AI adoption can affect demand, investment needs and results in ways hard to quantify.",
+      "question": "According to Amazon's Results of Operations overview and its antitrust/consumer-protection litigation disclosure involving private plaintiffs and regulators, which macroeconomic factors and legal claims could affect future results, and what relief is sought?",
+      "reference_answer": "Amazon's Results of Operations overview names changes in inflation and interest rates, resource and supply volatility, global economic and geopolitical developments including shifting tariff and trade policies, and the development and adoption of technologies including AI as factors that can affect customer demand, forecasting and operating results. The antitrust and consumer-protection disclosure says private litigants, state attorneys general and the FTC allege price fixing, abuse of dominance or monopolization, consumer protection and unjust enrichment. The complaints seek alleged damages, treble and punitive damages, injunctive and structural relief, civil penalties, attorneys' fees and costs.",
       "required_facts": [
         "Antitrust/consumer claims include price-fixing, dominance/monopolization and requested damages or other relief.",
         "Inflation, interest rates, supply volatility, trade policy and AI adoption could affect demand and results."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "risk",
@@ -368,7 +368,7 @@
       "required_facts": [
         "Twelve months ended June 30, 2026 free cash flow was $(7,604) million; 2025 comparison was $18,184 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -397,7 +397,7 @@
         "AWS Q2 2026 net sales were $42,232 million.",
         "AWS gross margin is not separately reported in the selected 10-Q."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "partial",

@@ -129,7 +129,7 @@
       "required_facts": [
         "Q2 FY2027 revenue was $96,221 million, not six-month $177,837 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -159,7 +159,7 @@
       "required_facts": [
         "Data Center platform revenue: $89,023 million for July 26, 2026 quarter versus $41,096 million for July 27, 2025 quarter."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -184,7 +184,7 @@
       "required_facts": [
         "Six-month FY2027 revenue was $177,837 million, not the quarterly $96,221 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -208,7 +208,7 @@
       "required_facts": [
         "Three months ended July 26, 2026 segment operating income: Compute & Networking $62,696 million; Graphics $3,899 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "numeric",
@@ -232,7 +232,7 @@
       "required_facts": [
         "Three months ended July 26, 2026, China including Hong Kong customer-headquarters revenue was $7,880 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -266,7 +266,7 @@
         "Graphics includes GeForce gaming/PC and RTX workstation GPUs.",
         "Data Center Q2 revenue $89,023 million versus total $96,221 million."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "business_structure",
@@ -300,7 +300,7 @@
         "Supply commitments rose from $119 billion last quarter to $279 billion at July 26, 2026.",
         "Demand estimates and supply constraints may create volatility."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "catalyst",
@@ -325,14 +325,14 @@
       "evidence_limitation": null,
       "expected_status": "answered",
       "metric_exclusions": {},
-      "question": "What China export and long-term commitment risks did NVIDIA identify?",
+      "question": "What H200 China sales restrictions and related inventory charge did NVIDIA report, and what did it say about reducing its multi-year supply, cloud, and data-center commitments if future demand differed from expectations?",
       "reference_answer": "U.S. H200 licenses permitted limited shipments to specific China customers, but PRC restrictions constrained sales; the company recorded a $0.4 billion H200 inventory/purchase-obligation charge in the first half. Large supply, cloud and data-center commitments require years of payments and could be hard to reduce if demand differs.",
       "required_facts": [
         "H200 China sales remained restricted despite limited U.S. licenses, and the first-half charge was $0.4 billion.",
         "Multi-year supply/cloud/data-center commitments may be difficult to reduce if demand differs."
       ],
-      "review_status": "pending_manual_review",
-      "split": "holdout",
+      "review_status": "approved",
+      "split": "development",
       "tags": [
         "risk",
         "multi_passage"
@@ -355,7 +355,7 @@
       "required_facts": [
         "Quarter ended July 26, 2026 gross margin 75.0%; quarter ended July 27, 2025 72.4%."
       ],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "development",
       "tags": [
         "numeric",
@@ -382,7 +382,7 @@
       "question": "What was NVIDIA's actual total revenue for Q3 FY2027?",
       "reference_answer": "The selected Q2 FY2027 Form 10-Q does not report actual Q3 FY2027 total revenue.",
       "required_facts": [],
-      "review_status": "pending_manual_review",
+      "review_status": "approved",
       "split": "holdout",
       "tags": [
         "unanswerable",

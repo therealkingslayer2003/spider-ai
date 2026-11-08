@@ -11,11 +11,15 @@ the Ollama models in `.env`.
 
 # Thesis RAG: prepare isolated corpora, then evaluate every case in retrieval mode
 .venv/bin/python -m evals.thesis_rag.prepare
-.venv/bin/python -m evals.thesis_rag.run_all --all --include-pending
+.venv/bin/python -m evals.thesis_rag.run_all --all
+
+# Thesis RAG: reproduce the dense-only retrieval baseline
+THESIS_RAG_RETRIEVAL_HYBRID_ENABLED=false \
+  .venv/bin/python -m evals.thesis_rag.run_all --all --mode retrieval
 
 # Thesis RAG: one case through retrieval and generation
 .venv/bin/python -m evals.thesis_rag.run_all --asset MA \
-  --case ma_q2_net_revenue --include-pending --mode end_to_end
+  --case ma_q2_net_revenue --mode end_to_end
 
 # Check the Thesis RAG judge against manually labelled examples
 .venv/bin/python -m evals.thesis_rag.calibrate \
@@ -26,8 +30,9 @@ Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
 `EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog
 supplies the output location and corpus paths. Reviewed chunk mappings are
 required for Hit@k and MRR; see [the Thesis RAG guide](thesis_rag/README.md)
-for mapping setup and report details. `--include-pending` includes provisional
-cases, so those runs are not approved baselines.
+for mapping setup and report details. The 30 current Thesis cases are approved;
+`--include-pending` is only needed for future provisional additions. Approval
+alone does not establish a quality baseline.
 
 This directory contains project-owned, local-first evaluation harnesses. The
 Stock Asset Snapshot evaluation is runnable. The Thesis RAG harness under

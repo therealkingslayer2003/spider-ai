@@ -1,0 +1,88 @@
+{
+  "schema_version": "thesis-rag-chunk-map-v2",
+  "dataset_sha256": "7f60cfbdb7072faf47bb3b5d1149aef2874299df8cfc77e1e9d0a287ba44f55f",
+  "corpus": {
+    "corpus_id": "sec-corpus-ecda27b05bdd8bb6a072822b0dafe3f3ee59d1ea0281ea8c07fe9688816b0cc2",
+    "index_version": "sec-index-0804cd7a20ac20c9ce4d338acea70348baba31f181c36844ecb52e559e8c4456"
+  },
+  "parser_version": "sec-html-v2",
+  "splitter_version": "sec-structure-v4-655eb7bf74980e59",
+  "anchor_chunk_ids": {
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:operations": [
+      "sec-chunk-71d9b6fb5f3982cc68b77741b9142267d8be2406ee2944cc7ece4b6b1c38f865",
+      "sec-chunk-235e44642abb303c6ecb15cf244a3d1765ec4c1ab575cd738f775f7fc1326592"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:mdna_results": [
+      "sec-chunk-3ce774181df03832250206bdd101454dfb321e6badddabba6176ffe91f36735c"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:revenue_note": [
+      "sec-chunk-77ba9e7681d8e604197137eee07fced35f8c3a09713d4cfb8edbe6da06397964"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:volume": [
+      "sec-chunk-a3f8ef0367559edd8fa1f2104e6b6afe24fade82b5b6bd9312927b24f2f2aee0"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:settlement": [
+      "sec-chunk-921d70bb165ce2f239e069a69cb2fcad1a901cbd2f51a74130958e92dfe40db8"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:growth_drivers": [
+      "sec-chunk-494f9446ea73e480b6007ea9e1b42a24c560710f8fb8beb7c1752197d582f0ae"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:bvnk": [
+      "sec-chunk-d04b60fab0f5084f48d39607e0c07393be5ae000c85590f3476412116ab89688"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:interchange": [
+      "sec-chunk-09bf21658db05fa06693e385d9005506d679ab3d892ba74da419f00ff8575196"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:litigation_liability": [
+      "sec-chunk-e297710868064525feb21835ca437462a423fe7a821821eacf309caf51e965f2"
+    ],
+    "sec-doc-949566dc2fcbbead1bfd9db99f400e5e0aa02532080c4a08381da272072546cb:cash_flow": [
+      "sec-chunk-2039edc4dd127d2cc16b37666f95d88c727c0eb9e05288d199aaa0e5e1229109"
+    ]
+  },
+  "case_relevant_chunk_ids": {
+    "ma_q2_net_revenue": [
+      "sec-chunk-71d9b6fb5f3982cc68b77741b9142267d8be2406ee2944cc7ece4b6b1c38f865",
+      "sec-chunk-77ba9e7681d8e604197137eee07fced35f8c3a09713d4cfb8edbe6da06397964",
+      "sec-chunk-f41ce148c44f43fefccc7301c4a9df1265eb6e7f81e9d85419377a968067c7ae",
+      "sec-chunk-3ce774181df03832250206bdd101454dfb321e6badddabba6176ffe91f36735c",
+      "sec-chunk-87a86777fe3eb3cd74ac03803724be0b306fb77bdba4023829407ba1b412b8a2",
+      "sec-chunk-bce4bb313598800d43c4373da3009cc0b80210c03438f0f50c6fdf8ed449bcce"
+    ],
+    "ma_q2_revenue_categories": [
+      "sec-chunk-77ba9e7681d8e604197137eee07fced35f8c3a09713d4cfb8edbe6da06397964",
+      "sec-chunk-bce4bb313598800d43c4373da3009cc0b80210c03438f0f50c6fdf8ed449bcce"
+    ],
+    "ma_h1_net_revenue": [
+      "sec-chunk-71d9b6fb5f3982cc68b77741b9142267d8be2406ee2944cc7ece4b6b1c38f865",
+      "sec-chunk-77ba9e7681d8e604197137eee07fced35f8c3a09713d4cfb8edbe6da06397964",
+      "sec-chunk-f41ce148c44f43fefccc7301c4a9df1265eb6e7f81e9d85419377a968067c7ae",
+      "sec-chunk-3ce774181df03832250206bdd101454dfb321e6badddabba6176ffe91f36735c",
+      "sec-chunk-87a86777fe3eb3cd74ac03803724be0b306fb77bdba4023829407ba1b412b8a2",
+      "sec-chunk-bce4bb313598800d43c4373da3009cc0b80210c03438f0f50c6fdf8ed449bcce"
+    ],
+    "ma_q2_cross_border_growth": [
+      "sec-chunk-a3f8ef0367559edd8fa1f2104e6b6afe24fade82b5b6bd9312927b24f2f2aee0"
+    ],
+    "ma_net_settlement_exposure": [
+      "sec-chunk-921d70bb165ce2f239e069a69cb2fcad1a901cbd2f51a74130958e92dfe40db8"
+    ],
+    "ma_business_overview": [
+      "sec-chunk-77ba9e7681d8e604197137eee07fced35f8c3a09713d4cfb8edbe6da06397964",
+      "sec-chunk-494f9446ea73e480b6007ea9e1b42a24c560710f8fb8beb7c1752197d582f0ae",
+      "sec-chunk-bce4bb313598800d43c4373da3009cc0b80210c03438f0f50c6fdf8ed449bcce",
+      "sec-chunk-912c8942d247804f9cd39a4dd89d5232510b5a8e10b6719375f7d41b219ac08b"
+    ],
+    "ma_bvnk_catalyst": [
+      "sec-chunk-d04b60fab0f5084f48d39607e0c07393be5ae000c85590f3476412116ab89688"
+    ],
+    "ma_interchange_risk": [
+      "sec-chunk-09bf21658db05fa06693e385d9005506d679ab3d892ba74da419f00ff8575196",
+      "sec-chunk-e297710868064525feb21835ca437462a423fe7a821821eacf309caf51e965f2"
+    ],
+    "ma_h1_operating_cash": [
+      "sec-chunk-ace4060d7362da3dbe85879ce12924f96af1636f0efa8aff34bd07db0c8f7fef",
+      "sec-chunk-2039edc4dd127d2cc16b37666f95d88c727c0eb9e05288d199aaa0e5e1229109"
+    ]
+  }
+}

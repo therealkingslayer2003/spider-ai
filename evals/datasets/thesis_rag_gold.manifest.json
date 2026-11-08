@@ -1,7 +1,7 @@
 {
   "case_count": 30,
-  "content_sha256": "43e79c94638bc12cdfdc3cbaf24ba06ef831e205dc7c6259127125378d682ce7",
-  "dataset_version": "THESIS-RAG-GOLD-43e79c94638bc12c",
+  "content_sha256": "7f60cfbdb7072faf47bb3b5d1149aef2874299df8cfc77e1e9d0a287ba44f55f",
+  "dataset_version": "THESIS-RAG-GOLD-7f60cfbdb7072faf",
   "hash_algorithm": "sha256-canonical-json-v1",
   "schema_version": "thesis-rag-eval-v1",
   "source_documents": [

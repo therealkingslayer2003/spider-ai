@@ -1,7 +1,9 @@
 # Thesis RAG gold dataset: review handoff
 
 The [JSONL](thesis_rag_gold.jsonl) and [manifest](thesis_rag_gold.manifest.json)
-contain 30 draft, source-grounded cases. All have `review_status=pending_manual_review`.
+contain 30 source-grounded cases. All have `review_status=approved` at the
+dataset owner's request on 2026-11-01. Approval records acceptance of the
+current labels, not the accuracy of every model judgment or retrieval result.
 The editable inputs are the per-filing annotations for
 [MA](thesis_rag_sources/ma_0001141391-26-000083.json),
 [NVDA](thesis_rag_sources/nvda_0001045810-26-000075.json), and
@@ -25,7 +27,10 @@ The original filing index pages are [MA](https://www.sec.gov/Archives/edgar/data
 ## Case inventory
 
 Cases 4, 8 and 10 in each issuer's list are holdout; the other seven are
-development. This fixed split is encoded in the JSONL.
+development. This fixed split is encoded in the JSONL. The holdout scores were
+inspected during hybrid retrieval tuning on 2026-11-01, so these nine cases are
+no longer a blind final test. Add fresh unseen cases before claiming an
+independent generalization result.
 
 | Issuer | Case IDs | Main coverage |
 | --- | --- | --- |
@@ -36,24 +41,30 @@ development. This fixed split is encoded in the JSONL.
 | AMZN | `amzn_q2_net_sales`, `amzn_q2_aws_sales`, `amzn_q2_aws_operating_income`, `amzn_q2_net_income_drivers`, `amzn_q2_product_service_sales` | net sales vs AWS operating income, non-operating income, product/service split |
 | AMZN | `amzn_business_overview`, `amzn_aws_contract_catalyst`, `amzn_legal_macro_risk`, `amzn_ttm_free_cash_flow`, `amzn_aws_sales_and_gross_margin` | segments, future service commitments, legal/macro risks, trailing free cash flow, partial evidence |
 
-## Review decisions still open
+## Review notes
 
-1. Confirm each reference answer and required-fact rubric, especially the
-   analytical cases. These are curated by the assistant from source text but
-   have not been approved by a human reviewer.
-2. Confirm that the two future-quarter cases are appropriate insufficient-
-   evidence tests rather than overly easy date checks.
-3. Confirm the AMZN partial case. The selected 10-Q discloses AWS net sales and
+1. Source passages and reference answers were curated from the original
+   filings. The dataset owner approved all 30 case labels.
+2. The two future-quarter cases are insufficient-evidence tests; they may be
+   easier than multi-document temporal questions.
+3. The AMZN partial case uses a selected 10-Q that discloses AWS net sales and
    operating income; a search of the original HTML found no separately reported
-   AWS gross margin or gross profit. The negative claim merits human review.
-4. Check that the AMZN Q2 net-income case distinguishes the approximately
+   AWS gross margin or gross profit. The negative claim remains sensitive to
+   future corpus changes.
+4. The AMZN Q2 net-income case distinguishes the approximately
    $50.5 billion Anthropic fair-value adjustment from recurring operating
    performance, and that future AWS commitments are not described as already
    recognized revenue.
-5. Current parser/splitter chunk IDs are deliberately absent from this gold
-   dataset. A separate mapping must be populated and reviewed against an
-   actual isolated ready corpus before Hit@k/MRR scoring. Alternative source
-   passages share `alternative_group`; either can satisfy the same fact.
+5. `amzn_legal_macro_risk` names the overview and antitrust/consumer-protection
+   disclosure in its question. The earlier broad wording also admitted payment
+   regulation and biometric litigation, which the reviewed reference does not
+   cover. Its reference now lists the source's specific macro factors, claims,
+   and forms of relief so the factual-correctness judge does not treat supported
+   detail as an error. The source anchors and `required_facts` labels are unchanged.
+6. Current parser/splitter chunk IDs are deliberately absent from this gold
+   dataset. The separate mappings are pinned to this dataset digest and the
+   existing index versions. Alternative source passages share
+   `alternative_group`; either can satisfy the same fact.
 
 Run the local source check with:
 
