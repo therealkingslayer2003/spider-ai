@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     thesis_rag_retrieval_candidate_k: int = Field(default=80, gt=0)
     thesis_rag_retrieval_rerank_enabled: bool = True
     thesis_rag_retrieval_dense_weight: float = Field(default=0.2, ge=0, le=1)
+    thesis_rag_retrieval_hybrid_enabled: bool = True
+    thesis_rag_retrieval_facet_diversity_enabled: bool = True
+    thesis_rag_retrieval_numeric_table_bonus: float = Field(
+        default=0.15, ge=0, le=1
+    )
+    thesis_rag_retrieval_lexical_k: int = Field(default=80, gt=0)
+    thesis_rag_retrieval_fusion_dense_weight: float = Field(default=0.2, ge=0, le=1)
+    thesis_rag_retrieval_fusion_rrf_k: int = Field(default=60, gt=0)
     thesis_rag_generation_reserved_output_tokens: int = Field(default=2048, gt=0)
     thesis_rag_generation_safety_margin_tokens: int = Field(default=128, ge=0)
     thesis_rag_generation_fallback_safety_margin_tokens: int = Field(default=512, ge=0)

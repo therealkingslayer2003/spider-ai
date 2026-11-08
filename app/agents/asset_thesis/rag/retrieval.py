@@ -1,4 +1,4 @@
-"""Dense search over one verified, versioned SEC filing corpus."""
+"""Scoped dense or hybrid search over one verified SEC filing corpus."""
 
 import logging
 from time import perf_counter
@@ -10,7 +10,11 @@ from app.agents.asset_thesis.rag.capabilities import (
 )
 from app.agents.asset_thesis.rag.identity import make_index_version
 from app.agents.asset_thesis.rag.observability import log_failure_once, rag_run
-from app.agents.asset_thesis.rag.reranking import LexicalFilingReranker
+from app.agents.asset_thesis.rag.reranking import (
+    FilingCandidateMatch,
+    HybridFilingCandidateRanker,
+    LexicalFilingReranker,
+)
 from app.domain.schemas.thesis_rag import (
     FilingEvidenceBundle,
     FilingEvidenceExcerpt,
@@ -26,7 +30,7 @@ class NoVectorsFoundError(RuntimeError):
 
 
 class SecFilingRetrievalService:
-    """Return ranked canonical SQL chunks from a selected Chroma collection."""
+    """Return ranked canonical SQL chunks from a selected ready corpus."""
 
     def __init__(
         self,
@@ -36,14 +40,27 @@ class SecFilingRetrievalService:
         *,
         reranker: LexicalFilingReranker | None = None,
         candidate_k: int | None = None,
+        hybrid_ranker: HybridFilingCandidateRanker | None = None,
     ) -> None:
-        if reranker is not None and (candidate_k is None or candidate_k <= 0):
-            raise ValueError("A positive candidate limit is required for reranking")
+        if (reranker is not None or hybrid_ranker is not None) and (
+            candidate_k is None or candidate_k <= 0
+        ):
+            raise ValueError("A positive candidate limit is required for ranking")
         self._metadata = metadata
         self._embeddings = embeddings
         self._vector_index = vector_index
         self._reranker = reranker
         self._candidate_k = candidate_k
+        self._hybrid_ranker = hybrid_ranker
+
+    @property
+    def ranking_version(self) -> str:
+        versions = [
+            item.version
+            for item in (self._hybrid_ranker, self._reranker)
+            if item is not None
+        ]
+        return "+".join(versions) if versions else "dense-v1"
 
     async def retrieve(self, request: FilingRetrievalRequest) -> FilingEvidenceBundle:
         result, _ = await self.retrieve_with_candidates(request)
@@ -52,7 +69,7 @@ class SecFilingRetrievalService:
     async def retrieve_with_candidates(
         self, request: FilingRetrievalRequest
     ) -> tuple[FilingEvidenceBundle, list[FilingEvidenceExcerpt]]:
-        """Expose the dense order for diagnostics without repeating vector search."""
+        """Expose the candidate order for diagnostics without repeating search."""
         with rag_run(request.research_id) as run_id:
             started = perf_counter()
             logger.info(
@@ -127,7 +144,8 @@ class SecFilingRetrievalService:
         query_vector = await self._embeddings.embed_query(request.question)
         candidate_limit = (
             max(request.top_k, self._candidate_k)
-            if self._reranker is not None and self._candidate_k is not None
+            if (self._reranker is not None or self._hybrid_ranker is not None)
+            and self._candidate_k is not None
             else request.top_k
         )
         matches = await self._vector_index.search(
@@ -136,18 +154,42 @@ class SecFilingRetrievalService:
         if not matches:
             raise NoVectorsFoundError("Ready corpus search returned no vectors")
         dense = sorted(matches, key=lambda item: item.distance)
-        canonical = await self._metadata.get_chunks([item.chunk_id for item in dense])
-        by_id = {item.chunk_id: item for item in canonical}
-        ordered = (
-            self._reranker.rerank(request.question, dense, by_id)[: request.top_k]
+        if self._hybrid_ranker is not None:
+            canonical = await self._metadata.get_corpus_chunks(manifest.corpus_id)
+            by_id = {item.chunk_id: item for item in canonical}
+            candidates = self._hybrid_ranker.rank(
+                request.question, dense, by_id, candidate_limit
+            )
+        else:
+            canonical = await self._metadata.get_chunks(
+                [item.chunk_id for item in dense]
+            )
+            by_id = {item.chunk_id: item for item in canonical}
+            candidates = [
+                FilingCandidateMatch(chunk_id=item.chunk_id, distance=item.distance)
+                for item in dense
+            ]
+        ranked = (
+            self._reranker.rerank(request.question, candidates, by_id)
             if self._reranker is not None
-            else dense
+            else candidates
         )
+        if self._hybrid_ranker is not None:
+            candidate_by_id = {item.chunk_id: item for item in candidates}
+            ranked = self._hybrid_ranker.diversify_final(
+                request.question,
+                [candidate_by_id[item.chunk_id] for item in ranked],
+                candidates,
+                by_id,
+            )
+        ordered = ranked[: request.top_k]
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(
-                "thesis_rag.retrieve.ranking corpus_id=%s dense=%s final=%s",
+                "thesis_rag.retrieve.ranking corpus_id=%s dense=%s "
+                "candidates=%s final=%s",
                 manifest.corpus_id,
                 [(item.chunk_id, item.distance) for item in dense],
+                [item.chunk_id for item in candidates],
                 [item.chunk_id for item in ordered],
             )
 
@@ -185,8 +227,6 @@ class SecFilingRetrievalService:
             parser_version=processing[0],
             splitter_version=processing[1],
             embedding_version=self._embeddings.version,
-            ranking_version=(
-                self._reranker.version if self._reranker is not None else "dense-v1"
-            ),
+            ranking_version=self.ranking_version,
             excerpts=excerpts_for(ordered),
-        ), excerpts_for(dense)
+        ), excerpts_for(candidates)

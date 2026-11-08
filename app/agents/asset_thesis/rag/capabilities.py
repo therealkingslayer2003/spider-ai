@@ -75,6 +75,8 @@ class FilingMetadataRepository(Protocol):
 
     async def get_chunks(self, chunk_ids: Sequence[str]) -> list[FilingChunk]: ...
 
+    async def get_corpus_chunks(self, corpus_id: str) -> list[FilingChunk]: ...
+
 
 class FilingVectorIndex(Protocol):
     async def upsert(

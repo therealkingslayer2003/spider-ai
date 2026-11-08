@@ -307,6 +307,20 @@ class SqlFilingMetadataRepository:
             by_id = {row.chunk_id: self._chunk_from_row(row) for row in rows}
             return [by_id[chunk_id] for chunk_id in chunk_ids if chunk_id in by_id]
 
+    async def get_corpus_chunks(self, corpus_id: str) -> list[FilingChunk]:
+        """Load canonical text only for chunks selected by this corpus."""
+        await self._database.initialize()
+        async with self._database.session_factory() as session:
+            rows = (
+                await session.scalars(
+                    select(FilingChunkModel)
+                    .join(FilingCorpusChunkModel)
+                    .where(FilingCorpusChunkModel.corpus_id == corpus_id)
+                    .order_by(FilingChunkModel.chunk_id)
+                )
+            ).all()
+            return [self._chunk_from_row(row) for row in rows]
+
     @staticmethod
     def _chunk_from_row(row: FilingChunkModel) -> FilingChunk:
         return FilingChunk.model_validate(

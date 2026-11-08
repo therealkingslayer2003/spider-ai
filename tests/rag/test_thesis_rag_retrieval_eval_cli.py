@@ -85,7 +85,8 @@ async def _run(
             assert corpus.index_version is not None
             reranker = (
                 LexicalFilingReranker(
-                    dense_weight=settings.thesis_rag_retrieval_dense_weight
+                    dense_weight=settings.thesis_rag_retrieval_dense_weight,
+                    numeric_table_bonus=0.0,
                 )
                 if rerank
                 else None

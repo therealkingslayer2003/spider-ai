@@ -17,7 +17,10 @@ from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
 from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
 from app.agents.asset_thesis.rag.pipeline import SecFilingRagPipeline
-from app.agents.asset_thesis.rag.reranking import LexicalFilingReranker
+from app.agents.asset_thesis.rag.reranking import (
+    HybridFilingCandidateRanker,
+    LexicalFilingReranker,
+)
 from app.agents.asset_thesis.rag.services import SecFilingRetrievalService
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.core.config import get_settings
@@ -181,12 +184,27 @@ def get_filing_retrieval_service() -> SecFilingRetrievalService:
         ChromaFilingVectorIndex(settings.spider_ai_chroma_path),
         reranker=(
             LexicalFilingReranker(
-                dense_weight=settings.thesis_rag_retrieval_dense_weight
+                dense_weight=settings.thesis_rag_retrieval_dense_weight,
+                numeric_table_bonus=(
+                    settings.thesis_rag_retrieval_numeric_table_bonus
+                    if settings.thesis_rag_retrieval_hybrid_enabled
+                    else 0.0
+                ),
             )
             if settings.thesis_rag_retrieval_rerank_enabled
             else None
         ),
         candidate_k=settings.thesis_rag_retrieval_candidate_k,
+        hybrid_ranker=(
+            HybridFilingCandidateRanker(
+                lexical_k=settings.thesis_rag_retrieval_lexical_k,
+                dense_weight=settings.thesis_rag_retrieval_fusion_dense_weight,
+                rrf_k=settings.thesis_rag_retrieval_fusion_rrf_k,
+                facet_diversity=settings.thesis_rag_retrieval_facet_diversity_enabled,
+            )
+            if settings.thesis_rag_retrieval_hybrid_enabled
+            else None
+        ),
     )
 
 

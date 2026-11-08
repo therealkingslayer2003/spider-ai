@@ -5,6 +5,7 @@ from datetime import datetime
 from time import perf_counter
 
 from app.agents.asset_thesis.rag.observability import log_failure_once, rag_run
+from app.agents.asset_thesis.rag.period_support import ground_fiscal_answer
 from app.domain.schemas.asset_thesis import FilingEvidence, ThesisClaim
 from app.domain.schemas.thesis_rag import (
     FilingEvidenceBundle,
@@ -83,6 +84,7 @@ class SecFilingAnalyticalGenerator:
                     response = await self._llm.generate(
                         prompt, response_schema=FilingResearchAnswer
                     )
+                    response = ground_fiscal_answer(response, context)
                 allowed = set(context.citations)
                 used = self._cited_ids(response)
                 if not used.issubset(allowed):

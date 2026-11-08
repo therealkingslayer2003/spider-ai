@@ -118,7 +118,8 @@ async def _run(args: argparse.Namespace) -> None:
                     index,
                     reranker=(
                         LexicalFilingReranker(
-                            dense_weight=settings.thesis_rag_retrieval_dense_weight
+                            dense_weight=settings.thesis_rag_retrieval_dense_weight,
+                            numeric_table_bonus=0.0,
                         )
                         if settings.thesis_rag_retrieval_rerank_enabled
                         else None

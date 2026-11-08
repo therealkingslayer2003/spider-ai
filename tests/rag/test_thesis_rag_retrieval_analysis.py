@@ -15,7 +15,11 @@ from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerato
 from app.agents.asset_thesis.rag.identity import make_index_version
 from app.agents.asset_thesis.rag.pipeline import SecFilingRagPipeline
 from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
-from app.agents.asset_thesis.rag.reranking import LexicalFilingReranker
+from app.agents.asset_thesis.rag.reranking import (
+    FilingCandidateMatch,
+    HybridFilingCandidateRanker,
+    LexicalFilingReranker,
+)
 from app.agents.asset_thesis.rag.retrieval import (
     NoVectorsFoundError,
     SecFilingRetrievalService,
@@ -118,6 +122,7 @@ class _Metadata:
         self.document = _document()
         self.chunks = [_chunk(0), _chunk(1), _chunk(2)]
         self.chunk_reads: list[list[str]] = []
+        self.corpus_reads: list[str] = []
         self.manifest = FilingCorpusManifest(
             corpus_id=CORPUS.corpus_id,
             asset="TEST",
@@ -144,6 +149,11 @@ class _Metadata:
         return list(
             reversed([item for item in self.chunks if item.chunk_id in chunk_ids])
         )
+
+    async def get_corpus_chunks(self, corpus_id: str) -> list[FilingChunk]:
+        self.corpus_reads.append(corpus_id)
+        assert corpus_id == CORPUS.corpus_id
+        return self.chunks
 
 
 class _Embeddings:
@@ -402,6 +412,8 @@ def test_generation_prompt_requires_cited_partial_answer() -> None:
     assert "still provide a cited answer for the supported parts" in prompt
     assert "Do not list optional extra detail as missing" in prompt
     assert "When all requested parts are supported, use answered" in prompt
+    assert "A value for a different reporting period is not a supported part" in prompt
+    assert "a combined total does not answer a breakdown question" in prompt
 
 
 @pytest.mark.asyncio
@@ -450,12 +462,12 @@ async def test_reranking_prefers_matching_metric_and_period_after_dense_search()
         metadata,
         embeddings,
         index,
-        reranker=LexicalFilingReranker(dense_weight=0.2),
+        reranker=LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.0),
         candidate_k=3,
     ).retrieve(request)
     assert [item.chunk_id for item in reranked.excerpts] == ["chunk-1"]
     assert reranked.excerpts[0].retrieval_distance == 0.2
-    assert reranked.ranking_version == "dense-lexical-v2-d0.2"
+    assert reranked.ranking_version == "dense-lexical-v5-d0.2"
     assert metadata.chunk_reads == [["chunk-0"], ["chunk-0", "chunk-1", "chunk-2"]]
 
 
@@ -479,9 +491,13 @@ def test_reranker_recovers_quarterly_category_table_for_compound_question() -> N
         for i in range(len(passages))
     ]
     chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(passages)}
-    ranked = LexicalFilingReranker(dense_weight=0.2).rerank(question, matches, chunks)
+    ranked = LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.0).rerank(
+        question, matches, chunks
+    )
     assert "chunk-3" in [item.chunk_id for item in ranked[:2]]
-    other_period = LexicalFilingReranker(dense_weight=0.2).rerank(
+    other_period = LexicalFilingReranker(
+        dense_weight=0.2, numeric_table_bonus=0.0
+    ).rerank(
         "What drove revenue growth for the six months ended 2026?",
         matches,
         chunks,
@@ -490,11 +506,307 @@ def test_reranker_recovers_quarterly_category_table_for_compound_question() -> N
 
 
 def test_reranker_version_tracks_dense_weight() -> None:
-    assert LexicalFilingReranker(dense_weight=0.2).version != (
-        LexicalFilingReranker(dense_weight=0.2000001).version
+    assert LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.0).version != (
+        LexicalFilingReranker(dense_weight=0.2000001, numeric_table_bonus=0.0).version
     )
     with pytest.raises(ValueError, match="between zero and one"):
-        LexicalFilingReranker(dense_weight=1.1)
+        LexicalFilingReranker(dense_weight=1.1, numeric_table_bonus=0.0)
+
+
+def test_numeric_table_bonus_preserves_data_table_in_final_results() -> None:
+    question = "What were AWS net sales in Q2 2026 compared with Q2 2025?"
+    passages = [
+        *["AWS net sales increased in Q2 2026 compared with Q2 2025. " * 4] * 6,
+        *["International net sales rose in Q2 2026 compared with Q2 2025. " * 4] * 4,
+        *[
+            "Three Months Ended June 30, | 2025 | 2026\n"
+            "Net Sales:\nOther | 10,000 | 12,000\n"
+            "International | 36,761 | 42,197"
+        ]
+        * 5,
+        "Three Months Ended June 30, | 2025 | 2026\n"
+        "Net Sales:\nAWS | 30,873 | 42,232\nInternational | 36,761 | 42,197",
+    ]
+    matches = [
+        FilingVectorMatch(chunk_id=f"chunk-{i}", distance=0.1 + i / 10)
+        for i in range(len(passages))
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(passages)}
+    baseline = LexicalFilingReranker(dense_weight=0.4, numeric_table_bonus=0.0).rerank(
+        question, matches, chunks
+    )
+    boosted = LexicalFilingReranker(dense_weight=0.4, numeric_table_bonus=0.15).rerank(
+        question, matches, chunks
+    )
+    assert baseline[0].chunk_id == "chunk-0"
+    assert boosted[0].chunk_id == "chunk-15"
+    assert LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.0).version != (
+        LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.15).version
+    )
+    qualitative = "What interchange-related litigation risks were reported?"
+    assert LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.15).rerank(
+        qualitative, matches, chunks
+    ) == LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.0).rerank(
+        qualitative, matches, chunks
+    )
+
+
+def test_quarter_shorthand_does_not_outrank_matching_table_period() -> None:
+    passages = [
+        "Other Income (Expense), Net was $1.1 billion in Q2 2025 and "
+        "$53.4 billion in Q2 2026.",
+        "Three Months Ended June 30, | 2025 | 2026\nNet Sales:\nAWS | 30,873 | 42,232",
+    ]
+    matches = [
+        FilingVectorMatch(chunk_id=f"chunk-{index}", distance=0.2 + index / 100)
+        for index in range(2)
+    ]
+    chunks = {
+        f"chunk-{index}": _chunk(index, text) for index, text in enumerate(passages)
+    }
+    ranked = LexicalFilingReranker(dense_weight=0.2, numeric_table_bonus=0.15).rerank(
+        "What were AWS net sales in Q2 2026 compared with Q2 2025?",
+        matches,
+        chunks,
+    )
+    assert ranked[0].chunk_id == "chunk-1"
+
+
+def test_hybrid_final_ranking_keeps_a_second_question_facet() -> None:
+    question = "What export and long-term commitment risks did the issuer report?"
+    texts = [
+        "Export restrictions could reduce overseas sales and harm demand.",
+        "Export licensing rules may limit overseas customer deliveries.",
+        "Commitments expose the issuer to risk if demand falls; the payments "
+        "may be difficult to reduce.",
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(texts)}
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=0.1 + i / 10)
+        for i in range(len(texts))
+    ]
+    selector = HybridFilingCandidateRanker(
+        lexical_k=3, dense_weight=0.2, rrf_k=60, facet_diversity=True
+    )
+    diversified = selector.diversify_final(question, candidates, candidates, chunks)
+    assert [item.chunk_id for item in diversified] == [
+        "chunk-0",
+        "chunk-2",
+        "chunk-1",
+    ]
+    baseline = HybridFilingCandidateRanker(
+        lexical_k=3, dense_weight=0.2, rrf_k=60, facet_diversity=False
+    )
+    assert (
+        baseline.diversify_final(question, candidates, candidates, chunks) == candidates
+    )
+    assert selector.version != baseline.version
+
+
+def test_hybrid_second_clause_prefers_the_matching_risk_disclosure() -> None:
+    question = (
+        "What export restrictions and inventory charges were reported, "
+        "and what risk arises from multi-year cloud and capacity commitments?"
+    )
+    chunks = {
+        "chunk-0": _chunk(0, "Export restrictions caused an inventory charge."),
+        "chunk-1": _chunk(1, "Cloud and capacity commitments span many years."),
+        "chunk-2": _chunk(
+            2,
+            "Cloud and capacity commitments pose a risk if future demand falls "
+            "and the payments cannot be reduced.",
+        ).model_copy(update={"section_path": ["Risk Factors"]}),
+    }
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=0.1 + i / 10)
+        for i in range(3)
+    ]
+    ranked = HybridFilingCandidateRanker(
+        lexical_k=3, dense_weight=0.2, rrf_k=60, facet_diversity=True
+    ).diversify_final(question, candidates, candidates, chunks)
+    assert [item.chunk_id for item in ranked] == ["chunk-0", "chunk-2", "chunk-1"]
+
+
+def test_compound_category_question_keeps_the_data_table() -> None:
+    question = (
+        "Describe the issuer's two revenue categories and their Q2 contribution "
+        "and growth drivers."
+    )
+    texts = [
+        "Growth in both payment network and value-added services drove revenue.",
+        "Switched transactions and cross-border volume were key drivers.",
+        "Note 3. Revenue categories are as follows:",
+        "Three Months Ended June 30 | 2026 | 2025\n"
+        "Net revenue by category:\n"
+        "Payment network | $ | 5,451 | 4,945\n"
+        "Value-added services | 3,826 | 3,188",
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(texts)}
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=None)
+        for i in range(len(texts))
+    ]
+    ranker = HybridFilingCandidateRanker(
+        lexical_k=4, dense_weight=0.5, rrf_k=60, facet_diversity=True
+    )
+    ranked = ranker.diversify_final(question, candidates, candidates, chunks)
+    assert [item.chunk_id for item in ranked[:3]] == [
+        "chunk-0",
+        "chunk-3",
+        "chunk-1",
+    ]
+
+
+def test_named_amount_question_places_amount_tables_before_growth_tables() -> None:
+    question = (
+        "How much quarterly revenue came from payment network and value-added services?"
+    )
+    texts = [
+        "Payment network and value-added services drove quarterly revenue growth 14%.",
+        "Payment network | 8% | Value-added services | 19%",
+        "Other products | $ | 9,000 | $ | 8,000",
+        "Three Months Ended June 30, 2026 | 2025\n"
+        "($ in millions)\nPayment network | $ | 5,451 | 4,945\n"
+        "Value-added services | 3,826 | 3,188",
+        "Three Months Ended June 30, 2026 | 2025\n"
+        "(in millions)\nPayment network | $ | 5,451 | 4,945\n"
+        "Value-added services | 3,826 | 3,188",
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(texts)}
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=None)
+        for i in range(len(texts))
+    ]
+    ranked = HybridFilingCandidateRanker(
+        lexical_k=5, dense_weight=0.5, rrf_k=60, facet_diversity=True
+    ).diversify_final(question, candidates, candidates, chunks)
+    assert [item.chunk_id for item in ranked[:2]] == ["chunk-3", "chunk-4"]
+
+
+def test_named_amount_promotion_does_not_apply_to_growth_question() -> None:
+    question = "What drove quarterly revenue growth from payment network and services?"
+    chunks = {
+        "chunk-0": _chunk(0, "Payment network and services growth came from volume."),
+        "chunk-1": _chunk(
+            1,
+            "($ in millions)\nPayment network | $ | 5,451\nServices | 3,826",
+        ),
+    }
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=None) for i in range(2)
+    ]
+    ranked = HybridFilingCandidateRanker(
+        lexical_k=2, dense_weight=0.5, rrf_k=60, facet_diversity=True
+    ).diversify_final(question, candidates, candidates, chunks)
+    assert ranked == candidates
+
+
+def test_fiscal_period_bridge_requires_same_document_and_matching_table_date() -> None:
+    texts = [
+        "Three Months Ended | Six Months Ended\nJul 26, 2026 | Jul 27, 2025\n"
+        "China (including Hong Kong) | 7,880 | 3,985",
+        "Second Quarter of Fiscal Year 2027 Summary\n"
+        "Three Months Ended Jul 26, 2026\nRevenue | 96,221",
+        "Second Quarter of Fiscal Year 2027 Summary\n"
+        "Three Months Ended Jul 27, 2025\nRevenue | 46,743",
+        "Unrelated China export restrictions and licensing risk.",
+    ]
+    chunks = {f"chunk-{i}": _chunk(i, text) for i, text in enumerate(texts)}
+    chunks["chunk-2"] = chunks["chunk-2"].model_copy(
+        update={
+            "document": FilingDocumentVersion(
+                document_id="another", content_sha256="b" * 64
+            )
+        }
+    )
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{i}", distance=None) for i in (0, 2, 3, 1)
+    ]
+    ranker = HybridFilingCandidateRanker(
+        lexical_k=4, dense_weight=0.5, rrf_k=60, facet_diversity=True
+    )
+    ranked = ranker.diversify_final(
+        "How much Q2 FY2027 revenue came from customers in China?",
+        candidates,
+        candidates,
+        chunks,
+    )
+    assert [item.chunk_id for item in ranked[:2]] == ["chunk-0", "chunk-1"]
+
+
+def test_second_facet_does_not_displace_a_required_fiscal_period_bridge() -> None:
+    chunks = {
+        "chunk-0": _chunk(
+            0,
+            "Compute & Networking | Graphics | Total\n"
+            "Three Months Ended Jul 26, 2026\n"
+            "Operating income | 62,696 | 3,899 | 66,595",
+        ),
+        "chunk-1": _chunk(
+            1,
+            "Graphics segment operating income discussion without the period table.",
+        ),
+        "chunk-2": _chunk(
+            2,
+            "Second Quarter of Fiscal Year 2027 Summary\n"
+            "Three Months Ended Jul 26, 2026\nRevenue | 96,221",
+        ),
+    }
+    candidates = [
+        FilingCandidateMatch(chunk_id=f"chunk-{index}", distance=None)
+        for index in range(3)
+    ]
+    ranked = HybridFilingCandidateRanker(
+        lexical_k=3, dense_weight=0.5, rrf_k=60, facet_diversity=True
+    ).diversify_final(
+        "For Q2 FY2027, what were Compute & Networking and Graphics segment "
+        "operating incomes?",
+        candidates,
+        candidates,
+        chunks,
+    )
+    assert [item.chunk_id for item in ranked] == [
+        "chunk-0",
+        "chunk-2",
+        "chunk-1",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_hybrid_retrieval_finds_lexical_only_chunk_without_fake_distance() -> (
+    None
+):
+    metadata, embeddings, index = _Metadata(), _Embeddings(), _Index()
+    metadata.chunks = [
+        _chunk(0, "Revenue from other products grew in the quarter."),
+        _chunk(1, "Operating expenses declined in the quarter."),
+        _chunk(2, "Three months ended June 30, 2026: AWS net sales were $42,232."),
+    ]
+    index.matches = [
+        FilingVectorMatch(chunk_id="chunk-0", distance=0.1),
+        FilingVectorMatch(chunk_id="chunk-1", distance=0.2),
+    ]
+    service = SecFilingRetrievalService(
+        metadata,
+        embeddings,
+        index,
+        candidate_k=3,
+        hybrid_ranker=HybridFilingCandidateRanker(
+            lexical_k=1, dense_weight=0.25, rrf_k=60, facet_diversity=False
+        ),
+    )
+    result, candidates = await service.retrieve_with_candidates(
+        _request(
+            question="What were AWS net sales for three months ended June 30, 2026?",
+            top_k=1,
+        )
+    )
+    assert result.excerpts[0].chunk_id == "chunk-2"
+    assert result.excerpts[0].retrieval_distance is None
+    assert candidates[0].chunk_id == "chunk-2"
+    assert metadata.corpus_reads == [CORPUS.corpus_id]
+    assert metadata.chunk_reads == []
+    assert result.ranking_version.startswith("hybrid-rrf-v10")
 
 
 @pytest.mark.asyncio
@@ -702,6 +1014,99 @@ async def test_generation_validates_structure_and_supplied_citations() -> None:
     model.payload = {key: value for key, value in ANSWER.items() if key != "answer"}
     derived = await generator.generate(packed, task="answer")
     assert derived.answer.answer == derived.answer.supported_claims[0]
+
+
+@pytest.mark.asyncio
+async def test_generation_adds_matching_fiscal_bridge_to_direct_amount_citation() -> (
+    None
+):
+    request = _request(question="What was Q2 FY2027 segment operating income?")
+    bundle = _bundle(
+        [
+            _excerpt(
+                1,
+                "amount",
+                "Three Months Ended Jul 26, 2026\n"
+                "Operating income | $ | 62,696 | $ | 3,899",
+            ),
+            _excerpt(
+                2,
+                "period",
+                "Second Quarter of Fiscal Year 2027 Summary\n"
+                "Three Months Ended Jul 26, 2026\nRevenue | $ | 96,221",
+            ),
+        ]
+    ).model_copy(update={"request": request})
+    packed = _builder().build(bundle, task="answer")
+    model = _Model(
+        {
+            "status": "answered",
+            "answer": {
+                "text": "Q2 FY2027 segment operating income was $62,696 million.",
+                "evidence_ids": ["E1"],
+            },
+        }
+    )
+    result = await SecFilingAnalyticalGenerator(
+        model, ThesisFilingPromptBuilder(), _ChatCounter(), model_version="chat-v1"
+    ).generate(packed, task="answer")
+    assert result.answer.answer is not None
+    assert result.answer.answer.evidence_ids == ["E1", "E2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong_bridge", ["missing", "other_document", "wrong_date"])
+async def test_generation_abstains_without_matching_fiscal_period_evidence(
+    wrong_bridge: str,
+) -> None:
+    request = _request(question="What was actual Q3 FY2027 revenue?")
+    amount = _excerpt(
+        1,
+        "amount",
+        "Three Months Ended Jul 26, 2026\nRevenue | $ | 96,221",
+    )
+    bridge = _excerpt(
+        2,
+        "period",
+        "Third Quarter of Fiscal Year 2027 Summary\n"
+        "Three Months Ended Oct 26, 2026\nRevenue | $ | 100,000",
+    )
+    if wrong_bridge == "other_document":
+        bridge = bridge.model_copy(
+            update={
+                "text": bridge.text.replace("Oct 26", "Jul 26"),
+                "source": bridge.source.model_copy(
+                    update={
+                        "document": FilingDocumentVersion(
+                            document_id="other", content_sha256="b" * 64
+                        )
+                    }
+                ),
+            }
+        )
+    elif wrong_bridge == "wrong_date":
+        bridge = bridge.model_copy(
+            update={"text": bridge.text.replace("Oct 26", "Jul 27")}
+        )
+    excerpts = [amount] if wrong_bridge == "missing" else [amount, bridge]
+    packed = _builder().build(
+        _bundle(excerpts).model_copy(update={"request": request}), task="answer"
+    )
+    model = _Model(
+        {
+            "status": "answered",
+            "answer": {
+                "text": "Actual Q3 FY2027 revenue was $96,221 million.",
+                "evidence_ids": ["E1"],
+            },
+        }
+    )
+    result = await SecFilingAnalyticalGenerator(
+        model, ThesisFilingPromptBuilder(), _ChatCounter(), model_version="chat-v1"
+    ).generate(packed, task="answer")
+    assert result.answer.status == "insufficient_evidence"
+    assert result.answer.answer is None
+    assert "Q3 FY2027" in result.answer.missing_data[0].text
 
 
 @pytest.mark.parametrize(
