@@ -15,13 +15,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.agents.asset_thesis.consistency import check_consistency
+from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
 from app.agents.asset_thesis.subgraphs import (
     ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
-    ThesisDataPreparationGraph,
     ThesisRisksGraph,
 )
 from app.api.dependencies import (
@@ -268,9 +268,15 @@ def thesis_payload(assumptions_payload):
 def prepared_data(thesis_payload):
     return PreparedThesisData.model_validate(
         {
-            "filings_index": {"artifact_id": "filings", "version": "v1"},
-            "financials": {"artifact_id": "facts", "version": "v1"},
-            "quote": {"artifact_id": "quote", "version": "v1"},
+            "entity": {"cik": "0000000123", "name": "Example Corp"},
+            "filings_index": {
+                "corpus_id": "corpus-1",
+                "index_version": "index-1",
+                "issuer_cik": "0000000123",
+                "accession_numbers": ["0000000123-26-000001"],
+            },
+            "financials": None,
+            "market_data": None,
             "coverage": thesis_payload["data_coverage"],
             "data_gaps": ["Two historical years are missing."],
             "valuation_eligibility": "eligible",
@@ -623,7 +629,7 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
             "as_of": state["as_of"],
         }
     )
-    assert preparation_update == {"prepared_data": prepared_data}
+    assert preparation_update == {"prepared_data": prepared_data, "evidence": []}
 
     state.update(preparation_update)
     overview_update = await graph.run_asset_overview(state)
@@ -952,9 +958,10 @@ def test_price_implied_view_requires_explanation_when_missing(thesis_payload):
 
 def test_ineligible_preparation_requires_reason(thesis_payload):
     payload = {
+        "entity": None,
         "filings_index": None,
         "financials": None,
-        "quote": None,
+        "market_data": None,
         "coverage": thesis_payload["data_coverage"],
         "valuation_eligibility": "not_eligible",
     }

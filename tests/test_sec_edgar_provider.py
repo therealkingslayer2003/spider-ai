@@ -57,6 +57,8 @@ async def test_exhibit_index_finds_prefixed_html_files():
                 "directory": {
                     "item": [
                         {"name": "d123ex991.htm"},
+                        {"name": "ma09302026-exx991xearnings.htm"},
+                        {"name": "0001-index.html"},
                         {"name": "report.htm"},
                         {"name": "ex101.xml"},
                     ]
@@ -66,8 +68,10 @@ async def test_exhibit_index_finds_prefixed_html_files():
     urls = await OfflineSec("Research contact@example.com").html_exhibits(
         "0000000123", "0000000123-26-000003"
     )
-    assert len(urls) == 1
-    assert urls[0].endswith("/d123ex991.htm")
+    assert [url.rsplit("/", 1)[-1] for url in urls] == [
+        "d123ex991.htm",
+        "ma09302026-exx991xearnings.htm",
+    ]
 
 
 @pytest.mark.asyncio

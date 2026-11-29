@@ -36,6 +36,23 @@ ValuationAssumptionId = Literal[
 ]
 """Stable IDs of DCF inputs that hypotheses, catalysts, and risks link to."""
 
+FinancialMetric = Literal[
+    "revenue",
+    "operating_income",
+    "net_income",
+    "income_tax_expense",
+    "income_before_tax",
+    "depreciation_and_amortization",
+    "capital_expenditures",
+    "net_cash_from_operating_activities",
+    "current_assets",
+    "current_liabilities",
+    "cash_and_cash_equivalents",
+    "total_debt",
+    "shares_outstanding",
+]
+"""Normalized SEC Company Facts metrics; amounts in USD, share counts in shares."""
+
 
 def referenced_evidence_ids(value: object) -> set[str]:
     """Collect every evidence ID cited anywhere inside a contract object."""
@@ -208,19 +225,7 @@ class FinancialValue(BaseModel):
 
 
 class ThesisFinancialInput(FinancialValue):
-    metric: Literal[
-        "revenue",
-        "operating_income",
-        "income_tax_expense",
-        "income_before_tax",
-        "depreciation_and_amortization",
-        "capital_expenditures",
-        "current_assets",
-        "current_liabilities",
-        "cash_and_cash_equivalents",
-        "total_debt",
-        "shares_outstanding",
-    ]
+    metric: FinancialMetric
     period_start: date | None = Field(
         default=None, description="Null for instant facts."
     )

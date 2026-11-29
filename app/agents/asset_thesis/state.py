@@ -1,3 +1,4 @@
+import operator
 from datetime import datetime
 from typing import Annotated, Literal, Self, TypedDict
 
@@ -16,6 +17,12 @@ from app.domain.schemas.asset_thesis import (
     ThesisEvidence,
     ThesisRisksAndInvalidation,
     ThesisValuation,
+)
+from app.domain.schemas.thesis_data import (
+    PreparedFilingCorpus,
+    PreparedFinancials,
+    PreparedMarketData,
+    SecEntity,
 )
 
 ReferenceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -36,17 +43,13 @@ def merge_evidence(
     return list(merged.values())
 
 
-class PreparedArtifactReference(BaseModel):
-    artifact_id: ReferenceText
-    version: ReferenceText
-
-
 class PreparedThesisData(BaseModel):
     """Bounded parent-facing result of the data preparation subgraph."""
 
-    filings_index: PreparedArtifactReference | None
-    financials: PreparedArtifactReference | None
-    quote: PreparedArtifactReference | None
+    entity: SecEntity | None
+    filings_index: PreparedFilingCorpus | None
+    financials: PreparedFinancials | None
+    market_data: PreparedMarketData | None
     coverage: ThesisDataCoverage
     data_gaps: list[ReferenceText] = Field(default_factory=list)
     valuation_eligibility: Literal["eligible", "not_eligible"] = Field(
@@ -79,7 +82,7 @@ class ThesisState(TypedDict, total=False):
     current_position: ThesisCurrentPosition
     current_catalysts: list[ThesisCatalyst]
     thesis_risks_and_invalidation: ThesisRisksAndInvalidation
-    dropped_claims: list[str]
+    dropped_claims: Annotated[list[str], operator.add]
     short_thesis_overview: ShortThesisOverview
     final_response: StockAssetThesis | None
     error: str | None
@@ -90,6 +93,7 @@ class ThesisDataPreparationState(TypedDict, total=False):
     research_id: str
     as_of: datetime
     prepared_data: PreparedThesisData
+    evidence: list[ThesisEvidence]
 
 
 class ThesisAssetOverviewState(TypedDict, total=False):

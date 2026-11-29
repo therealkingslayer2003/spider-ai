@@ -1,0 +1,195 @@
+# Thesis subgraph implementation plan
+
+## Context
+
+The Thesis graph topology and contract now match the agreed v1 design (commit `8a21fd9`), but every analytical step is a stub, so `POST /api/v1/asset/thesis` returns 501. This plan fills in the stubs in dependency order, reusing what already exists:
+- **SEC client.** `SecEdgarClient` and `select_filings` in `app/market_data/sec_edgar_provider.py`.
+- **RAG services.** Storage, explicit-document ingestion, retrieval and context packing in `app/agents/asset_thesis/rag/`.
+- **LLM client.** `BaseChatModelClient.generate(..., response_schema=...)`.
+- **Persistence pattern.** The Snapshot persistence pattern in `app/services/snapshot_artifact_persistence_service.py`.
+
+When all phases are done, the endpoint returns a validated `StockAssetThesis`.
+
+Each phase is one reviewable commit with its own tests. This is the approved plan (2026-11-29); [the workflow design](thesis_langgraph_workflow.md) remains the source for stage semantics.
+
+**Status:** Phases 0 and 1 are implemented and tested; Phases 2–5 are planned.
+
+Implementation notes for Phases 0–1 (where the code differs from the text below):
+- `SecFilingContextBuilder.build(..., task=...)` is unchanged; the new `pack(..., prompt=...)` takes any `PackablePrompt`.
+- `generate_section` removes unsupplied citation labels after its one retry (`PromptEvidence.resolve`) and records a note; section code decides whether an item survives without them. `ThesisState.dropped_claims` now accumulates across nodes.
+- `SecFilingIngestionService.ingest` was removed rather than delegated: the selector depends on the ingestion service, so delegation would be circular. `SecFilingCorpusSelector.prepare` is the automatic entry point.
+- Market data kinds are `quote`, `daily_history` (five years of daily closes and dividends, so 52-week context, dividends, and monthly multiples come from one record), and `earnings_date`. The quote comes from minute or daily bars so it is never newer than `as_of`.
+- `FinancialMetric` adds `net_income` and `net_cash_from_operating_activities` (needed for eligibility and P/E).
+- Eligibility rules are code constants versioned by `ELIGIBILITY_POLICY_VERSION` rather than settings: they define the v1 scope, not tuning.
+- Live verification (MA, 2026-11-29) found and fixed: a `ProfitLoss` net-income fallback (normalizer v2), `exx991`-style exhibit filenames, and RAG splitter v5 (layout tables split as prose).
+- **Known gap:** filing corpus IDs include the research `as_of`, so each live run with a new `as_of` builds and embeds a new corpus (about 18 s for MA). Reusing a corpus across `as_of` values when the selected documents are unchanged needs a RAG identity change and is open work.
+- The data-prep graph is built by `get_thesis_data_preparation_graph()` and used by the dev CLI; injecting it into the endpoint's graph waits for Phase 5 so the endpoint does not run minutes of preparation before returning 501.
+
+## Cross-cutting design decisions
+
+0. **Every LLM call enforces its response schema.** Each call is `BaseChatModelClient.generate(prompt, response_schema=<DraftModel>)`. Retries call it again with the same schema. There's no free-text parsing and no JSON round-trip.
+1. **Code owns numbers, the LLM owns explanations.** LLM output schemas are *draft* models that leave out code-owned fields. Code then builds the public section:
+   - revenue shares are computed by code from cited segment amounts;
+   - assumption IDs are validated against `ValuationAssumptionId`;
+   - the LLM never fills DCF values, labels or position metrics.
+2. **One evidence registry per prompt.** A new module `app/agents/asset_thesis/evidence.py`:
+   - assigns short labels: filing excerpts keep the context builder's `E1…`, Company Facts get `F1…`, prices get `P1…`;
+   - renders these labels into the prompt;
+   - after generation, checks that every cited label was supplied;
+   - rewrites labels to stable `ThesisEvidence` IDs and returns only the cited records. The subgraph returns these in its `evidence` output, which the parent merges by ID.
+
+   Stable IDs:
+   - `sec-chunk:{chunk_id}` for filing excerpts;
+   - `sec-fact:{cik}:{concept}:{unit}:{start}:{end}:{accession}` for Company Facts;
+   - `price:{provider}:{asset}:{timestamp}` for prices.
+
+   It reuses `referenced_evidence_ids` from `app/domain/schemas/asset_thesis.py`.
+3. **Bounded generation.** One helper, `generate_section()`, does one structured call. On a schema error or invented label it retries **once**, adding the error or the list of valid labels to the prompt. Every retry and dropped claim is logged and appended to `dropped_claims`. There are no other loops, except T4's single evidence-request round.
+4. **The packer measures the real prompt.** The packer fits excerpts into ~14.2k input tokens by counting the *complete* rendered prompt. Today it can only render the RAG Q&A template. Section prompts are longer: they add the facts table, the exposure map, assumption values and longer instructions. Measuring them with the Q&A template under-counts by roughly 1–2k tokens, and Ollama then silently cuts part of the prompt.
+   - `SecFilingContextBuilder.build` takes the section's prompt builder through a minimal `PackablePrompt` protocol: `version` plus `render(formatted_context) -> str`.
+   - The existing `ThesisFilingPromptBuilder` already fits that shape, so RAG evals are unchanged.
+   - Each section gets its own prompt builder in `app/llm/prompts/thesis_*_prompt_builder.py`.
+5. **Multi-question retrieval.** Each section runs a fixed, versioned list of retrieval questions through `SecFilingRetrievalService.retrieve`. It merges the excerpts by chunk ID, keeping the best rank, and packs them once. The questions live next to the section's prompt builder and are part of its version.
+6. **Small typed payloads live in state; the DB is the reusable store.** `PreparedThesisData` carries normalized financials and market data directly as typed payloads. The filing corpus stays a reference (`corpus_id`, `index_version`, `issuer_cik`) because its text and vectors live in the RAG stores.
+7. **Market data and Company Facts are stored, and reuse is judged against `as_of` (agreed option C).**
+   - **Storage.** Migration `004_source_data_record.sql` adds append-only, immutable rows: asset, CIK, source, kind, `observed_at`, `retrieved_at`, `payload_version`, normalized payload JSON. The index is on (asset, kind, `observed_at` desc).
+   - **Kinds:** `quote`, `daily_history`, `monthly_history`, `dividend`, `earnings_date` and `company_facts`. Payloads are stored *normalized* (raw Company Facts can be megabytes). A normalizer version bump makes old rows ineligible.
+   - **Code.** A DAO (`SourceDataRecordDao`) in `app/infrastructure/db/dao/`. Freshness lives in a pure `freshness.py` module. Reads and writes go through the tools (`MarketDataTool`, `CompanyFactsTool`) that wrap the providers, following the tool-owned cache rule.
+   - **Lookup rule.** Use the newest row observed at or before `as_of` that passes its kind's rule *for that `as_of`*; otherwise fetch and append. A resumed run or an eval replay can't pick up newer data.
+   - **Per-kind rules** (config, NYSE hours approximated as weekdays 9:30–16:00 ET; a holiday only causes one harmless refetch):
+     - quote: if the market is open at `as_of`, at most 15 minutes old; if closed, observed after the last close;
+     - daily history: covers the last completed trading day;
+     - monthly history: covers the last completed month;
+     - dividend and earnings date: observed the same ET day, and the earnings date is not before `as_of`;
+     - company facts: fresh unless the filing list shows a newer 10-K/10-Q (or amendment) filed by `as_of` than the stored record's latest periodic accession.
+   - Evidence always uses the quote timestamp, never the fetch time.
+8. **Config.** All tuning goes in `app/core/config.py` and `.env.example` under a new "Thesis workflow" category, behind a policy version string:
+   - retrieval questions' `top_k`;
+   - WACC;
+   - terminal growth;
+   - scenario deltas;
+   - label band;
+   - eligibility thresholds.
+
+   The WACC and terminal-growth defaults are placeholders until confirmed.
+
+## Phase 0: Shared plumbing
+
+- `app/agents/asset_thesis/evidence.py`: the prompt evidence registry, label rendering, label→stable-ID rewrite and the cited-evidence subset.
+- `app/agents/asset_thesis/generation.py`: `generate_section(llm, prompt, draft_schema, registry)` with the bounded retry from decision 3.
+- `SecFilingContextBuilder`: accept a `PackablePrompt`. Update `dependencies.py` and existing tests; the RAG eval prompt versions don't change.
+- Tests: label rewrite, invented label → retry → drop, budget packing with a fake prompt.
+
+## Phase 1: Data preparation subgraph (`ThesisDataPreparationGraph`)
+
+Topology: `resolve_issuer` → [filings ∥ financials ∥ quote] → `validate_data_readiness`.
+
+- **`resolve_issuer`.** One shared first node: CIK, entity info (SIC, name, fiscal year end) and the filing list available by `as_of`. The filings branch needs it for selection, and the financials branch needs it for the Company Facts freshness check, so the list is fetched once. This is a small change to the doc's diagram.
+
+- **Filings branch.** A new `SecFilingCorpusSelector` (rag package):
+  - resolves the CIK;
+  - gets `submissions` and runs `select_filings` (10-K, the later 10-Q, 8-Ks from the last 90 days);
+  - gets the main documents and `html_exhibits` and builds `FilingDocument`s;
+  - calls the existing `SecFilingIngestionService.ingest_documents`.
+
+  `SecFilingIngestionService.ingest(asset, as_of)` is implemented by delegating to the injected selector, which removes the `NotImplementedError`. Corpora are cached by the existing idempotent corpus ID.
+- **Financials branch.** `CompanyFactsTool` first checks the stored record (decision 7) and fetches only when it's stale. A new `app/market_data/sec_company_facts.py` normalizer turns `company_facts` JSON into `ThesisFinancialInput` rows plus `CompanyFactEvidence`. It handles:
+  - ordered concept fallbacks per metric (for example `Revenues` → `RevenueFromContractWithCustomerExcludingAssessedTax`);
+  - FY 10-K duration facts, keeping only those filed by `as_of`;
+  - the latest balance-sheet instants;
+  - three complete fiscal years plus recent quarters, which the "what changed" reading needs.
+- **Quote branch.** A new `MarketQuoteProvider` protocol and a yfinance implementation return the quote and its timestamp, daily and monthly history, the dividend and the next earnings date. Calls run off the event loop with `asyncio.to_thread`. `MarketDataTool` applies the stored-record lookup per kind and appends fresh fetches. Code derives the 52-week range and drawdown from daily history. Evidence is `MarketPriceEvidence`.
+- **Readiness and eligibility, in code.** Coverage per corpus component, data gaps, and `valuation_eligibility`:
+  - excluded SIC ranges (banks, insurers, REITs);
+  - non-USD or non-us-gaap facts;
+  - negative operating income or FCF in the latest year;
+  - fewer than three fiscal years.
+
+  `SecEdgarClient.submissions` gets a sibling `entity()` that returns SIC, name and fiscal year end; today the submissions root is discarded.
+- **State.** `PreparedThesisData` changes:
+  - `filings_index` becomes a `PreparedFilingCorpus` reference;
+  - `financials` becomes `PreparedFinancials`;
+  - `quote` becomes `PreparedQuote`.
+
+  `ThesisDataPreparationState` gains `evidence`, and the `prepare_data` wrapper returns it through `_child_evidence`.
+- **Wiring.** Add `@cache` factories in `dependencies.py` for the selector, normalizer, quote provider and data-prep graph, and inject them into `AssetThesisGraph`.
+- **Tests.**
+  - Fixture SEC JSON and HTML: selection, as_of cutoff, exhibit pickup.
+  - Company Facts normalization: fallbacks, duplicates and amended filings, missing metric → null plus reason.
+  - Eligibility cases: bank SIC, loss-making, short history.
+  - Quote normalization with a fake yfinance payload.
+  - Freshness rules as a pure table of cases: open/closed market, weekend, `as_of` in the past, a newer 10-Q making facts stale, a payload version bump.
+  - DAO round trip on the temp SQLite DB, and the tool reusing a fresh row without calling the provider.
+  - Subgraph run with fakes.
+- **Dev CLI.** `python -m tests.rag.thesis_prepare_cli --asset MA --as-of …` prints coverage, gaps and eligibility, following the existing `tests/rag/*_cli.py` pattern.
+
+## Phase 2: Asset Overview subgraph (T1)
+
+Nodes: `retrieve_baseline` → `generate_overview` → `finalize_overview`.
+- **Retrieval questions:** segment and revenue disaggregation, business description, MD&A drivers of results, the latest-quarter change.
+- **Draft schema.** Claims citing E/F labels, segment rows (line, reported amount, period, label), and a working hypothesis whose assumption IDs come from an enum in the schema. `snapshot_context` is rendered as background only, never as evidence.
+- **Finalize, in code.** It computes `revenue_share` from the cited segment amount and the total-revenue fact. If the amount or period doesn't match, the share is null with a reason. It then builds `ThesisAssetOverview` and returns the cited evidence.
+- **Deferred:** reusing a stored Snapshot from SQL, and the "candidate catalysts" output. T3 owns catalysts in v1; I'll update the doc to match.
+
+## Phase 3: Valuation node (T2) and calculations
+
+- `app/agents/asset_thesis/valuation/` holds pure functions with exhaustive unit tests:
+  - base assumptions from history (versioned policy);
+  - FCFF DCF;
+  - the EV → equity → per-share bridge;
+  - the WACC × terminal-growth sensitivity grid;
+  - reverse DCF (bisection on the year 1–5 growth, other inputs held constant);
+  - own-history multiples;
+  - the label rule: price below, within or above the sensitivity range; `uncertain` when the range is unavailable.
+- **LLM step (small).** Given the working hypothesis and supplied scenario IDs per affected assumption (for example `revenue_growth: low|base|high`), the LLM picks one per assumption, with a rationale claim. Code applies the deltas from config.
+- **Not eligible.** No LLM call: build the `not_applicable` valuation with nulls and reasons.
+- The parent `valuation` node calls a `ThesisValuationService` injected through the graph constructor.
+
+## Phase 4: Catalysts (T3) and Risks (T4) subgraphs
+
+- Both use the same pattern as T1, with their own questions:
+  - T3: recent 8-Ks and exhibits, 10-Q MD&A, guidance;
+  - T4: Risk Factors, headwinds, concentration.
+- Inputs: the overview, the exposure map and the valuation assumption values.
+- Draft schemas mirror `ThesisCatalyst` and `ThesisRisk`. Code checks exposure evidence and the assumption IDs.
+- **T4 evidence request.** The draft may include an optional `evidence_request` question. If present, run one extra retrieval and regenerate once.
+- **Earnings-date catalyst.** Built in code from the quote. This needs a new evidence kind, `market_calendar`.
+- **Deferred to evals:** retrieval form and section filters. If question-only retrieval mixes in the wrong forms, add an optional `forms` filter to `FilingRetrievalRequest`.
+
+## Phase 5: Position, synthesis, assembly, persistence, endpoint
+
+This phase turns the finished pieces into one validated, saved response.
+
+- **`current_position` (new code node after `consistency_check`).** Python computes each reading's metrics:
+  - growth, margins, FCF, leverage and dilution;
+  - the model range vs price;
+  - the latest quarter vs the prior-year quarter;
+  - the 52-week range, drawdown and dividend.
+
+  It needs the prepared data and the valuation, and T5 needs its output; it doesn't need T3 or T4. It stays out of the valuation node because business health and recent changes aren't valuation. I'll update the graph, tests and doc.
+- **T5 (one structured LLM call).** It writes the thesis overview, the valuation rationale, the main limitations *and* the four `PositionReading.summary` sentences in one call, instead of four extra calls. `valuation_conclusion` is copied from the code label; the draft schema has no field for it.
+- **T6 `assemble_and_validate` (code only).** It builds `StockAssetThesis`:
+  - identity, CIK and `researched_at`;
+  - `data_coverage` from data prep;
+  - the sections;
+  - `sources_and_evidence`, which is the merged evidence filtered to the IDs actually cited in the final response.
+
+  Then the full model validates. A failure here is a pipeline bug, since every LLM section was already validated on its own, so it raises `ServiceError` (502) with no LLM retry.
+- **`persist_thesis`.** This mirrors Snapshot: a `research_artifact` row plus a new `thesis_research_artifact` row (migration `005`). That row stores the response JSON, `research_id`, `corpus_id`, the valuation policy version, and the model and prompt versions. Only validated theses are saved; LangGraph checkpoints are separate recovery data.
+- **Endpoint.** The runner returns `final_response` and the service returns it, so the 501 goes away. AGENTS.md, `thesis_mode_v1.md` and the workflow doc gaps are updated.
+
+## Critical files
+
+| Phase | Files |
+|---|---|
+| 0 | `app/agents/asset_thesis/evidence.py` (new), `generation.py` (new), `rag/context_builder.py`, `app/api/dependencies.py` |
+| 1 | `app/agents/asset_thesis/subgraphs.py` → `data_preparation/` package (with `freshness.py` and the tools), `rag/services.py`, new `rag/corpus_selector.py`, `app/market_data/sec_edgar_provider.py`, new `sec_company_facts.py`, `yfinance_provider.py` + `providers.py`, `migrations/004_source_data_record.sql`, `models.py`, new DAO, `state.py`, `graph.py`, `core/config.py`, `.env.example` |
+| 2–4 | `app/agents/asset_thesis/{overview,catalysts,risks}/`, `app/llm/prompts/thesis_*_prompt_builder.py`, `valuation/` |
+| 5 | `graph.py`, `migrations/005_thesis_research_artifact.sql`, DAO, `app/services/`, endpoint, docs |
+
+## Verification
+
+- **Each phase:** `make test`, `make lint`, `make format-check` on the touched files, with new unit tests using fakes (frozen LLM, fixture SEC JSON/HTML, fake yfinance), following the `tests/rag/test_thesis_rag_graph.py` style.
+- **Phase 1:** run the dev CLI live for MA against real SEC/yfinance (it needs `SEC_USER_AGENT` and local Ollama embeddings). Check the selected accession numbers, coverage and eligibility by hand.
+- **Phases 2–5:** a live run for MA with local Ollama through the per-phase CLIs; after Phase 5, through `POST /api/v1/asset/thesis` at `/docs`.
+- **Later:** Thesis evals under `evals/` for end-to-end grounding and label stability. They're not part of this plan's phases.

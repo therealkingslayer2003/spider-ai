@@ -5,8 +5,8 @@ This is the **planned** execution design for the existing
 [`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract. The
 Thesis endpoint still returns 501.
 [`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) compiles
-the topology below, and `consistency_check` is implemented. The data
-preparation, overview, catalyst, and risk subgraphs are typed stubs, and the
+the topology below, and `consistency_check` is implemented. Data preparation
+is implemented; the overview, catalyst, and risk subgraphs are typed stubs, and the
 valuation and synthesis nodes are unimplemented. See
 [Implementation gaps](#implementation-gaps).
 
@@ -164,30 +164,33 @@ until evals show that splitting helps.
 
 ## Data preparation subgraph
 
+Implemented in `app/agents/asset_thesis/data_preparation/`.
+
 ```mermaid
 flowchart LR
-    START --> select_and_record_filings --> fetch_documents --> parse_chunk_and_store --> embed_and_index
-    START --> fetch_company_facts --> normalize_and_store_financials
-    START --> fetch_normalize_and_store_quote
-    embed_and_index --> validate_data_readiness
-    normalize_and_store_financials --> validate_data_readiness
-    fetch_normalize_and_store_quote --> validate_data_readiness --> END
+    START --> resolve_issuer
+    resolve_issuer --> prepare_filings --> validate_data_readiness
+    resolve_issuer --> prepare_financials --> validate_data_readiness
+    resolve_issuer --> prepare_market_data --> validate_data_readiness --> END
 ```
 
-The branches:
-- **Filings** records the selected accession numbers and document versions before fetching, then stores documents and chunks and embeds and indexes the HTML.
-- **Financials** normalizes SEC Company Facts and the required balance-sheet inputs.
-- **Quote** records one normalized price with its timestamp, plus price context and the next earnings date.
+- **`resolve_issuer`** resolves the CIK and reads the SEC submissions feed once: issuer identity (name, SIC, fiscal year end) and the filings accepted by `as_of`. Both the filings and financials branches need that list.
+- **Filings**: `SecFilingCorpusSelector` selects the latest 10-K, the latest later 10-Q, and 8-Ks with HTML exhibits from the 90 days before `as_of`, fetches them, and indexes them through `ingest_documents`. The corpus ID is idempotent, so a repeated selection reuses the ready corpus.
+- **Financials**: `CompanyFactsTool` normalizes SEC Company Facts (`app/market_data/sec_company_facts.py`): ordered concept fallbacks, latest-filed values for restated periods, only facts from filings available by `as_of`, missing values as null with a reason.
+- **Market data**: `MarketDataTool` prepares the yfinance daily history (closes and dividends), a quote, and the next earnings date. The quote is the close of the last finished one-minute bar at or before `as_of` while the market is open, or the last session close when it is closed, so the price is never newer than `as_of`.
 
-`validate_data_readiness` waits for all three branches. It returns artifact
-references, versions, coverage, explicit gaps, and **eligibility**. Ineligible
-companies continue without valuation instead of failing.
+`validate_data_readiness` builds `PreparedThesisData`: issuer identity, the corpus reference, normalized financials, market data, coverage, explicit gaps, and **eligibility** (code rules: SIC 6000–6799 excluded, US-GAAP USD facts, three fiscal years, positive operating income and free cash flow). Ineligible companies continue without valuation instead of failing. The subgraph also returns the Company Facts and price evidence records.
 
-Prepared data is reused only when it is compatible with the run. Compatibility
-is judged by `as_of`, publication dates, and `corpus_version`, not by wall-clock
-age; only missing or changed inputs are processed. Prepared corpora are cached
-per issuer because local runs are slow. The interface is asset-agnostic, and
-contents are asset-specific, following Snapshot's router pattern.
+**Reuse.** Market data and normalized Company Facts are stored as immutable rows in `source_data_record` (migration `004`). A run reuses the newest row observed at or before its `as_of` that passes that kind's rule for that `as_of` (`freshness.py`):
+
+| Kind | Fresh when |
+| --- | --- |
+| Quote | Market open: at most `THESIS_MARKET_QUOTE_MAX_AGE_MINUTES` old. Closed: from the last close |
+| Daily history | Includes the last completed session |
+| Earnings date | Retrieved the same ET day and not yet past (no historical view) |
+| Company Facts | No newer 10-K/10-Q or amendment is available by `as_of` |
+
+NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused only for the same `as_of`, because the corpus ID includes it; reuse across runs is open work. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live.
 
 ## Execution and recovery
 
@@ -216,7 +219,7 @@ The topology and contract match this design. What exists:
 
 Remaining work:
 
-- All subgraph and node behavior: data preparation, T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round.
+- Analysis behavior (see [the implementation plan](thesis_implementation_plan.md)): T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round. Data preparation and the shared generation plumbing (`evidence.py`, `generation.py`) exist; the endpoint does not use them yet.
 - The scheduled earnings-date catalyst needs a provider method and an evidence kind for calendar data.
 - User-facing claim types (reported fact / management view / our analysis) are not yet a `ThesisClaim` field.
 - The citation check does not yet verify issuer or reporting period; filing evidence carries no CIK.

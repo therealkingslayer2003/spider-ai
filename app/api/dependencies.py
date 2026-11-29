@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 from functools import cache
 
 from fastapi import Depends
@@ -11,21 +12,39 @@ from app.agents.asset_snapshot.tools import (
     CompanyPeersTool,
     CompanyProfileTool,
 )
+from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
+from app.agents.asset_thesis.data_preparation.tools import (
+    CompanyFactsTool,
+    MarketDataTool,
+)
+from app.agents.asset_thesis.generation import GenerationPolicy
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
+from app.agents.asset_thesis.rag.corpus_selector import SecFilingCorpusSelector
 from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
+from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
 from app.agents.asset_thesis.rag.pipeline import SecFilingRagPipeline
+from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
 from app.agents.asset_thesis.rag.reranking import (
     HybridFilingCandidateRanker,
     LexicalFilingReranker,
 )
-from app.agents.asset_thesis.rag.services import SecFilingRetrievalService
+from app.agents.asset_thesis.rag.services import (
+    SecFilingIngestionService,
+    SecFilingRetrievalService,
+)
+from app.agents.asset_thesis.rag.splitter import (
+    SecFilingChunkSplitter,
+    SplitterSettings,
+)
+from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.core.config import get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
+from app.infrastructure.db.source_data_repository import SourceDataRepository
 from app.llm.ollama_client import OllamaChatClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
@@ -37,7 +56,11 @@ from app.llm.tokenization import (
     NomicTokenCounter,
 )
 from app.market_data.fmp_provider import FmpProvider
-from app.market_data.yfinance_provider import YFinanceCompanyProfileProvider
+from app.market_data.sec_edgar_provider import SecEdgarClient
+from app.market_data.yfinance_provider import (
+    YFinanceCompanyProfileProvider,
+    YFinanceMarketHistoryProvider,
+)
 from app.services.asset_snapshot_service import AssetSnapshotService
 from app.services.asset_thesis_service import AssetThesisService
 from app.services.chat_service import ChatService
@@ -165,23 +188,37 @@ def get_asset_thesis_graph() -> AssetThesisGraph:
 
 
 @cache
-def get_filing_retrieval_service() -> SecFilingRetrievalService:
-    """Independent RAG entry point; graph wiring follows in a later stage."""
+def get_nomic_token_counter() -> NomicTokenCounter:
+    return NomicTokenCounter(get_settings().thesis_rag_tokenizer_cache_path)
+
+
+@cache
+def get_filing_embeddings() -> OllamaFilingEmbeddingGenerator:
     settings = get_settings()
-    counter = NomicTokenCounter(settings.thesis_rag_tokenizer_cache_path)
-    embeddings = OllamaFilingEmbeddingGenerator(
+    return OllamaFilingEmbeddingGenerator(
         model=settings.ollama_embedding_model,
         base_url=settings.ollama_base_url,
         model_revision=settings.ollama_embedding_model_revision,
         batch_size=settings.ollama_embedding_batch_size,
         max_input_chars=settings.ollama_embedding_max_input_chars,
         max_input_tokens=settings.ollama_embedding_max_input_tokens,
-        token_counter=counter,
+        token_counter=get_nomic_token_counter(),
     )
+
+
+@cache
+def get_filing_vector_index() -> ChromaFilingVectorIndex:
+    return ChromaFilingVectorIndex(get_settings().spider_ai_chroma_path)
+
+
+@cache
+def get_filing_retrieval_service() -> SecFilingRetrievalService:
+    """Independent RAG entry point; graph wiring follows in a later stage."""
+    settings = get_settings()
     return SecFilingRetrievalService(
         SqlFilingMetadataRepository(get_database()),
-        embeddings,
-        ChromaFilingVectorIndex(settings.spider_ai_chroma_path),
+        get_filing_embeddings(),
+        get_filing_vector_index(),
         reranker=(
             LexicalFilingReranker(
                 dense_weight=settings.thesis_rag_retrieval_dense_weight,
@@ -286,3 +323,77 @@ def get_asset_thesis_service(
     graph_runner: AssetThesisGraphRunner = Depends(get_asset_thesis_graph_runner),
 ) -> AssetThesisService:
     return AssetThesisService(graph_runner=graph_runner)
+
+
+@cache
+def get_filing_ingestion_service() -> SecFilingIngestionService:
+    settings = get_settings()
+    return SecFilingIngestionService(
+        FilingCorpusStorageService(
+            FileRawFilingStore(settings.spider_ai_sec_filings_path),
+            SqlFilingMetadataRepository(get_database()),
+            get_filing_vector_index(),
+        ),
+        SecHtmlFilingParser(),
+        SecFilingChunkSplitter(
+            SplitterSettings(
+                max_tokens=settings.thesis_rag_chunk_max_tokens,
+                max_chars=settings.thesis_rag_chunk_max_chars,
+                overlap_tokens=settings.thesis_rag_chunk_overlap_tokens,
+                embedding_max_tokens=settings.ollama_embedding_max_input_tokens,
+                embedding_max_chars=settings.ollama_embedding_max_input_chars,
+            ),
+            get_nomic_token_counter(),
+        ),
+        get_filing_embeddings(),
+    )
+
+
+@cache
+def get_sec_client() -> SecEdgarClient:
+    settings = get_settings()
+    return SecEdgarClient(
+        settings.sec_user_agent,
+        requests_per_second=settings.sec_requests_per_second,
+    )
+
+
+@cache
+def get_source_data_repository() -> SourceDataRepository:
+    return SourceDataRepository(get_database())
+
+
+@cache
+def get_thesis_market_data_tool() -> MarketDataTool:
+    settings = get_settings()
+    return MarketDataTool(
+        YFinanceMarketHistoryProvider(),
+        get_source_data_repository(),
+        history_period=settings.thesis_market_history_period,
+        quote_max_age=timedelta(minutes=settings.thesis_market_quote_max_age_minutes),
+    )
+
+
+@cache
+def get_thesis_company_facts_tool() -> CompanyFactsTool:
+    return CompanyFactsTool(get_sec_client(), get_source_data_repository())
+
+
+@cache
+def get_thesis_data_preparation_graph() -> ThesisDataPreparationGraph:
+    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
+    return ThesisDataPreparationGraph(
+        get_sec_client(),
+        SecFilingCorpusSelector(get_sec_client(), get_filing_ingestion_service()),
+        get_thesis_company_facts_tool(),
+        get_thesis_market_data_tool(),
+    )
+
+
+@cache
+def get_thesis_generation_policy() -> GenerationPolicy:
+    settings = get_settings()
+    return GenerationPolicy(
+        infra_retries=settings.thesis_llm_infra_retries,
+        infra_backoff_seconds=settings.thesis_llm_infra_backoff_seconds,
+    )

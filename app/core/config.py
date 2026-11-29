@@ -61,9 +61,7 @@ class Settings(BaseSettings):
     thesis_rag_retrieval_dense_weight: float = Field(default=0.2, ge=0, le=1)
     thesis_rag_retrieval_hybrid_enabled: bool = True
     thesis_rag_retrieval_facet_diversity_enabled: bool = True
-    thesis_rag_retrieval_numeric_table_bonus: float = Field(
-        default=0.15, ge=0, le=1
-    )
+    thesis_rag_retrieval_numeric_table_bonus: float = Field(default=0.15, ge=0, le=1)
     thesis_rag_retrieval_lexical_k: int = Field(default=80, gt=0)
     thesis_rag_retrieval_fusion_dense_weight: float = Field(default=0.2, ge=0, le=1)
     thesis_rag_retrieval_fusion_rrf_k: int = Field(default=60, gt=0)
@@ -76,6 +74,11 @@ class Settings(BaseSettings):
     fmp_api_key: str | None = None
     fmp_base_url: str = "https://financialmodelingprep.com/stable"
     sec_user_agent: str | None = None
+    sec_requests_per_second: float = Field(default=5, gt=0, le=10)
+    thesis_llm_infra_retries: int = Field(default=2, ge=0)
+    thesis_llm_infra_backoff_seconds: float = Field(default=1.0, ge=0)
+    thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
+    thesis_market_history_period: str = "5y"
 
     model_config = SettingsConfigDict(
         env_file=".env",

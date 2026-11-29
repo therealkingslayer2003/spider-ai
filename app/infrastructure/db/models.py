@@ -208,3 +208,21 @@ class FilingCorpusChunkModel(Base):
     chunk_id: Mapped[str] = mapped_column(
         ForeignKey("filing_chunk.chunk_id", ondelete="RESTRICT"), primary_key=True
     )
+
+
+class SourceDataRecordModel(Base):
+    __tablename__ = "source_data_record"
+    __table_args__ = (
+        Index("ix_source_data_record_lookup", "asset", "kind", "observed_at_utc"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    asset: Mapped[str] = mapped_column(String, nullable=False)
+    issuer_cik: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    observed_at_utc: Mapped[str] = mapped_column(String, nullable=False)
+    retrieved_at_utc: Mapped[str] = mapped_column(String, nullable=False)
+    payload_version: Mapped[str] = mapped_column(String, nullable=False)
+    source_version: Mapped[str | None] = mapped_column(String, nullable=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)

@@ -8,6 +8,9 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.core.exceptions import ServiceError
+from app.domain.schemas.thesis_data import SecEntity
+
+PERIODIC_FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A"})
 
 
 class SecSourceNotFoundError(Exception):
@@ -86,7 +89,21 @@ class SecEdgarClient:
         return None
 
     async def submissions(self, cik: str, as_of: datetime) -> list[dict[str, Any]]:
+        _, rows = await self.issuer_filings(cik, as_of)
+        return rows
+
+    async def issuer_filings(
+        self, cik: str, as_of: datetime
+    ) -> tuple[SecEntity, list[dict[str, Any]]]:
+        """Issuer identity and filings available by as_of, from one feed read."""
         root = await self._get(f"https://data.sec.gov/submissions/CIK{cik}.json")
+        entity = SecEntity(
+            cik=cik,
+            name=str(root.get("name") or cik),
+            sic=str(root["sic"]) if root.get("sic") else None,
+            sic_description=root.get("sicDescription") or None,
+            fiscal_year_end=root.get("fiscalYearEnd") or None,
+        )
         filings = root.get("filings", {})
         rows = _columnar_rows(filings.get("recent", {}))
         for archive in filings.get("files", []):
@@ -97,7 +114,7 @@ class SecEdgarClient:
                 f"https://data.sec.gov/submissions/{archive['name']}"
             )
             rows.extend(_columnar_rows(historical))
-        return [row for row in rows if filing_available(row, as_of)]
+        return entity, [row for row in rows if filing_available(row, as_of)]
 
     async def company_facts(self, cik: str) -> dict[str, Any]:
         try:
@@ -121,7 +138,7 @@ class SecEdgarClient:
             f"{base}/{item['name']}"
             for item in items
             if str(item.get("name", "")).lower().endswith((".htm", ".html"))
-            and re.search(r"ex(?:hibit)?[-_ ]?\d", str(item.get("name", "")).lower())
+            and re.search(r"ex(?:hibit)?[-_ x]?\d", str(item.get("name", "")).lower())
         ]
 
 
@@ -146,6 +163,18 @@ def filing_available(row: dict[str, Any], as_of: datetime) -> bool:
     if accepted_at.tzinfo is None:
         accepted_at = accepted_at.replace(tzinfo=eastern)
     return accepted_at <= as_of
+
+
+def latest_periodic_accession(rows: list[dict[str, Any]]) -> str | None:
+    """Latest 10-K/10-Q or amendment among already as_of-filtered rows."""
+    periodic = [row for row in rows if row.get("form") in PERIODIC_FORMS]
+    if not periodic:
+        return None
+    latest = max(
+        periodic,
+        key=lambda row: (row["filingDate"], row.get("acceptanceDateTime", "")),
+    )
+    return str(latest["accessionNumber"])
 
 
 def archive_base(cik: str, accession: str) -> str:

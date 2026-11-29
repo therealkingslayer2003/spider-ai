@@ -32,7 +32,10 @@ logger = logging.getLogger(__name__)
 
 
 class SecFilingIngestionService:
-    """Prepare an explicit SEC document selection; selection itself follows later."""
+    """Index an explicit SEC document selection.
+
+    ``SecFilingCorpusSelector`` chooses the documents for a Thesis run.
+    """
 
     def __init__(
         self,
@@ -192,6 +195,3 @@ class SecFilingIngestionService:
                 for chunk, vector in zip(chunks, vectors, strict=True)
             },
         )
-
-    async def ingest(self, *, asset: str, as_of: datetime) -> FilingCorpusManifest:
-        raise NotImplementedError("SEC filing ingestion is not implemented yet.")

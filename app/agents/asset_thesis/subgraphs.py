@@ -9,7 +9,9 @@ from app.agents.asset_thesis.state import (
 from app.core.exceptions import AssetThesisNotImplementedError
 
 
-class ThesisDataPreparationGraph:
+class UnconfiguredDataPreparationGraph:
+    """Placeholder until the composition root injects the real data preparation."""
+
     async def ainvoke(
         self, state: ThesisDataPreparationState
     ) -> ThesisDataPreparationState:

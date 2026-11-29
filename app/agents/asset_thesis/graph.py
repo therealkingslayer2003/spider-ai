@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import TypeAdapter, ValidationError
 
 from app.agents.asset_thesis.consistency import check_consistency
+from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.state import (
     PreparedThesisData,
     ThesisAssetOverviewState,
@@ -18,8 +19,8 @@ from app.agents.asset_thesis.state import (
 from app.agents.asset_thesis.subgraphs import (
     ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
-    ThesisDataPreparationGraph,
     ThesisRisksGraph,
+    UnconfiguredDataPreparationGraph,
 )
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
 from app.domain.schemas.asset_thesis import (
@@ -37,12 +38,14 @@ class AssetThesisGraph:
 
     def __init__(
         self,
-        data_preparation: ThesisDataPreparationGraph | None = None,
+        data_preparation: ThesisDataPreparationGraph
+        | UnconfiguredDataPreparationGraph
+        | None = None,
         asset_overview: ThesisAssetOverviewGraph | None = None,
         catalysts: ThesisCatalystsGraph | None = None,
         risks: ThesisRisksGraph | None = None,
     ) -> None:
-        self._data_preparation = data_preparation or ThesisDataPreparationGraph()
+        self._data_preparation = data_preparation or UnconfiguredDataPreparationGraph()
         self._asset_overview = asset_overview or ThesisAssetOverviewGraph()
         self._catalysts = catalysts or ThesisCatalystsGraph()
         self._risks = risks or ThesisRisksGraph()
@@ -107,7 +110,10 @@ class AssetThesisGraph:
         prepared_data = child_output.get("prepared_data")
         if not isinstance(prepared_data, PreparedThesisData):
             raise ServiceError("Thesis data preparation produced no valid result.")
-        return {"prepared_data": prepared_data}
+        return {
+            "prepared_data": prepared_data,
+            "evidence": _child_evidence(child_output, "data preparation"),
+        }
 
     async def run_asset_overview(self, state: ThesisState) -> ThesisState:
         child_input: ThesisAssetOverviewState = {

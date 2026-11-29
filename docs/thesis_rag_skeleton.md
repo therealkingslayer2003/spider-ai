@@ -23,10 +23,11 @@ unchanged, with lower values representing closer matches.
 splitting, embeddings, raw-file storage, SQL metadata, and vector indexing.
 `services.py` exposes independent ingestion and retrieval entry points for
 future CLI commands, tests, and graph nodes. `ingest_documents` accepts
-an explicit document selection; automatic SEC corpus selection through `ingest`
-still raises `NotImplementedError`. The existing `SecEdgarClient` now lives in
-`app/market_data/sec_edgar_provider.py`; it is not wired into the production
-graph. Company Facts and market quotes remain separate structured-data work.
+an explicit document selection. `SecFilingCorpusSelector`
+(`corpus_selector.py`) chooses a Thesis run's documents (latest 10-K, the later
+10-Q, 8-Ks with HTML exhibits from the last 90 days) through `SecEdgarClient` and
+indexes them with `ingest_documents`; Thesis data preparation calls it. Company
+Facts and market data are prepared separately by the data preparation tools.
 
 Storage is now implemented. `FileRawFilingStore` preserves original SEC response
 bytes under a SHA-256-derived path and checks the hash on read. Stable keys

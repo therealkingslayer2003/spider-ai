@@ -35,14 +35,16 @@ This skeleton supplies no financial defaults or configuration.
 The asynchronous service now delegates to an injected `AssetThesisGraphRunner`,
 matching Snapshot's service/runner dependency chain. `AssetThesisGraph` now
 compiles the parent topology, including the deterministic `consistency_check`.
-Its child graph boundaries and remaining analysis nodes still raise
-`AssetThesisNotImplementedError`, which only the endpoint translates to HTTP.
+`ThesisDataPreparationGraph` is implemented but not yet injected into the
+endpoint's graph, so the endpoint stays fast and returns 501. The analysis
+subgraphs and remaining nodes still raise `AssetThesisNotImplementedError`,
+which only the endpoint translates to HTTP.
 Importing/registering the endpoint and resolving its dependency do not construct
 external clients. Existing application startup still initializes the shared
-local SQLite database. An SEC EDGAR client and reusable filing storage adapters
-(raw HTML, SQL metadata, and Chroma vectors) exist but are not wired into Thesis
-execution. Filing parsing, embeddings, ingestion coordination, retrieval, and
-Thesis artifact persistence remain future work.
+local SQLite database. Data preparation selects and indexes filings, normalizes
+SEC Company Facts, and prepares market data, storing reusable source records in
+SQLite (see [the implementation plan](thesis_implementation_plan.md)). Section
+retrieval, prompts, and Thesis artifact persistence remain future work.
 
 ## Response contract
 

@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yfinance  # type: ignore[import-untyped]
 
@@ -12,9 +13,11 @@ from app.domain.schemas.asset_snapshot import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )
+from app.domain.schemas.thesis_data import PriceBar
 from app.market_data.providers import MarketDataProviderError
 
 logger = logging.getLogger(__name__)
+EASTERN = ZoneInfo("America/New_York")
 
 
 class YFinanceCompanyProfileProvider:
@@ -213,3 +216,91 @@ class YFinanceCompanyProfileProvider:
             return datetime.fromtimestamp(timestamp, tz=UTC).date()
         except (OSError, OverflowError, TypeError, ValueError):
             return None
+
+
+class YFinanceMarketHistoryProvider:
+    """Unadjusted daily closes with dividends, minute bars, and earnings dates."""
+
+    name = "yfinance"
+
+    def __init__(
+        self,
+        ticker_factory: Callable[[str], Any] = yfinance.Ticker,
+    ) -> None:
+        self._ticker_factory = ticker_factory
+
+    async def daily_history(self, asset: str, *, period: str) -> list[PriceBar]:
+        frame = await self._call(
+            asset,
+            lambda ticker: ticker.history(
+                period=period, interval="1d", auto_adjust=False, actions=True
+            ),
+        )
+        bars: list[PriceBar] = []
+        for index, row in frame.iterrows():
+            close = self._number(row.get("Close"))
+            if close is None or close <= 0:
+                continue
+            dividend = self._number(row.get("Dividends")) or 0.0
+            bars.append(
+                PriceBar(day=_eastern_day(index), close=close, dividend=dividend)
+            )
+        return sorted(bars, key=lambda bar: bar.day)
+
+    async def intraday_minutes(self, asset: str) -> list[tuple[datetime, float]]:
+        frame = await self._call(
+            asset,
+            lambda ticker: ticker.history(
+                period="1d", interval="1m", auto_adjust=False, prepost=False
+            ),
+        )
+        minutes: list[tuple[datetime, float]] = []
+        for index, row in frame.iterrows():
+            close = self._number(row.get("Close"))
+            started = _aware(index)
+            if close is not None and close > 0 and started is not None:
+                minutes.append((started, close))
+        return sorted(minutes)
+
+    async def next_earnings_date(self, asset: str) -> date | None:
+        calendar = await self._call(asset, lambda ticker: ticker.calendar)
+        if not isinstance(calendar, Mapping):
+            return None
+        dates = calendar.get("Earnings Date")
+        if not isinstance(dates, list | tuple):
+            dates = [dates]
+        parsed = [value for value in dates if isinstance(value, date)]
+        return min(parsed, default=None)
+
+    async def _call(self, asset: str, fetch: Callable[[Any], Any]) -> Any:
+        symbol = asset.upper()
+        try:
+            return await asyncio.to_thread(lambda: fetch(self._ticker_factory(symbol)))
+        except Exception as exc:
+            logger.exception("yfinance_market.fetch.failed asset=%s", symbol)
+            raise MarketDataProviderError(
+                "Failed to fetch market history from yfinance"
+            ) from exc
+
+    @staticmethod
+    def _number(value: Any) -> float | None:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number == number else None
+
+
+def _aware(value: Any) -> datetime | None:
+    to_pydatetime = getattr(value, "to_pydatetime", None)
+    moment = to_pydatetime() if callable(to_pydatetime) else value
+    if not isinstance(moment, datetime) or moment.utcoffset() is None:
+        return None
+    return moment
+
+
+def _eastern_day(value: Any) -> date:
+    moment = _aware(value)
+    if moment is None:
+        return value.date() if isinstance(value, datetime) else value
+    return moment.astimezone(EASTERN).date()

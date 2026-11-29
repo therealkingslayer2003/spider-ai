@@ -1,0 +1,352 @@
+"""Source-data tools: reuse a fresh stored record, otherwise fetch and append.
+
+The tools own reuse; providers only fetch and normalize. Stored records are
+immutable, so a resumed run or a replay never sees data newer than its as_of.
+"""
+
+import logging
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from app.agents.asset_thesis.data_preparation.freshness import (
+    EASTERN,
+    company_facts_are_fresh,
+    earnings_date_is_fresh,
+    history_is_fresh,
+    is_market_open,
+    quote_is_fresh,
+    session_close,
+)
+from app.domain.schemas.asset_thesis import MarketPriceEvidence
+from app.domain.schemas.thesis_data import (
+    MarketQuote,
+    PreparedFinancials,
+    PreparedMarketData,
+    PriceBar,
+)
+from app.infrastructure.db.source_data_repository import (
+    SourceDataRecord,
+    SourceDataRepository,
+)
+from app.market_data.providers import MarketDataProviderError, MarketHistoryProvider
+from app.market_data.sec_company_facts import (
+    NORMALIZER_VERSION,
+    normalize_company_facts,
+)
+from app.market_data.sec_edgar_provider import SecEdgarClient
+
+logger = logging.getLogger(__name__)
+
+MARKET_PAYLOAD_VERSION = "market-history-v1"
+_MINUTE = timedelta(minutes=1)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class MarketDataTool:
+    def __init__(
+        self,
+        provider: MarketHistoryProvider,
+        repository: SourceDataRepository,
+        *,
+        history_period: str,
+        quote_max_age: timedelta,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._provider = provider
+        self._repository = repository
+        self._history_period = history_period
+        self._quote_max_age = quote_max_age
+        self._clock = clock
+
+    async def prepare(self, asset: str, as_of: datetime) -> PreparedMarketData:
+        gaps: list[str] = []
+        bars, history_record = await self._daily_history(asset, as_of, gaps)
+        history_evidence = (
+            self._history_evidence(asset, bars, history_record.retrieved_at)
+            if bars and history_record is not None
+            else None
+        )
+        quote = await self._quote(asset, as_of, bars, history_record, gaps)
+        next_earnings = await self._earnings_date(asset, as_of, gaps)
+        return PreparedMarketData(
+            provider=self._provider.name,
+            quote=quote,
+            daily_history=bars,
+            history_evidence=history_evidence,
+            next_earnings_date=next_earnings,
+            gaps=gaps,
+        )
+
+    async def _daily_history(
+        self, asset: str, as_of: datetime, gaps: list[str]
+    ) -> tuple[list[PriceBar], SourceDataRecord | None]:
+        version = f"{MARKET_PAYLOAD_VERSION}:{self._history_period}"
+        for record in await self._repository.newest(
+            asset=asset,
+            kind="daily_history",
+            source=self._provider.name,
+            payload_version=version,
+            observed_at_most=as_of,
+        ):
+            bars = [PriceBar.model_validate(bar) for bar in record.payload["bars"]]
+            if bars and history_is_fresh(bars[-1].day, as_of):
+                return bars, record
+        try:
+            fetched = await self._provider.daily_history(
+                asset, period=self._history_period
+            )
+        except MarketDataProviderError:
+            gaps.append("Daily price history is unavailable from the provider.")
+            return [], None
+        # A bar counts only once its session has closed by as_of.
+        bars = [bar for bar in fetched if session_close(bar.day) <= as_of]
+        if not bars:
+            gaps.append("No completed daily price bar exists by as_of.")
+            return [], None
+        record = SourceDataRecord(
+            asset=asset,
+            issuer_cik=None,
+            source=self._provider.name,
+            kind="daily_history",
+            observed_at=session_close(bars[-1].day),
+            retrieved_at=self._clock(),
+            payload_version=version,
+            source_version=None,
+            payload={"bars": [bar.model_dump(mode="json") for bar in bars]},
+        )
+        await self._repository.append(record)
+        if not history_is_fresh(bars[-1].day, as_of):
+            gaps.append(
+                f"Latest daily close is {bars[-1].day}, before the last session."
+            )
+        return bars, record
+
+    async def _quote(
+        self,
+        asset: str,
+        as_of: datetime,
+        bars: list[PriceBar],
+        history_record: SourceDataRecord | None,
+        gaps: list[str],
+    ) -> MarketQuote | None:
+        if not is_market_open(as_of):
+            if not bars or history_record is None:
+                gaps.append("No closing price is available for as_of.")
+                return None
+            last = bars[-1]
+            return self._market_quote(
+                asset,
+                price=last.close,
+                price_as_of=session_close(last.day),
+                basis="daily_close",
+                retrieved_at=history_record.retrieved_at,
+            )
+
+        for record in await self._repository.newest(
+            asset=asset,
+            kind="quote",
+            source=self._provider.name,
+            payload_version=MARKET_PAYLOAD_VERSION,
+            observed_at_most=as_of,
+        ):
+            if quote_is_fresh(record.observed_at, as_of, max_age=self._quote_max_age):
+                return self._market_quote(
+                    asset,
+                    price=float(record.payload["price"]),
+                    price_as_of=record.observed_at,
+                    basis="intraday_minute",
+                    retrieved_at=record.retrieved_at,
+                )
+        try:
+            minutes = await self._provider.intraday_minutes(asset)
+        except MarketDataProviderError:
+            minutes = []
+        # Use the last minute bar that had finished by as_of, never a later one.
+        finished = [
+            (start, close) for start, close in minutes if start + _MINUTE <= as_of
+        ]
+        if finished:
+            started, price = finished[-1]
+            observed_at = started + _MINUTE
+            if quote_is_fresh(observed_at, as_of, max_age=self._quote_max_age):
+                retrieved_at = self._clock()
+                await self._repository.append(
+                    SourceDataRecord(
+                        asset=asset,
+                        issuer_cik=None,
+                        source=self._provider.name,
+                        kind="quote",
+                        observed_at=observed_at,
+                        retrieved_at=retrieved_at,
+                        payload_version=MARKET_PAYLOAD_VERSION,
+                        source_version=None,
+                        payload={"price": price},
+                    )
+                )
+                return self._market_quote(
+                    asset,
+                    price=price,
+                    price_as_of=observed_at,
+                    basis="intraday_minute",
+                    retrieved_at=retrieved_at,
+                )
+        if bars and history_record is not None:
+            last = bars[-1]
+            gaps.append(
+                f"No intraday quote by as_of; using the previous close from {last.day}."
+            )
+            return self._market_quote(
+                asset,
+                price=last.close,
+                price_as_of=session_close(last.day),
+                basis="daily_close",
+                retrieved_at=history_record.retrieved_at,
+            )
+        gaps.append("No market price is available for as_of.")
+        return None
+
+    async def _earnings_date(
+        self, asset: str, as_of: datetime, gaps: list[str]
+    ) -> date | None:
+        for record in await self._repository.newest(
+            asset=asset,
+            kind="earnings_date",
+            source=self._provider.name,
+            payload_version=MARKET_PAYLOAD_VERSION,
+            limit=1,
+        ):
+            stored = _optional_date(record.payload.get("next_earnings_date"))
+            if earnings_date_is_fresh(record.retrieved_at, stored, as_of):
+                return stored
+        if as_of.astimezone(EASTERN).date() != self._clock().astimezone(EASTERN).date():
+            gaps.append("Scheduled earnings dates have no historical view for as_of.")
+            return None
+        try:
+            next_date = await self._provider.next_earnings_date(asset)
+        except MarketDataProviderError:
+            gaps.append("The next earnings date is unavailable from the provider.")
+            return None
+        retrieved_at = self._clock()
+        await self._repository.append(
+            SourceDataRecord(
+                asset=asset,
+                issuer_cik=None,
+                source=self._provider.name,
+                kind="earnings_date",
+                observed_at=retrieved_at,
+                retrieved_at=retrieved_at,
+                payload_version=MARKET_PAYLOAD_VERSION,
+                source_version=None,
+                payload={
+                    "next_earnings_date": next_date.isoformat() if next_date else None
+                },
+            )
+        )
+        if next_date is not None and next_date < as_of.astimezone(EASTERN).date():
+            return None
+        return next_date
+
+    def _market_quote(
+        self,
+        asset: str,
+        *,
+        price: float,
+        price_as_of: datetime,
+        basis: Any,
+        retrieved_at: datetime,
+    ) -> MarketQuote:
+        stamp = price_as_of.astimezone(UTC).isoformat()
+        return MarketQuote(
+            price=price,
+            price_as_of=price_as_of,
+            basis=basis,
+            evidence=MarketPriceEvidence(
+                evidence_id=f"price:{self._provider.name}:{asset}:{stamp}",
+                url=f"https://finance.yahoo.com/quote/{asset}",
+                retrieved_at=retrieved_at,
+                provider=self._provider.name,
+                price_as_of=price_as_of,
+            ),
+        )
+
+    def _history_evidence(
+        self, asset: str, bars: list[PriceBar], retrieved_at: datetime
+    ) -> MarketPriceEvidence:
+        return MarketPriceEvidence(
+            evidence_id=(
+                f"price-history:{self._provider.name}:{asset}:daily:"
+                f"{bars[0].day}:{bars[-1].day}"
+            ),
+            url=f"https://finance.yahoo.com/quote/{asset}/history",
+            retrieved_at=retrieved_at,
+            provider=self._provider.name,
+            price_as_of=session_close(bars[-1].day),
+        )
+
+
+class CompanyFactsTool:
+    def __init__(
+        self,
+        client: SecEdgarClient,
+        repository: SourceDataRepository,
+        *,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._client = client
+        self._repository = repository
+        self._clock = clock
+
+    async def prepare(
+        self,
+        *,
+        asset: str,
+        cik: str,
+        as_of: datetime,
+        available_accessions: set[str],
+        latest_periodic_accession: str | None,
+    ) -> PreparedFinancials:
+        for record in await self._repository.newest(
+            asset=asset,
+            kind="company_facts",
+            source="sec",
+            payload_version=NORMALIZER_VERSION,
+            source_version=latest_periodic_accession,
+            limit=1,
+        ):
+            if company_facts_are_fresh(
+                record.source_version, latest_periodic_accession
+            ):
+                return PreparedFinancials.model_validate(record.payload)
+
+        payload = await self._client.company_facts(cik)
+        retrieved_at = self._clock()
+        financials = normalize_company_facts(
+            payload,
+            cik=cik,
+            as_of=as_of,
+            retrieved_at=retrieved_at,
+            available_accessions=available_accessions,
+            latest_periodic_accession=latest_periodic_accession,
+        )
+        await self._repository.append(
+            SourceDataRecord(
+                asset=asset,
+                issuer_cik=cik,
+                source="sec",
+                kind="company_facts",
+                observed_at=retrieved_at,
+                retrieved_at=retrieved_at,
+                payload_version=NORMALIZER_VERSION,
+                source_version=latest_periodic_accession,
+                payload=financials.model_dump(mode="json"),
+            )
+        )
+        return financials
+
+
+def _optional_date(value: Any) -> date | None:
+    return date.fromisoformat(value) if isinstance(value, str) else None
