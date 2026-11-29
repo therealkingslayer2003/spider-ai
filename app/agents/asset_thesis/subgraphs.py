@@ -4,6 +4,7 @@ from app.agents.asset_thesis.state import (
     ThesisAssetOverviewState,
     ThesisCatalystsState,
     ThesisDataPreparationState,
+    ThesisRisksState,
 )
 from app.core.exceptions import AssetThesisNotImplementedError
 
@@ -28,6 +29,13 @@ class ThesisAssetOverviewGraph:
 
 class ThesisCatalystsGraph:
     async def ainvoke(self, state: ThesisCatalystsState) -> ThesisCatalystsState:
+        raise AssetThesisNotImplementedError(
+            "Asset thesis research is not implemented yet."
+        )
+
+
+class ThesisRisksGraph:
+    async def ainvoke(self, state: ThesisRisksState) -> ThesisRisksState:
         raise AssetThesisNotImplementedError(
             "Asset thesis research is not implemented yet."
         )

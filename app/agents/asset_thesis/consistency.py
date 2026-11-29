@@ -1,0 +1,114 @@
+"""Deterministic check after the catalyst and risk branches; makes no LLM calls."""
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.domain.schemas.asset_thesis import (
+    MarketPriceEvidence,
+    ThesisCatalyst,
+    ThesisEvidence,
+    ThesisRisksAndInvalidation,
+    referenced_evidence_ids,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ConsistencyResult:
+    catalysts: list[ThesisCatalyst]
+    risks: ThesisRisksAndInvalidation
+    dropped_claims: list[str]
+
+
+def check_consistency(
+    catalysts: list[ThesisCatalyst],
+    risks: ThesisRisksAndInvalidation,
+    evidence: list[ThesisEvidence],
+    as_of: datetime,
+) -> ConsistencyResult:
+    """Drop claims with invalid citations and merge duplicates within each section.
+
+    A catalyst and a risk citing the same event both stay: they answer different
+    questions (what could change an input vs what would invalidate the thesis).
+    """
+    checker = _CitationChecker(evidence, as_of)
+    kept_catalysts: dict[tuple, ThesisCatalyst] = {}
+    for catalyst in catalysts:
+        if not checker.accepts(catalyst, f"catalyst '{catalyst.title}'"):
+            continue
+        key = (catalyst.disclosed_on, frozenset(catalyst.evidence_ids))
+        existing = kept_catalysts.get(key)
+        if existing is None:
+            kept_catalysts[key] = catalyst
+            continue
+        merged_links = list(
+            dict.fromkeys(existing.linked_assumptions + catalyst.linked_assumptions)
+        )
+        kept_catalysts[key] = existing.model_copy(
+            update={"linked_assumptions": merged_links}
+        )
+        checker.dropped.append(
+            f"catalyst '{catalyst.title}': duplicate of '{existing.title}'"
+        )
+
+    kept_risks = {}
+    for risk in risks.risks:
+        if not checker.accepts(risk, f"risk '{risk.observable_risk}'"):
+            continue
+        key = (risk.observable_risk.casefold(), frozenset(risk.evidence_ids))
+        if key in kept_risks:
+            checker.dropped.append(f"risk '{risk.observable_risk}': duplicate")
+            continue
+        kept_risks[key] = risk
+
+    thesis_gaps = [
+        claim
+        for claim in risks.thesis_gaps
+        if checker.accepts(claim, f"thesis gap '{claim.text}'")
+    ]
+    return ConsistencyResult(
+        catalysts=list(kept_catalysts.values()),
+        risks=ThesisRisksAndInvalidation(
+            risks=list(kept_risks.values()), thesis_gaps=thesis_gaps
+        ),
+        dropped_claims=checker.dropped,
+    )
+
+
+class _CitationChecker:
+    def __init__(self, evidence: list[ThesisEvidence], as_of: datetime) -> None:
+        self._known = {source.evidence_id for source in evidence}
+        self._after_cutoff = {
+            source.evidence_id for source in evidence if _published_after(source, as_of)
+        }
+        self.dropped: list[str] = []
+
+    def accepts(self, claim: object, label: str) -> bool:
+        cited = referenced_evidence_ids(claim)
+        unknown = sorted(cited - self._known)
+        if unknown:
+            # Typically a model-invented ID: the claim is unsupported.
+            logger.warning(
+                "thesis.consistency.dropped %s unknown_ids=%s", label, unknown
+            )
+            self.dropped.append(f"{label}: unknown evidence IDs {', '.join(unknown)}")
+            return False
+        late = sorted(cited & self._after_cutoff)
+        if late:
+            # Only eligible evidence is supplied, so this indicates a pipeline bug.
+            logger.error(
+                "thesis.consistency.dropped %s post_cutoff_ids=%s", label, late
+            )
+            self.dropped.append(
+                f"{label}: evidence published after as_of {', '.join(late)}"
+            )
+            return False
+        return True
+
+
+def _published_after(source: ThesisEvidence, as_of: datetime) -> bool:
+    if isinstance(source, MarketPriceEvidence):
+        return source.price_as_of > as_of
+    return source.filed_on > as_of.date()

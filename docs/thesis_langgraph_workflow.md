@@ -2,90 +2,165 @@
 
 This is the **planned** execution design for the existing
 [`AssetThesisService`](../app/services/asset_thesis_service.py) and
-[`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract. The parent
-topology is compiled, but its child graphs and analysis nodes are unfinished;
-the Thesis endpoint still returns 501. It starts from
-the stock-only `AssetThesisRequest`, independent of Snapshot's router. A
-same-asset Snapshot may add background context but is never
-required or a substitute for source evidence.
+[`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract. The
+Thesis endpoint still returns 501.
+[`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) compiles
+the topology below, and `consistency_check` is implemented. The data
+preparation, overview, catalyst, and risk subgraphs are typed stubs, and the
+valuation and synthesis nodes are unimplemented. See
+[Implementation gaps](#implementation-gaps).
+
+The audience is retail investors who want to understand what they are investing
+in and where the stock currently stands. The workflow turns a small local model
+into a disciplined analyst through staged, evidence-bound tasks. Python owns
+every calculation and every label; the LLM explains mechanisms, alternative
+explanations, and what would change the conclusion.
 
 ## Scope and state
 
-V1 covers US nonfinancial companies reporting under US GAAP in USD, with
-positive, reasonably stable cash flows and simple capital structures. Banks,
-insurers, REITs, loss-making businesses, and complex turnarounds are outside
-scope. The fixed research boundary is the latest SEC 10-K, the latest 10-Q filed
-after it, relevant 8-K filings and available HTML exhibits in the preceding 90
-days, SEC Company Facts for three complete financial years and required balance
-sheet inputs, and one price source. Selection and quote timestamps must respect
-the execution's fixed `as_of`; the existing yfinance integration can supply the
-quote where suitable. Catalysts come from disclosures in this corpus. There is
-no separate news, peers, analyst estimates, macro, or general IR/PDF feed.
+V1 valuation targets US nonfinancial companies reporting under US GAAP in USD,
+with positive, reasonably stable cash flows and simple capital structures. Banks,
+insurers, REITs, loss-making businesses, and complex turnarounds **degrade
+gracefully**: the workflow still produces the overview, catalysts, and risks, and
+marks valuation as not applicable with a stated reason. It does not fail the
+whole thesis.
 
-The parent graph owns one `ThesisState` per research execution. It holds asset
-identity, `research_id`, a fixed `as_of`, prepared-data references and versions,
-bounded analytical results, and the assembled final response. It is workflow
-state, not an application-wide mutable global. Large filing text and embeddings
-stay in document and index storage. `ThesisState` is distinct from the public
-`StockAssetThesis` response and from business persistence records.
+The fixed research boundary is:
+- the latest SEC 10-K,
+- the latest 10-Q filed after it,
+- relevant 8-K filings and HTML exhibits from the preceding 90 days,
+- SEC Company Facts for three complete financial years plus required balance-sheet inputs,
+- one price source, which also supplies price context and the next scheduled earnings date.
+
+SEC filings are the source of truth for catalysts and risks. There is no news,
+peer, analyst-estimate, macro, or general IR/PDF feed. Without consensus
+estimates the workflow cannot know what the market already prices in, so it
+never predicts price reactions.
+
+The parent graph owns one `ThesisState` per research execution: asset identity,
+`research_id`, a fixed `as_of`, prepared-data references and versions, bounded
+analytical results, and the assembled final response. Large filing text and
+embeddings stay in document and index storage. `ThesisState` is distinct from
+the public `StockAssetThesis` response and from business persistence records.
 
 | Step / state owner | Explicit input | Output or parent-state update |
 | --- | --- | --- |
 | `initialize_research` / parent | `AssetThesisRequest` | Asset identity, `research_id`, fixed `as_of`, optional Snapshot context |
-| `prepare_data` / `ThesisDataPreparation` | Identity, `as_of`, known artifact versions | Typed prepared-data result: filing/index, financial, and quote references; coverage and data gaps |
-| Three analysis branches / parent | Prepared references; versioned DCF policy | Separate `asset_overview`, `valuation`, and `current_catalysts` fields |
-| Risk and summary nodes / parent | Completed branch results; targeted evidence | `thesis_risks_and_invalidation`, then `short_thesis_overview` |
-| Assembly and persistence / parent | All results, coverage, evidence IDs | Validated `StockAssetThesis` in final-response field; saved artifact reference |
+| `prepare_data` / `ThesisDataPreparation` | Identity, `as_of`, known artifact versions | Prepared-data references, coverage, data gaps, eligibility |
+| `asset_overview` (T1) / subgraph | Prepared data; compatible Snapshot context | Asset Overview, exposure map, working hypothesis, candidate catalysts |
+| `valuation` (T2) / parent | Baseline, financials, quote, versioned policy | Chosen scenarios, Python DCF range, price-implied view, code-assigned label |
+| `current_catalysts` (T3) ∥ `thesis_risks_and_invalidation` (T4) | Same baseline and valuation result | Separate catalyst and risk fields |
+| `consistency_check` / parent (code only) | T3 and T4 results, evidence registry | Merged duplicates, validated citations, dropped-claim log |
+| `short_thesis_overview` (T5) | Checked findings, position readings, label | Plain-language thesis overview |
+| `assemble_and_validate` (T6), `persist_thesis` | All results and evidence IDs | Validated `StockAssetThesis`; saved artifact reference |
 
-Complex subgraphs, especially `ThesisDataPreparation`, own internal state. They
-receive explicit parent inputs and return selected updates; their intermediate
-fetch, parse, and indexing details are not automatically merged into the parent.
-Use wrapper nodes where input/output mapping is needed. Simple nodes can read
-and update `ThesisState` directly; a separate state schema for every node adds
-no value.
+Complex subgraphs own internal state. They receive explicit parent inputs and
+return selected updates through wrapper nodes. Simple nodes read and update
+`ThesisState` directly.
 
 ## Main graph
 
 ```mermaid
 flowchart LR
     START --> initialize_research --> prepare_data
-    prepare_data --> asset_overview
-    prepare_data --> valuation
-    prepare_data --> current_catalysts
-    asset_overview --> thesis_risks_and_invalidation
+    prepare_data --> asset_overview --> valuation
+    valuation --> current_catalysts
     valuation --> thesis_risks_and_invalidation
-    current_catalysts --> thesis_risks_and_invalidation
-    thesis_risks_and_invalidation --> short_thesis_overview --> assemble_and_validate --> persist_thesis --> END
+    current_catalysts --> consistency_check
+    thesis_risks_and_invalidation --> consistency_check
+    consistency_check --> short_thesis_overview --> assemble_and_validate --> persist_thesis --> END
 ```
 
-The three incoming branches form an **all-branch join**: in LangGraph terms,
-`thesis_risks_and_invalidation` must depend on the list of all three source
-nodes, rather than run once per arriving edge. Logical fan-out does not require
-simultaneous LLM requests; start with inference concurrency limited to one.
-Each branch writes its own result field. Add an explicit reducer only if
-multiple branches must write the same collection.
+The order follows the reasoning chain: observation → economic mechanism → scale
+and horizon → affected assumption → signal for revisiting the thesis. Each stage
+needs the previous stage's output.
 
-`asset_overview` retrieves relevant business and financial passages, then
-generates a structured overview. `current_catalysts` retrieves recent disclosures
-and generates grounded event findings; an empty list is valid when no qualifying
-event is disclosed. These can be small retrieval-then-generation subgraphs with
-their own state only where the two stages need intermediate values. `valuation`
-uses prepared financials and versioned rules to derive forecast assumptions,
-then applies configured WACC and terminal growth in one five-year FCFF DCF plus
-terminal value. Python calculates values and sensitivity; LLMs explain evidence
-and uncertainty, never financial arithmetic or automatic WACC estimates.
+- **`asset_overview` (T1)** builds the shared baseline.
+  - Reuse a compatible SQL-stored Snapshot (or its `AssetFundamentalsContext`) whose facts are available by `as_of`, keeping periods and provenance. Otherwise assemble the baseline from the shared data layer. No extra LLM call is needed for context.
+  - Output: the business description, an **exposure map**, up to two material changes with their strongest alternative explanation, one **working hypothesis** to carry into valuation, and candidate catalysts.
+  - The exposure map lists business lines with revenue share, period, and evidence ID. It comes from the 10-K segment or revenue-disaggregation notes; the yfinance summary and Company Facts are too coarse for this.
+- **`valuation` (T2)**: the LLM maps the hypothesis to the one or two inputs it affects most and chooses from supplied scenario IDs. Python then runs:
+  - the five-year FCFF DCF plus terminal value, with configured WACC and terminal growth;
+  - the enterprise value → equity value → per-share bridge;
+  - sensitivity;
+  - a price-implied (reverse DCF) growth view;
+  - multiples compared with the company's own history.
 
-`thesis_risks_and_invalidation` combines all three branch results with targeted
-retrieval to describe observable risks, explicit uncertainties, affected
-assumptions, and reassessment signals. `short_thesis_overview` synthesizes the
-investment thesis and valuation conclusion. `assemble_and_validate` builds all
-six public sections—Short Thesis Overview, Asset Overview, Valuation, Current
-Catalysts, Thesis Risks & Invalidation, and Sources / Evidence—then resolves
-claim-level evidence IDs and checks schema and cross-section consistency.
-`persist_thesis` stores the validated research artifact. There is no separate
-Risk Discovery stage, mandatory reconciliation stage, or automatic DCF revision
-loop. Material unsupported assumptions or conflicts may yield `uncertain` as a
-completed research judgment; execution failure is a separate error.
+  Code assigns the label from an explicit rule. Candidate catalysts that change an assumption are applied here, before the DCF runs.
+- **`current_catalysts` (T3) and `thesis_risks_and_invalidation` (T4)** run as an all-branch fan-out from `valuation`. Both read the same SEC corpus and the same baseline, and neither needs the other's output. Their retrieval focus differs:
+  - T3: recent 8-Ks and exhibits, the latest 10-Q MD&A, guidance, and the scheduled earnings date.
+  - T4: current Risk Factors, MD&A headwinds, customer concentration, and segment weakness.
+
+  Fan-out is logical; start with inference concurrency limited to one.
+- **`consistency_check`** is deterministic code and makes no LLM call. It merges events that both branches cite (same evidence ID or event key) and validates citations as described below.
+- **`short_thesis_overview` (T5)** writes the plain-language overview from the checked findings, the code-computed position readings, and the label.
+- **`assemble_and_validate` (T6)** builds Sources / Evidence deterministically from the cited IDs and validates the full response.
+- **`persist_thesis`** stores the validated artifact.
+
+There is no LLM reconciliation stage that re-evaluates claims, and no separate
+Risk Discovery stage.
+
+### Catalysts and risks: materiality against the baseline
+
+A **catalyst** is a dated event, positive or negative, that could change or
+reveal a valuation input. A **thesis risk** is a condition that could invalidate
+an assumption. Both are matched against the baseline with the same fields:
+
+| Field | Meaning |
+| --- | --- |
+| Event or condition | What the filing discloses, with dates and evidence IDs |
+| Affected line | The business line from the exposure map |
+| Exposure | Numerator and comparable denominator, plus charges, impairments, and purchase or other commitments |
+| Linked assumption | The valuation assumption ID it confirms, changes, or leaves untouched |
+| Horizon | Realized, guided, or conditional, and for how long |
+| Gaps | Undisclosed amounts or unresolved mappings |
+
+Rules for judging an event:
+
+- **Judge materiality against the thesis assumptions, not only current revenue.** A product with no revenue today still matters if valuation growth depends on it or if it caused charges.
+- **Missing disclosure is not zero exposure.**
+- **Conclusions describe the economics only.** Example: a failed launch in a new market, with no reported charge and revenue concentrated in the core network, "doesn't change the drivers behind the valuation". Short-term price reactions are not modeled.
+
+### Current position and wording
+
+The "current position" is a set of separate readings, mostly computed in code.
+It is never a single buy/sell-like verdict:
+
+| Reading | Basis |
+| --- | --- |
+| Business health | Growth, margins, FCF, leverage, dilution |
+| Valuation | DCF range and price-implied growth vs the `as_of` price |
+| What changed recently | Latest comparable quarter vs prior-year quarter |
+| Price context | 52-week range, drawdown, dividend |
+
+The DCF is shown as a range, never as a price target. The label
+(`undervalued / fairly_valued / overvalued / uncertain`) is phrased as "price
+below / within / above the model range under stated assumptions", with a
+not-financial-advice notice. `uncertain` still presents what is known and what
+is missing.
+
+User-facing claims use three types: reported fact, management view or guidance,
+and our analysis. Calculations stay internal with their inputs and definitions.
+
+### Validation and retries
+
+Retries are bounded, and each retry must add a diagnostic or new evidence.
+Re-asking the same question does not fix a small model's mistake.
+
+| Failure | Handling |
+| --- | --- |
+| Ollama timeout or connection error | 1–2 retries with backoff, then a technical error |
+| Schema or validation failure | One retry with the validation error, then a controlled error |
+| Cited ID does not exist | Drop the claim or mark it unsupported; optionally one retry listing the valid IDs |
+| ID with the wrong issuer or period, or published after `as_of` | Pipeline bug: log it, drop the claim, fix the code |
+| Claim the cited evidence does not support | Caught by evals, not at runtime |
+| T4 evidence request | One extra retrieval round; the only analytical loop in v1 |
+| Counterevidence breaks a key scenario | One DCF recompute, or mark the result `uncertain` |
+
+Every retry and dropped claim is recorded in run metadata. V1 is a fixed graph
+with no autonomous agent loops. Add one only when evals show a specific failure
+that the loop fixes. Likewise, merge stages (for example T3 and T4 in one call)
+until evals show that splitting helps.
 
 ## Data preparation subgraph
 
@@ -99,27 +174,49 @@ flowchart LR
     fetch_normalize_and_store_quote --> validate_data_readiness --> END
 ```
 
-The filings branch records the selected accession numbers and document versions
-before fetching. It stores documents and chunks, then embeds and indexes the
-available HTML. The financial branch normalizes SEC Company Facts and the
-required balance-sheet inputs. The quote branch records one normalized price
-and its timestamp. `validate_data_readiness` waits for all three branches and
-returns a typed prepared-data result containing artifact references, versions,
-coverage, and explicit gaps. It can report missing source facts without treating
-them as a successful retrieval of complete data. Eligibility and essential
-inputs are checked before analysis proceeds. Reuse compatible stored artifacts;
-process only missing or changed inputs. This ingestion/indexing step is separate
-from retrieval and generation in the analytical branches.
+The branches:
+- **Filings** records the selected accession numbers and document versions before fetching, then stores documents and chunks and embeds and indexes the HTML.
+- **Financials** normalizes SEC Company Facts and the required balance-sheet inputs.
+- **Quote** records one normalized price with its timestamp, plus price context and the next earnings date.
+
+`validate_data_readiness` waits for all three branches. It returns artifact
+references, versions, coverage, explicit gaps, and **eligibility**. Ineligible
+companies continue without valuation instead of failing.
+
+Prepared data is reused only when it is compatible with the run. Compatibility
+is judged by `as_of`, publication dates, and `corpus_version`, not by wall-clock
+age; only missing or changed inputs are processed. Prepared corpora are cached
+per issuer because local runs are slow. The interface is asset-agnostic, and
+contents are asset-specific, following Snapshot's router pattern.
 
 ## Execution and recovery
 
-Use a persistent parent checkpointer and a stable research `thread_id` for
-resume; nested subgraphs inherit checkpointing through the parent. Freeze the
-`as_of`, selected source and artifact versions, and assumption configuration for
-the run so a resume cannot silently mix newer filings or prices into prior
-results. Make document, chunk, index, and final artifact writes idempotent under
-stable source/version keys. Retry transient fetch, retrieval, indexing, and model
-failures within bounds; surface exhausted technical failures separately from
-unavailable evidence and from a completed `uncertain` thesis. Checkpoints
-recover execution progress. Business persistence stores the validated thesis for
-later use; the two stores have different lifecycles.
+Resume uses a persistent parent checkpointer and a stable research `thread_id`;
+nested subgraphs inherit checkpointing. Freeze the `as_of`, the selected source
+and artifact versions, and the assumption configuration so a resume cannot mix
+newer filings or prices into prior results. Document, chunk, index, and artifact
+writes are idempotent under stable source and version keys. Technical failures,
+unavailable evidence, and a completed `uncertain` thesis are reported separately.
+Checkpoints recover progress; business persistence stores the validated thesis.
+The two have different lifecycles. Historical `as_of` replay serves evals; live
+runs do not need archive tooling.
+
+## Implementation gaps
+
+The topology and contract match this design. What exists:
+
+- **Assumption IDs**: `ValuationAssumptionId` is the set of DCF input names. The working hypothesis, catalysts, risks, and the price-implied view link to these IDs.
+- **Baseline**: `ThesisAssetOverview` carries `exposure_map` (`BusinessLineExposure`) and `working_hypothesis`.
+- **Valuation**: `ThesisValuation` carries `applicability` with `not_applicable_reason`, `price_implied_view`, and `historical_multiples`. `valuation_conclusion` gains `not_applicable`, which is valid exactly when valuation is not applicable.
+- **Catalysts and risks**: both carry a `ThesisExposure`. A materiality judgment other than `undetermined` requires evidence. Catalysts add `status`, `direction`, `linked_assumptions`, and `horizon`.
+- **Current position**: `StockAssetThesis.current_position` holds the four code-computed readings.
+- **Eligibility**: `PreparedThesisData.valuation_eligibility` records whether the company is in the valuation scope, with a required reason when it is not.
+- **Evidence flow**: subgraphs return cited evidence beside their result, and the `evidence` state field merges it by ID across the parallel branches.
+- **`consistency_check`**: drops claims that cite unknown or post-`as_of` evidence and records them in `dropped_claims`. It merges duplicates within each section. A catalyst and a risk citing the same event both stay, because they answer different questions.
+
+Remaining work:
+
+- All subgraph and node behavior: data preparation, T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round.
+- The scheduled earnings-date catalyst needs a provider method and an evidence kind for calendar data.
+- User-facing claim types (reported fact / management view / our analysis) are not yet a `ThesisClaim` field.
+- The citation check does not yet verify issuer or reporting period; filing evidence carries no CIK.

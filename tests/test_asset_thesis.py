@@ -4,7 +4,7 @@ import asyncio
 import subprocess
 import sys
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -14,13 +14,15 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
-from app.agents.asset_thesis.state import PreparedThesisData
+from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
 from app.agents.asset_thesis.subgraphs import (
     ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
     ThesisDataPreparationGraph,
+    ThesisRisksGraph,
 )
 from app.api.dependencies import (
     get_asset_thesis_graph,
@@ -35,7 +37,10 @@ from app.domain.schemas.asset_thesis import (
     DcfAssumptions,
     DcfSensitivityPoint,
     FinancialValue,
+    HistoricalMultiple,
     StockAssetThesis,
+    ThesisCatalyst,
+    ThesisClaim,
     ThesisFinancialInput,
     ThesisReferencePrice,
 )
@@ -70,6 +75,21 @@ def thesis_payload(assumptions_payload):
         "text": "Only one annual revenue fact is available.",
         "evidence_ids": [],
     }
+    reading = {
+        "summary": {
+            "text": "Only one fiscal year is available.",
+            "evidence_ids": ["fact-2025-revenue"],
+        },
+        "metrics": [
+            {
+                "metric": "revenue",
+                "value": 100,
+                "unit": "USD",
+                "period_end": "2025-12-31",
+                "evidence_ids": ["fact-2025-revenue"],
+            }
+        ],
+    }
     coverage = {
         "status": "unavailable",
         "explanation": "No usable document in this synthetic corpus.",
@@ -102,6 +122,12 @@ def thesis_payload(assumptions_payload):
             "complete_financial_years": [2025],
             "limitations": ["Incomplete historical financial inputs."],
         },
+        "current_position": {
+            "business_health": reading,
+            "valuation": reading,
+            "recent_changes": reading,
+            "price_context": reading,
+        },
         "short_thesis_overview": {
             "investment_thesis": {
                 "text": "Recurring contracts may support stable cash flows.",
@@ -128,8 +154,26 @@ def thesis_payload(assumptions_payload):
                     "evidence_ids": ["fact-2025-revenue"],
                 }
             ],
+            "exposure_map": [
+                {
+                    "business_line": "Contract services",
+                    "revenue_share": 1.0,
+                    "period_end": "2025-12-31",
+                    "evidence_ids": ["filing-2025-business"],
+                }
+            ],
+            "working_hypothesis": {
+                "statement": {
+                    "text": "Renewals may sustain revenue growth.",
+                    "evidence_ids": ["filing-2025-business"],
+                },
+                "affected_assumptions": ["revenue_growth"],
+                "strongest_alternative_explanation": limitation,
+                "status": "untested",
+            },
         },
         "valuation": {
+            "applicability": "applicable",
             "historical_base": [
                 {
                     "metric": "revenue",
@@ -158,6 +202,9 @@ def thesis_payload(assumptions_payload):
                 "upside_downside": missing,
             },
             "sensitivity": [],
+            "price_implied_view": None,
+            "price_implied_unavailable_reason": "Incomplete financial history.",
+            "historical_multiples": [],
             "limitations": [limitation],
         },
         "current_catalysts": [],
@@ -165,13 +212,20 @@ def thesis_payload(assumptions_payload):
             "risks": [
                 {
                     "observable_risk": "Customer renewals may weaken.",
-                    "uncertainty": "Renewal rates are not disclosed.",
-                    "affected_assumptions": ["Forecast revenue growth"],
+                    "open_question": "Renewal rates are not disclosed.",
+                    "affected_assumptions": ["revenue_growth"],
+                    "exposure": {
+                        "affected_business_line": "Contract services",
+                        "materiality": "undetermined",
+                        "basis": "Renewal exposure is not quantified.",
+                        "undisclosed": ["Renewal rates"],
+                        "evidence_ids": [],
+                    },
                     "reassessment_signals": ["Disclosure of material contract losses"],
                     "evidence_ids": ["filing-2025-business"],
                 }
             ],
-            "uncertainties": [limitation],
+            "thesis_gaps": [limitation],
         },
         "sources_and_evidence": [
             {
@@ -219,6 +273,7 @@ def prepared_data(thesis_payload):
             "quote": {"artifact_id": "quote", "version": "v1"},
             "coverage": thesis_payload["data_coverage"],
             "data_gaps": ["Two historical years are missing."],
+            "valuation_eligibility": "eligible",
         }
     )
 
@@ -516,28 +571,40 @@ async def test_parent_initialization_rejects_incomplete_or_naive_resume(partial_
         await graph.initialize_research({"request": request, **partial_state})
 
 
-@pytest.mark.parametrize("with_snapshot", [False, True])
-@pytest.mark.asyncio
-async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outputs(
-    thesis_payload, prepared_data, with_snapshot
-):
-    thesis = StockAssetThesis.model_validate(thesis_payload)
+def analysis_mocks(prepared_data, thesis):
     preparation = AsyncMock(spec=ThesisDataPreparationGraph)
     overview = AsyncMock(spec=ThesisAssetOverviewGraph)
     catalysts = AsyncMock(spec=ThesisCatalystsGraph)
+    risks = AsyncMock(spec=ThesisRisksGraph)
     preparation.ainvoke.return_value = {
         "prepared_data": prepared_data,
         "internal_chunks": ["not parent state"],
     }
     overview.ainvoke.return_value = {
         "result": thesis.asset_overview,
+        "evidence": thesis.sources_and_evidence[:1],
         "internal_passages": ["not parent state"],
     }
     catalysts.ainvoke.return_value = {"result": [], "internal_passages": []}
+    risks.ainvoke.return_value = {
+        "result": thesis.thesis_risks_and_invalidation,
+        "evidence": thesis.sources_and_evidence[:1],
+    }
+    return preparation, overview, catalysts, risks
+
+
+@pytest.mark.parametrize("with_snapshot", [False, True])
+@pytest.mark.asyncio
+async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outputs(
+    thesis_payload, prepared_data, with_snapshot
+):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    preparation, overview, catalysts, risks = analysis_mocks(prepared_data, thesis)
     graph = AssetThesisGraph(
         data_preparation=preparation,
         asset_overview=overview,
         catalysts=catalysts,
+        risks=risks,
     )
     payload = {"asset": "EXAMPLE", "asset_type": "stock"}
     if with_snapshot:
@@ -568,32 +635,50 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     if with_snapshot:
         expected_overview_input["snapshot_context"] = request.snapshot_context
     overview.ainvoke.assert_awaited_once_with(expected_overview_input)
-    assert overview_update == {"asset_overview": thesis.asset_overview}
+    assert overview_update == {
+        "asset_overview": thesis.asset_overview,
+        "evidence": thesis.sources_and_evidence[:1],
+    }
 
+    state.update(overview_update)
+    state["valuation"] = thesis.valuation
+    expected_analysis_input = {
+        "asset": "EXAMPLE",
+        "as_of": state["as_of"],
+        "prepared_data": prepared_data,
+        "asset_overview": thesis.asset_overview,
+        "valuation": thesis.valuation,
+    }
     catalyst_update = await graph.run_current_catalysts(state)
-    catalysts.ainvoke.assert_awaited_once_with(
-        {
-            "asset": "EXAMPLE",
-            "as_of": state["as_of"],
-            "prepared_data": prepared_data,
-        }
-    )
-    assert catalyst_update == {"current_catalysts": []}
+    catalysts.ainvoke.assert_awaited_once_with(expected_analysis_input)
+    assert catalyst_update == {"current_catalysts": [], "evidence": []}
+
+    risk_update = await graph.run_thesis_risks_and_invalidation(state)
+    risks.ainvoke.assert_awaited_once_with(expected_analysis_input)
+    assert risk_update == {
+        "thesis_risks_and_invalidation": thesis.thesis_risks_and_invalidation,
+        "evidence": thesis.sources_and_evidence[:1],
+    }
 
 
-@pytest.mark.parametrize("stage", ["preparation", "overview", "catalysts"])
+@pytest.mark.parametrize(
+    "stage", ["preparation", "overview", "catalysts", "risks", "evidence"]
+)
 @pytest.mark.asyncio
-async def test_subgraph_wrappers_reject_missing_results(stage, prepared_data):
-    preparation = AsyncMock(spec=ThesisDataPreparationGraph)
-    overview = AsyncMock(spec=ThesisAssetOverviewGraph)
-    catalysts = AsyncMock(spec=ThesisCatalystsGraph)
-    preparation.ainvoke.return_value = {}
-    overview.ainvoke.return_value = {}
-    catalysts.ainvoke.return_value = {}
+async def test_subgraph_wrappers_reject_missing_results(
+    stage, prepared_data, thesis_payload
+):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    preparation, overview, catalysts, risks = analysis_mocks(prepared_data, thesis)
+    for child in (preparation, overview, catalysts, risks):
+        child.ainvoke.return_value = {}
+    if stage == "evidence":
+        catalysts.ainvoke.return_value = {"result": [], "evidence": [{"kind": "x"}]}
     graph = AssetThesisGraph(
         data_preparation=preparation,
         asset_overview=overview,
         catalysts=catalysts,
+        risks=risks,
     )
     request = AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
     state = {
@@ -602,86 +687,281 @@ async def test_subgraph_wrappers_reject_missing_results(stage, prepared_data):
         "research_id": "research-1",
         "as_of": datetime(2026, 10, 1, tzinfo=UTC),
         "prepared_data": prepared_data,
+        "asset_overview": thesis.asset_overview,
+        "valuation": thesis.valuation,
     }
     node = {
         "preparation": graph.prepare_data,
         "overview": graph.run_asset_overview,
         "catalysts": graph.run_current_catalysts,
+        "risks": graph.run_thesis_risks_and_invalidation,
+        "evidence": graph.run_current_catalysts,
     }[stage]
 
-    with pytest.raises(ServiceError, match="produced no valid result"):
+    with pytest.raises(ServiceError, match="produced no valid result|invalid evidence"):
         await node(state)
 
 
 @pytest.mark.asyncio
-async def test_parent_graph_joins_all_analysis_branches_once(
+async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
     thesis_payload, prepared_data
 ):
     thesis = StockAssetThesis.model_validate(thesis_payload)
-    preparation = AsyncMock(spec=ThesisDataPreparationGraph)
-    overview = AsyncMock(spec=ThesisAssetOverviewGraph)
-    catalysts = AsyncMock(spec=ThesisCatalystsGraph)
-    preparation.ainvoke.return_value = {"prepared_data": prepared_data}
-    overview.ainvoke.return_value = {"result": thesis.asset_overview}
+    preparation, overview, catalysts, risks = analysis_mocks(prepared_data, thesis)
+    order = []
     catalyst_started = asyncio.Event()
-    release_catalysts = asyncio.Event()
-    valuation_finished = asyncio.Event()
-    risk_calls = []
+    risks_started = asyncio.Event()
+    release_branches = asyncio.Event()
 
-    async def delayed_catalysts(_state):
+    async def delayed_catalysts(state):
+        assert state["valuation"] is thesis.valuation
+        order.append("catalysts")
         catalyst_started.set()
-        await release_catalysts.wait()
+        await release_branches.wait()
         return {"result": []}
 
+    async def delayed_risks(state):
+        assert state["valuation"] is thesis.valuation
+        order.append("risks")
+        risks_started.set()
+        await release_branches.wait()
+        return {
+            "result": thesis.thesis_risks_and_invalidation,
+            "evidence": thesis.sources_and_evidence,
+        }
+
     catalysts.ainvoke.side_effect = delayed_catalysts
+    risks.ainvoke.side_effect = delayed_risks
 
     class CompletedGraph(AssetThesisGraph):
         async def valuation(self, state):
-            assert state["prepared_data"] is prepared_data
-            valuation_finished.set()
+            assert state["asset_overview"] is thesis.asset_overview
+            order.append("valuation")
             return {"valuation": thesis.valuation}
 
-        async def thesis_risks_and_invalidation(self, state):
-            assert state["asset_overview"] is thesis.asset_overview
-            assert state["valuation"] is thesis.valuation
-            assert state["current_catalysts"] == []
-            risk_calls.append(1)
-            return {
-                "thesis_risks_and_invalidation": thesis.thesis_risks_and_invalidation
-            }
+        async def consistency_check(self, state):
+            order.append("consistency_check")
+            return await super().consistency_check(state)
 
         async def short_thesis_overview(self, state):
-            assert len(risk_calls) == 1
+            assert state["dropped_claims"] == []
             return {"short_thesis_overview": thesis.short_thesis_overview}
 
         async def assemble_and_validate(self, state):
-            assert state["short_thesis_overview"] is thesis.short_thesis_overview
             return {"final_response": thesis}
 
         async def persist_thesis(self, state):
-            assert state["final_response"] is thesis
-            return {"final_response": thesis}
+            return {"final_response": state["final_response"]}
 
     graph = CompletedGraph(
         data_preparation=preparation,
         asset_overview=overview,
         catalysts=catalysts,
+        risks=risks,
     )
     request = AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
-    execution = asyncio.create_task(graph.ainvoke({"request": request}))
+    execution = asyncio.create_task(
+        graph.ainvoke(
+            {
+                "request": request,
+                "research_id": "research-1",
+                "as_of": datetime(2026, 9, 27, 12, tzinfo=UTC),
+            }
+        )
+    )
     try:
         await asyncio.wait_for(
-            asyncio.gather(catalyst_started.wait(), valuation_finished.wait()),
-            timeout=5,
+            asyncio.gather(catalyst_started.wait(), risks_started.wait()), timeout=5
         )
-        assert risk_calls == []
+        assert "consistency_check" not in order
     finally:
-        release_catalysts.set()
+        release_branches.set()
     final_state = await asyncio.wait_for(execution, timeout=5)
 
-    assert risk_calls == [1]
+    assert order[0] == "valuation"
+    assert set(order[1:3]) == {"catalysts", "risks"}
+    assert order[3:] == ["consistency_check"]
     assert final_state["final_response"] is thesis
-    assert final_state["prepared_data"] is prepared_data
+    assert {source.evidence_id for source in final_state["evidence"]} == {
+        source.evidence_id for source in thesis.sources_and_evidence
+    }
+
+
+def test_evidence_reducer_merges_by_id_and_rejects_conflicts(thesis_payload):
+    sources = StockAssetThesis.model_validate(thesis_payload).sources_and_evidence
+    assert merge_evidence(sources[:2], sources[1:]) == sources
+    conflicting = sources[0].model_copy(update={"url": "https://example.test/other"})
+    with pytest.raises(ServiceError, match="Conflicting evidence"):
+        merge_evidence(sources, [conflicting])
+
+
+def catalyst(thesis_payload, title="Contract award", evidence_ids=None, links=None):
+    return ThesisCatalyst.model_validate(
+        {
+            "title": title,
+            "disclosed_event": "A multi-year contract was signed.",
+            "disclosed_on": "2026-02-01",
+            "status": "realized",
+            "direction": "positive",
+            "potential_business_impact": "Adds recurring contract revenue.",
+            "exposure": {
+                "affected_business_line": "Contract services",
+                "materiality": "immaterial",
+                "basis": "Contract value is small relative to revenue.",
+                "undisclosed": [],
+                "evidence_ids": ["filing-2025-business"],
+            },
+            "linked_assumptions": links or [],
+            "horizon": "Next four quarters.",
+            "evidence_ids": evidence_ids or ["filing-2025-business"],
+        }
+    )
+
+
+def test_consistency_check_merges_duplicates_and_drops_invalid_citations(
+    thesis_payload,
+):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    late_filing = thesis.sources_and_evidence[0].model_copy(
+        update={"evidence_id": "filing-late", "filed_on": date(2026, 10, 1)}
+    )
+    evidence = [*thesis.sources_and_evidence, late_filing]
+    risks = thesis.thesis_risks_and_invalidation
+    duplicate_risk = risks.risks[0].model_copy()
+    invented_gap = ThesisClaim(text="Invented.", evidence_ids=["made-up"])
+
+    result = check_consistency(
+        catalysts=[
+            catalyst(thesis_payload, links=["revenue_growth"]),
+            catalyst(thesis_payload, title="Same award", links=["operating_margin"]),
+            catalyst(thesis_payload, title="Invented", evidence_ids=["made-up"]),
+            catalyst(thesis_payload, title="Late", evidence_ids=["filing-late"]),
+        ],
+        risks=risks.model_copy(
+            update={
+                "risks": [risks.risks[0], duplicate_risk],
+                "thesis_gaps": [*risks.thesis_gaps, invented_gap],
+            }
+        ),
+        evidence=evidence,
+        as_of=datetime(2026, 9, 27, 12, tzinfo=UTC),
+    )
+
+    assert [item.title for item in result.catalysts] == ["Contract award"]
+    assert result.catalysts[0].linked_assumptions == [
+        "revenue_growth",
+        "operating_margin",
+    ]
+    assert result.risks.risks == [risks.risks[0]]
+    assert result.risks.thesis_gaps == risks.thesis_gaps
+    assert len(result.dropped_claims) == 5
+    assert any("unknown evidence IDs made-up" in item for item in result.dropped_claims)
+    assert any("after as_of filing-late" in item for item in result.dropped_claims)
+
+
+def test_consistency_check_keeps_catalyst_and_risk_for_same_event(thesis_payload):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    result = check_consistency(
+        catalysts=[catalyst(thesis_payload)],
+        risks=thesis.thesis_risks_and_invalidation,
+        evidence=thesis.sources_and_evidence,
+        as_of=datetime(2026, 9, 27, 12, tzinfo=UTC),
+    )
+    assert len(result.catalysts) == 1
+    assert result.risks == thesis.thesis_risks_and_invalidation
+    assert result.dropped_claims == []
+
+
+def test_not_applicable_valuation_requires_reason_and_matching_conclusion(
+    thesis_payload,
+):
+    valuation = thesis_payload["valuation"]
+    valuation["applicability"] = "not_applicable"
+    with pytest.raises(ValidationError, match="not_applicable_reason"):
+        StockAssetThesis.model_validate(thesis_payload)
+    valuation["not_applicable_reason"] = "Banks are outside the v1 DCF scope."
+    with pytest.raises(ValidationError, match="must not report DCF values"):
+        StockAssetThesis.model_validate(thesis_payload)
+    valuation["assumptions"] = None
+    valuation["assumptions_unavailable_reason"] = "Valuation model not applicable."
+    with pytest.raises(ValidationError, match="exactly when valuation is"):
+        StockAssetThesis.model_validate(thesis_payload)
+    thesis_payload["short_thesis_overview"]["valuation_conclusion"] = "not_applicable"
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    assert thesis.valuation.applicability == "not_applicable"
+
+
+def test_exposure_judgment_requires_evidence(thesis_payload):
+    exposure = thesis_payload["thesis_risks_and_invalidation"]["risks"][0]["exposure"]
+    exposure["materiality"] = "immaterial"
+    with pytest.raises(ValidationError, match="materiality judgment requires"):
+        StockAssetThesis.model_validate(thesis_payload)
+    exposure["evidence_ids"] = ["filing-2025-business"]
+    assert StockAssetThesis.model_validate(thesis_payload)
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["risk", "hypothesis"],
+)
+def test_assumption_links_use_valuation_input_ids(thesis_payload, location):
+    target = {
+        "risk": thesis_payload["thesis_risks_and_invalidation"]["risks"][0],
+        "hypothesis": thesis_payload["asset_overview"]["working_hypothesis"],
+    }[location]
+    target["affected_assumptions"] = ["Forecast revenue growth"]
+    with pytest.raises(ValidationError):
+        StockAssetThesis.model_validate(thesis_payload)
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"revenue_share": None}, "share_unavailable_reason"),
+        ({"period_end": None}, "period and evidence"),
+        ({"revenue_share": 1.5}, "less than or equal"),
+    ],
+)
+def test_exposure_map_shares_need_period_and_evidence(thesis_payload, changes, message):
+    thesis_payload["asset_overview"]["exposure_map"][0].update(changes)
+    with pytest.raises(ValidationError, match=message):
+        StockAssetThesis.model_validate(thesis_payload)
+
+
+def test_position_metrics_and_multiples_need_sources(thesis_payload):
+    metric = thesis_payload["current_position"]["valuation"]["metrics"][0]
+    metric["evidence_ids"] = []
+    with pytest.raises(ValidationError, match="position metric requires evidence"):
+        StockAssetThesis.model_validate(thesis_payload)
+    with pytest.raises(ValidationError, match="history window"):
+        HistoricalMultiple.model_validate(
+            {
+                "metric": "price_to_earnings",
+                "current": {"value": 20},
+                "historical_median": {"value": 18},
+                "evidence_ids": ["quote-example"],
+            }
+        )
+
+
+def test_price_implied_view_requires_explanation_when_missing(thesis_payload):
+    thesis_payload["valuation"]["price_implied_unavailable_reason"] = None
+    with pytest.raises(ValidationError, match="price-implied view"):
+        StockAssetThesis.model_validate(thesis_payload)
+
+
+def test_ineligible_preparation_requires_reason(thesis_payload):
+    payload = {
+        "filings_index": None,
+        "financials": None,
+        "quote": None,
+        "coverage": thesis_payload["data_coverage"],
+        "valuation_eligibility": "not_eligible",
+    }
+    with pytest.raises(ValidationError, match="ineligibility_reason"):
+        PreparedThesisData.model_validate(payload)
+    payload["ineligibility_reason"] = "Bank holding company."
+    assert PreparedThesisData.model_validate(payload).ineligibility_reason
 
 
 def test_import_registration_openapi_and_501_without_clients():

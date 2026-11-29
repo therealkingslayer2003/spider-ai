@@ -4,33 +4,48 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import TypeAdapter, ValidationError
 
+from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.state import (
     PreparedThesisData,
     ThesisAssetOverviewState,
     ThesisCatalystsState,
     ThesisDataPreparationState,
+    ThesisRisksState,
     ThesisState,
 )
 from app.agents.asset_thesis.subgraphs import (
     ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
     ThesisDataPreparationGraph,
+    ThesisRisksGraph,
 )
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
-from app.domain.schemas.asset_thesis import ThesisAssetOverview, ThesisCatalyst
+from app.domain.schemas.asset_thesis import (
+    ThesisAssetOverview,
+    ThesisCatalyst,
+    ThesisEvidence,
+    ThesisRisksAndInvalidation,
+)
+
+_EVIDENCE_LIST = TypeAdapter(list[ThesisEvidence])
 
 
 class AssetThesisGraph:
+    """Overview → valuation → [catalysts ∥ risks] → code check → synthesis."""
+
     def __init__(
         self,
         data_preparation: ThesisDataPreparationGraph | None = None,
         asset_overview: ThesisAssetOverviewGraph | None = None,
         catalysts: ThesisCatalystsGraph | None = None,
+        risks: ThesisRisksGraph | None = None,
     ) -> None:
         self._data_preparation = data_preparation or ThesisDataPreparationGraph()
         self._asset_overview = asset_overview or ThesisAssetOverviewGraph()
         self._catalysts = catalysts or ThesisCatalystsGraph()
+        self._risks = risks or ThesisRisksGraph()
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -41,21 +56,24 @@ class AssetThesisGraph:
         graph.add_node("valuation", self.valuation)
         graph.add_node("current_catalysts", self.run_current_catalysts)
         graph.add_node(
-            "thesis_risks_and_invalidation", self.thesis_risks_and_invalidation
+            "thesis_risks_and_invalidation", self.run_thesis_risks_and_invalidation
         )
+        graph.add_node("consistency_check", self.consistency_check)
         graph.add_node("short_thesis_overview", self.short_thesis_overview)
         graph.add_node("assemble_and_validate", self.assemble_and_validate)
         graph.add_node("persist_thesis", self.persist_thesis)
 
         graph.add_edge(START, "initialize_research")
         graph.add_edge("initialize_research", "prepare_data")
-        for branch in ("asset_overview", "valuation", "current_catalysts"):
-            graph.add_edge("prepare_data", branch)
+        graph.add_edge("prepare_data", "asset_overview")
+        graph.add_edge("asset_overview", "valuation")
+        for branch in ("current_catalysts", "thesis_risks_and_invalidation"):
+            graph.add_edge("valuation", branch)
         graph.add_edge(
-            ["asset_overview", "valuation", "current_catalysts"],
-            "thesis_risks_and_invalidation",
+            ["current_catalysts", "thesis_risks_and_invalidation"],
+            "consistency_check",
         )
-        graph.add_edge("thesis_risks_and_invalidation", "short_thesis_overview")
+        graph.add_edge("consistency_check", "short_thesis_overview")
         graph.add_edge("short_thesis_overview", "assemble_and_validate")
         graph.add_edge("assemble_and_validate", "persist_thesis")
         graph.add_edge("persist_thesis", END)
@@ -104,31 +122,54 @@ class AssetThesisGraph:
         overview = child_output.get("result")
         if not isinstance(overview, ThesisAssetOverview):
             raise ServiceError("Thesis asset overview produced no valid result.")
-        return {"asset_overview": overview}
-
-    async def run_current_catalysts(self, state: ThesisState) -> ThesisState:
-        child_input: ThesisCatalystsState = {
-            "asset": state["asset"],
-            "as_of": state["as_of"],
-            "prepared_data": state["prepared_data"],
+        return {
+            "asset_overview": overview,
+            "evidence": _child_evidence(child_output, "asset overview"),
         }
-        child_output = await self._catalysts.ainvoke(child_input)
-        catalysts = child_output.get("result")
-        if not isinstance(catalysts, list) or any(
-            not isinstance(catalyst, ThesisCatalyst) for catalyst in catalysts
-        ):
-            raise ServiceError("Thesis catalysts produced no valid result.")
-        return {"current_catalysts": catalysts}
 
     async def valuation(self, state: ThesisState) -> ThesisState:
         raise AssetThesisNotImplementedError(
             "Asset thesis research is not implemented yet."
         )
 
-    async def thesis_risks_and_invalidation(self, state: ThesisState) -> ThesisState:
-        raise AssetThesisNotImplementedError(
-            "Asset thesis research is not implemented yet."
+    async def run_current_catalysts(self, state: ThesisState) -> ThesisState:
+        child_input: ThesisCatalystsState = _analysis_input(state)
+        child_output = await self._catalysts.ainvoke(child_input)
+        catalysts = child_output.get("result")
+        if not isinstance(catalysts, list) or any(
+            not isinstance(catalyst, ThesisCatalyst) for catalyst in catalysts
+        ):
+            raise ServiceError("Thesis catalysts produced no valid result.")
+        return {
+            "current_catalysts": catalysts,
+            "evidence": _child_evidence(child_output, "catalysts"),
+        }
+
+    async def run_thesis_risks_and_invalidation(
+        self, state: ThesisState
+    ) -> ThesisState:
+        child_input: ThesisRisksState = _analysis_input(state)
+        child_output = await self._risks.ainvoke(child_input)
+        risks = child_output.get("result")
+        if not isinstance(risks, ThesisRisksAndInvalidation):
+            raise ServiceError("Thesis risks produced no valid result.")
+        return {
+            "thesis_risks_and_invalidation": risks,
+            "evidence": _child_evidence(child_output, "risks"),
+        }
+
+    async def consistency_check(self, state: ThesisState) -> ThesisState:
+        result = check_consistency(
+            catalysts=state["current_catalysts"],
+            risks=state["thesis_risks_and_invalidation"],
+            evidence=state.get("evidence", []),
+            as_of=state["as_of"],
         )
+        return {
+            "current_catalysts": result.catalysts,
+            "thesis_risks_and_invalidation": result.risks,
+            "dropped_claims": result.dropped_claims,
+        }
 
     async def short_thesis_overview(self, state: ThesisState) -> ThesisState:
         raise AssetThesisNotImplementedError(
@@ -144,3 +185,21 @@ class AssetThesisGraph:
         raise AssetThesisNotImplementedError(
             "Asset thesis research is not implemented yet."
         )
+
+
+def _analysis_input(state: ThesisState) -> ThesisCatalystsState:
+    """Shared baseline for the parallel catalyst and risk branches."""
+    return {
+        "asset": state["asset"],
+        "as_of": state["as_of"],
+        "prepared_data": state["prepared_data"],
+        "asset_overview": state["asset_overview"],
+        "valuation": state["valuation"],
+    }
+
+
+def _child_evidence(child_output: dict, stage: str) -> list[ThesisEvidence]:
+    try:
+        return _EVIDENCE_LIST.validate_python(child_output.get("evidence", []))
+    except ValidationError as exc:
+        raise ServiceError(f"Thesis {stage} produced invalid evidence.") from exc

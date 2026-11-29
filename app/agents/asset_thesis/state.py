@@ -1,8 +1,9 @@
 from datetime import datetime
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, Self, TypedDict
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
@@ -10,12 +11,29 @@ from app.domain.schemas.asset_thesis import (
     StockAssetThesis,
     ThesisAssetOverview,
     ThesisCatalyst,
+    ThesisCurrentPosition,
     ThesisDataCoverage,
+    ThesisEvidence,
     ThesisRisksAndInvalidation,
     ThesisValuation,
 )
 
 ReferenceText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def merge_evidence(
+    current: list[ThesisEvidence] | None, update: list[ThesisEvidence] | None
+) -> list[ThesisEvidence]:
+    """Reducer for evidence written by parallel branches, keyed by evidence ID."""
+    merged = {source.evidence_id: source for source in current or []}
+    for source in update or []:
+        existing = merged.get(source.evidence_id)
+        if existing is not None and existing != source:
+            raise ServiceError(
+                f"Conflicting evidence records for ID {source.evidence_id}."
+            )
+        merged[source.evidence_id] = source
+    return list(merged.values())
 
 
 class PreparedArtifactReference(BaseModel):
@@ -31,6 +49,20 @@ class PreparedThesisData(BaseModel):
     quote: PreparedArtifactReference | None
     coverage: ThesisDataCoverage
     data_gaps: list[ReferenceText] = Field(default_factory=list)
+    valuation_eligibility: Literal["eligible", "not_eligible"] = Field(
+        description="Ineligible companies continue without valuation."
+    )
+    ineligibility_reason: ReferenceText | None = None
+
+    @model_validator(mode="after")
+    def explain_ineligibility(self) -> Self:
+        if (self.valuation_eligibility == "not_eligible") != (
+            self.ineligibility_reason is not None
+        ):
+            raise ValueError(
+                "Provide ineligibility_reason exactly when valuation is not eligible."
+            )
+        return self
 
 
 class ThesisState(TypedDict, total=False):
@@ -41,10 +73,13 @@ class ThesisState(TypedDict, total=False):
     research_id: str
     as_of: datetime
     prepared_data: PreparedThesisData
+    evidence: Annotated[list[ThesisEvidence], merge_evidence]
     asset_overview: ThesisAssetOverview
     valuation: ThesisValuation
+    current_position: ThesisCurrentPosition
     current_catalysts: list[ThesisCatalyst]
     thesis_risks_and_invalidation: ThesisRisksAndInvalidation
+    dropped_claims: list[str]
     short_thesis_overview: ShortThesisOverview
     final_response: StockAssetThesis | None
     error: str | None
@@ -63,10 +98,24 @@ class ThesisAssetOverviewState(TypedDict, total=False):
     prepared_data: PreparedThesisData
     snapshot_context: StockAssetSnapshot
     result: ThesisAssetOverview
+    evidence: list[ThesisEvidence]
 
 
 class ThesisCatalystsState(TypedDict, total=False):
     asset: str
     as_of: datetime
     prepared_data: PreparedThesisData
+    asset_overview: ThesisAssetOverview
+    valuation: ThesisValuation
     result: list[ThesisCatalyst]
+    evidence: list[ThesisEvidence]
+
+
+class ThesisRisksState(TypedDict, total=False):
+    asset: str
+    as_of: datetime
+    prepared_data: PreparedThesisData
+    asset_overview: ThesisAssetOverview
+    valuation: ThesisValuation
+    result: ThesisRisksAndInvalidation
+    evidence: list[ThesisEvidence]

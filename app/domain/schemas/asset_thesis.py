@@ -24,6 +24,29 @@ EvidenceIds = Annotated[
     list[Text],
     Field(description="Stable IDs resolving to sources_and_evidence in this response."),
 ]
+ValuationAssumptionId = Literal[
+    "revenue_growth",
+    "operating_margin",
+    "tax_rate",
+    "depreciation_and_amortization_to_revenue",
+    "capital_expenditures_to_revenue",
+    "change_in_working_capital_to_revenue",
+    "discount_rate",
+    "terminal_growth_rate",
+]
+"""Stable IDs of DCF inputs that hypotheses, catalysts, and risks link to."""
+
+
+def referenced_evidence_ids(value: object) -> set[str]:
+    """Collect every evidence ID cited anywhere inside a contract object."""
+    if isinstance(value, BaseModel):
+        refs = set(getattr(value, "evidence_ids", []))
+        for name in type(value).model_fields:
+            refs.update(referenced_evidence_ids(getattr(value, name)))
+        return refs
+    if isinstance(value, list):
+        return {ref for item in value for ref in referenced_evidence_ids(item)}
+    return set()
 
 
 class ThesisClaim(BaseModel):
@@ -113,16 +136,62 @@ class ThesisDataCoverage(BaseModel):
 class ShortThesisOverview(BaseModel):
     investment_thesis: ThesisClaim
     valuation_conclusion: Literal[
-        "undervalued", "fairly_valued", "overvalued", "uncertain"
-    ] = Field(description="Research judgment; uncertain is never an execution status.")
+        "undervalued", "fairly_valued", "overvalued", "uncertain", "not_applicable"
+    ] = Field(
+        description=(
+            "Code-assigned label vs the model range; uncertain is never an execution "
+            "status; not_applicable only when the valuation model does not apply."
+        )
+    )
     valuation_rationale: ThesisClaim
     principal_limitations: list[ThesisClaim]
+
+
+class BusinessLineExposure(BaseModel):
+    """One disclosed business line and its share of revenue."""
+
+    business_line: Text
+    revenue_share: Annotated[Rate, Field(ge=0, le=1)] | None = Field(
+        description="Share of total revenue for the stated period."
+    )
+    share_unavailable_reason: Text | None = None
+    period_end: date | None = Field(
+        description="End of the period the revenue share describes."
+    )
+    evidence_ids: EvidenceIds
+
+    @model_validator(mode="after")
+    def validate_share(self) -> Self:
+        if (self.revenue_share is None) != (self.share_unavailable_reason is not None):
+            raise ValueError(
+                "Provide share_unavailable_reason exactly when revenue_share is null."
+            )
+        if self.revenue_share is not None and (
+            self.period_end is None or not self.evidence_ids
+        ):
+            raise ValueError("A revenue share requires a period and evidence.")
+        return self
+
+
+class WorkingHypothesis(BaseModel):
+    """The one material change carried from the overview into valuation."""
+
+    statement: ThesisClaim
+    affected_assumptions: list[ValuationAssumptionId] = Field(min_length=1)
+    strongest_alternative_explanation: ThesisClaim
+    status: Literal["supported", "untested"] = Field(
+        description="untested when the effect or its scale cannot yet be established."
+    )
 
 
 class ThesisAssetOverview(BaseModel):
     business_description: ThesisClaim
     main_economic_drivers: list[ThesisClaim]
     historical_financial_context: list[ThesisClaim]
+    exposure_map: list[BusinessLineExposure] = Field(
+        description="Disclosed business lines used to judge event materiality."
+    )
+    working_hypothesis: WorkingHypothesis
 
 
 class FinancialValue(BaseModel):
@@ -265,10 +334,47 @@ class DcfSensitivityPoint(BaseModel):
         return self
 
 
+class PriceImpliedView(BaseModel):
+    """Reverse DCF: growth the reference price implies, calculated in Python."""
+
+    implied_annual_revenue_growth: Rate = Field(gt=-1)
+    forecast_years: int = Field(ge=1, le=10)
+    held_constant: list[ValuationAssumptionId] = Field(
+        description="DCF inputs kept at the base assumptions while solving for growth."
+    )
+    historical_revenue_growth: FinancialValue = Field(
+        description="Annualized revenue growth over the covered fiscal years."
+    )
+    evidence_ids: EvidenceIds
+
+
+class HistoricalMultiple(BaseModel):
+    """Current multiple compared with the company's own history, not peers."""
+
+    metric: Literal["price_to_earnings", "ev_to_ebit", "ev_to_revenue"]
+    current: FinancialValue
+    historical_median: FinancialValue
+    history_start: date | None = None
+    history_end: date | None = None
+    evidence_ids: EvidenceIds
+
+    @model_validator(mode="after")
+    def validate_history(self) -> Self:
+        if self.historical_median.value is not None and (
+            self.history_start is None or self.history_end is None
+        ):
+            raise ValueError("A historical median requires its history window.")
+        return self
+
+
 class ThesisValuation(BaseModel):
     method: Literal["two_stage_fcff_dcf"] = "two_stage_fcff_dcf"
     currency: Literal["USD"] = "USD"
     forecast_years: Literal[5] = 5
+    applicability: Literal["applicable", "not_applicable"] = Field(
+        description="not_applicable for companies outside the v1 valuation scope."
+    )
+    not_applicable_reason: Text | None = None
     historical_base: list[ThesisFinancialInput] = Field(
         description="Sourced inputs: three fiscal years and balance-sheet bridge."
     )
@@ -277,6 +383,9 @@ class ThesisValuation(BaseModel):
     reference_price: ThesisReferencePrice
     calculated_results: DcfResults
     sensitivity: list[DcfSensitivityPoint]
+    price_implied_view: PriceImpliedView | None
+    price_implied_unavailable_reason: Text | None = None
+    historical_multiples: list[HistoricalMultiple]
     limitations: list[ThesisClaim] = Field(
         description="Explain incomplete history, omitted sensitivity, and model limits."
     )
@@ -289,6 +398,54 @@ class ThesisValuation(BaseModel):
             raise ValueError(
                 "Explain missing assumptions exactly when assumptions is null."
             )
+        if (self.price_implied_view is None) != (
+            self.price_implied_unavailable_reason is not None
+        ):
+            raise ValueError(
+                "Explain a missing price-implied view exactly when it is null."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_applicability(self) -> Self:
+        if (self.applicability == "not_applicable") != (
+            self.not_applicable_reason is not None
+        ):
+            raise ValueError(
+                "Provide not_applicable_reason exactly when not applicable."
+            )
+        if self.applicability == "not_applicable" and (
+            self.assumptions is not None
+            or self.price_implied_view is not None
+            or self.calculated_results.intrinsic_value_per_share.value is not None
+        ):
+            raise ValueError("A not-applicable valuation must not report DCF values.")
+        return self
+
+
+class ThesisExposure(BaseModel):
+    """How much an event or risk matters, judged against the exposure map."""
+
+    affected_business_line: Text | None = Field(
+        description="Exposure-map line; null when the mapping is unresolved."
+    )
+    materiality: Literal["material", "immaterial", "undetermined"]
+    basis: Text = Field(
+        description=(
+            "Numerator vs comparable denominator, charges, impairments, or "
+            "commitments, or why scale cannot be established."
+        )
+    )
+    undisclosed: list[Text] = Field(
+        description="Amounts or mappings the filings do not disclose."
+    )
+    evidence_ids: EvidenceIds
+
+    @model_validator(mode="after")
+    def require_evidence_for_judgment(self) -> Self:
+        # Missing disclosure is not zero exposure: only cited evidence can settle it.
+        if self.materiality != "undetermined" and not self.evidence_ids:
+            raise ValueError("A materiality judgment requires evidence.")
         return self
 
 
@@ -299,14 +456,29 @@ class ThesisCatalyst(BaseModel):
     event_date: date | None = Field(
         default=None, description="Null when not disclosed."
     )
-    potential_business_impact: Text
+    status: Literal["realized", "guided", "conditional"]
+    direction: Literal["positive", "negative", "mixed", "unclear"]
+    potential_business_impact: Text = Field(
+        description="Economic effect only; never a predicted price reaction."
+    )
+    exposure: ThesisExposure
+    linked_assumptions: list[ValuationAssumptionId] = Field(
+        description="Assumptions the event changes or reveals; empty when none."
+    )
+    horizon: Text
     evidence_ids: EvidenceIds = Field(min_length=1)
 
 
 class ThesisRisk(BaseModel):
     observable_risk: Text
-    uncertainty: Text
-    affected_assumptions: list[Text] = Field(min_length=1)
+    open_question: Text = Field(
+        description=(
+            "What is unknown about how this risk plays out (timing, likelihood, "
+            "terms); missing amounts belong in exposure.undisclosed."
+        )
+    )
+    affected_assumptions: list[ValuationAssumptionId] = Field(min_length=1)
+    exposure: ThesisExposure
     reassessment_signals: list[Text] = Field(
         min_length=1,
         description="Observable signals; numeric thresholds only when justified.",
@@ -316,7 +488,41 @@ class ThesisRisk(BaseModel):
 
 class ThesisRisksAndInvalidation(BaseModel):
     risks: list[ThesisRisk]
-    uncertainties: list[ThesisClaim]
+    thesis_gaps: list[ThesisClaim] = Field(
+        description=(
+            "Evidence gaps that limit testing the thesis as a whole, not tied to "
+            "one risk; analytical gaps may have no citation."
+        )
+    )
+
+
+class PositionMetric(FinancialValue):
+    """One code-computed figure behind a current-position reading."""
+
+    metric: Text
+    unit: Literal["USD", "USD_per_share", "ratio", "shares"]
+    period_end: date | None = None
+    evidence_ids: EvidenceIds
+
+    @model_validator(mode="after")
+    def require_evidence(self) -> Self:
+        if self.value is not None and not self.evidence_ids:
+            raise ValueError("An available position metric requires evidence.")
+        return self
+
+
+class PositionReading(BaseModel):
+    summary: ThesisClaim = Field(description="Plain-language reading for investors.")
+    metrics: list[PositionMetric]
+
+
+class ThesisCurrentPosition(BaseModel):
+    """Separate readings, mostly computed in code; never a buy/sell verdict."""
+
+    business_health: PositionReading
+    valuation: PositionReading
+    recent_changes: PositionReading
+    price_context: PositionReading
 
 
 class StockAssetThesis(BaseModel):
@@ -326,6 +532,7 @@ class StockAssetThesis(BaseModel):
     cik: str | None = Field(default=None, pattern=r"^\d{10}$")
     researched_at: AwareDatetime
     data_coverage: ThesisDataCoverage
+    current_position: ThesisCurrentPosition
     short_thesis_overview: ShortThesisOverview
     asset_overview: ThesisAssetOverview
     valuation: ThesisValuation
@@ -334,22 +541,23 @@ class StockAssetThesis(BaseModel):
     sources_and_evidence: list[ThesisEvidence]
 
     @model_validator(mode="after")
+    def validate_conclusion_matches_applicability(self) -> Self:
+        not_applicable = self.valuation.applicability == "not_applicable"
+        if not_applicable != (
+            self.short_thesis_overview.valuation_conclusion == "not_applicable"
+        ):
+            raise ValueError(
+                "valuation_conclusion is not_applicable exactly when valuation is."
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_evidence_references(self) -> Self:
         ids = [source.evidence_id for source in self.sources_and_evidence]
         if len(ids) != len(set(ids)):
             raise ValueError("Evidence IDs must be unique.")
 
-        def referenced_ids(value: object) -> set[str]:
-            if isinstance(value, BaseModel):
-                refs = set(getattr(value, "evidence_ids", []))
-                for name in type(value).model_fields:
-                    refs.update(referenced_ids(getattr(value, name)))
-                return refs
-            if isinstance(value, list):
-                return {ref for item in value for ref in referenced_ids(item)}
-            return set()
-
-        unknown = referenced_ids(self) - set(ids)
+        unknown = referenced_evidence_ids(self) - set(ids)
         if unknown:
             raise ValueError(f"Unknown evidence IDs: {', '.join(sorted(unknown))}")
         return self

@@ -34,9 +34,9 @@ This skeleton supplies no financial defaults or configuration.
 
 The asynchronous service now delegates to an injected `AssetThesisGraphRunner`,
 matching Snapshot's service/runner dependency chain. `AssetThesisGraph` now
-compiles the parent topology. Its child graph boundaries and remaining analysis
-nodes still raise `AssetThesisNotImplementedError`, which only the endpoint
-translates to HTTP.
+compiles the parent topology, including the deterministic `consistency_check`.
+Its child graph boundaries and remaining analysis nodes still raise
+`AssetThesisNotImplementedError`, which only the endpoint translates to HTTP.
 Importing/registering the endpoint and resolving its dependency do not construct
 external clients. Existing application startup still initializes the shared
 local SQLite database. An SEC EDGAR client and reusable filing storage adapters
@@ -49,7 +49,9 @@ Thesis artifact persistence remain future work.
 The six required sections are `short_thesis_overview`, `asset_overview`,
 `valuation`, `current_catalysts`, `thesis_risks_and_invalidation`, and
 `sources_and_evidence`. The envelope carries stock identity, optional SEC CIK,
-a timezone-aware research timestamp, and coverage of each corpus component.
+a timezone-aware research timestamp, coverage of each corpus component, and
+`current_position`: four code-computed readings (business health, valuation,
+recent changes, price context) with sourced metrics, never a buy/sell verdict.
 The 90-day filing window is relative to that research timestamp. Coverage records
 actual completeness and missing-data explanations, not execution progress.
 
@@ -79,13 +81,28 @@ their own periods; limitations explain incomplete history or omitted sensitivity
 Unknown event dates are nullable, catalysts may be empty, and risk reassessment
 signals need no invented numeric thresholds. `uncertain` is a completed research
 judgment, including material unresolved conflicts with DCF assumptions; it must
-never stand in for unimplemented execution or a failed run.
+never stand in for unimplemented execution or a failed run. `not_applicable` is
+used only when valuation applicability is `not_applicable` (with a reason), and
+such a valuation reports no assumptions, price-implied view or per-share value.
+
+The Asset Overview carries an exposure map (business lines with sourced revenue
+shares and periods) and one working hypothesis linked to DCF input IDs
+(`ValuationAssumptionId`). Valuation adds a price-implied (reverse DCF) view and
+multiples compared with the company's own history. Catalysts and risks each carry
+an exposure assessment; any materiality judgment other than `undetermined`
+requires evidence, because missing disclosure is not zero exposure. Catalysts
+also record status, direction, horizon and linked assumption IDs, and describe
+economic effects rather than predicted price reactions. Each thesis risk states
+its `open_question` (what is unknown about how it plays out); `thesis_gaps`
+holds evidence gaps that limit testing the thesis as a whole.
 
 ## Future scope and orchestration
 
-V1 targets US nonfinancial companies reporting under US GAAP in USD, with
-positive, reasonably stable cash flows and simple capital structures. Banks,
-insurers, REITs, loss-making businesses and complex turnarounds are excluded.
+V1 valuation targets US nonfinancial companies reporting under US GAAP in USD,
+with positive, reasonably stable cash flows and simple capital structures. Banks,
+insurers, REITs, loss-making businesses and complex turnarounds degrade
+gracefully: overview, catalysts and risks are still produced, while valuation is
+marked not applicable with a reason.
 
 The corpus is the latest SEC 10-K, the latest 10-Q if filed after that 10-K,
 relevant 8-Ks and available HTML exhibits from the last 90 days, SEC Company Facts
@@ -94,16 +111,20 @@ market-price source. Catalysts come only from disclosed events in that corpus.
 There is no separate news provider, peer universe, analyst estimates, macro feed,
 or universal IR/PDF crawler.
 
-1. Prepare and index the shared research data.
-2. Independently produce Asset Overview, Catalysts, and deterministic two-stage
-   FCFF DCF results (five forecast years plus terminal value).
-3. Produce combined Thesis Risks & Invalidation using those outputs and targeted
-   retrieval.
-4. Generate Short Thesis Overview, assemble sources, and validate the response.
+1. Prepare and index the shared research data and check eligibility.
+2. Build the Asset Overview baseline: exposure map, working hypothesis and
+   candidate catalysts.
+3. Choose scenarios and calculate the deterministic two-stage FCFF DCF (five
+   forecast years plus terminal value), price-implied view and code-assigned label.
+4. Produce Current Catalysts and Thesis Risks & Invalidation in parallel against
+   that baseline, then merge duplicates and validate citations in code.
+5. Generate Short Thesis Overview, assemble sources, and validate the response.
 
-Python will calculate valuation/sensitivity; LLMs will explain evidence and
-uncertainties. There is no separate Risk Discovery stage or mandatory
-reconciliation/recalculation loop. Ingestion, retrieval, embeddings, prompts,
+Python will calculate valuation/sensitivity and position readings; LLMs will
+explain evidence and uncertainties. There is no separate Risk Discovery stage or
+LLM reconciliation stage; retries are bounded and tied to new information. See
+[the workflow design](thesis_langgraph_workflow.md) for stage details and the
+resulting contract gaps. Ingestion, retrieval, embeddings, prompts,
 DCF calculation, Thesis artifact persistence, checkpointing and an executable
 LangGraph workflow are intentionally unimplemented. Filing-storage migration
 `002` exists independently of those workflow stages.
