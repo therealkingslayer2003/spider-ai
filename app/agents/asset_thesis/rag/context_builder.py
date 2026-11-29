@@ -2,7 +2,9 @@
 
 import logging
 import re
+from dataclasses import dataclass
 from time import perf_counter
+from typing import Protocol
 
 from app.agents.asset_thesis.rag.observability import log_failure_once, rag_run
 from app.domain.schemas.thesis_rag import (
@@ -10,6 +12,7 @@ from app.domain.schemas.thesis_rag import (
     FilingEvidenceBundle,
     FilingEvidenceExcerpt,
     FilingPackedContext,
+    FilingRetrievalRequest,
 )
 from app.llm.prompts.thesis_filing_prompt_builder import (
     AnalysisTask,
@@ -19,6 +22,35 @@ from app.llm.tokenization import ChatTokenCounter
 
 logger = logging.getLogger(__name__)
 _WHITESPACE = re.compile(r"\s+")
+
+
+class PackablePrompt(Protocol):
+    """The complete prompt a packed context will be sent in.
+
+    The packer counts the whole rendered prompt, so each caller supplies the
+    prompt it will actually send, not a stand-in with different instructions.
+    """
+
+    @property
+    def version(self) -> str: ...
+
+    def render(self, formatted_context: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class _FilingAnswerPrompt:
+    prompts: ThesisFilingPromptBuilder
+    task: AnalysisTask
+    request: FilingRetrievalRequest
+
+    @property
+    def version(self) -> str:
+        return self.prompts.version
+
+    def render(self, formatted_context: str) -> str:
+        return self.prompts.build(
+            task=self.task, request=self.request, formatted_context=formatted_context
+        )
 
 
 class SecFilingContextBuilder:
@@ -47,6 +79,16 @@ class SecFilingContextBuilder:
     def build(
         self, retrieved: FilingEvidenceBundle, *, task: AnalysisTask
     ) -> FilingPackedContext:
+        """Pack for the filing question-answer prompt."""
+        return self.pack(
+            retrieved,
+            prompt=_FilingAnswerPrompt(self._prompts, task, retrieved.request),
+        )
+
+    def pack(
+        self, retrieved: FilingEvidenceBundle, *, prompt: PackablePrompt
+    ) -> FilingPackedContext:
+        """Pack excerpts that fit the budget of the complete rendered prompt."""
         request = retrieved.request
         with rag_run(request.research_id) as run_id:
             started = perf_counter()
@@ -57,7 +99,7 @@ class SecFilingContextBuilder:
                 len(retrieved.excerpts),
             )
             try:
-                result = self._build(retrieved, task)
+                result = self._pack(retrieved, prompt)
             except Exception:
                 log_failure_once(
                     logger,
@@ -78,15 +120,12 @@ class SecFilingContextBuilder:
             )
             return result
 
-    def _build(
-        self, retrieved: FilingEvidenceBundle, task: AnalysisTask
+    def _pack(
+        self, retrieved: FilingEvidenceBundle, prompt: PackablePrompt
     ) -> FilingPackedContext:
         request = retrieved.request
         input_limit = self._window - self._output_reserve - self._margin
-        base_prompt = self._prompts.build(
-            task=task, request=request, formatted_context=""
-        )
-        base_tokens = self._counter.count_prompt(base_prompt)
+        base_tokens = self._counter.count_prompt(prompt.render(""))
         if base_tokens > input_limit:
             raise ValueError("Thesis instructions and question exceed input budget")
 
@@ -111,11 +150,7 @@ class SecFilingContextBuilder:
             citation_id = f"E{len(citations) + 1}"
             part = self._prompts.format_excerpt(citation_id, item)
             candidate = "\n\n".join([*parts, part])
-            candidate_tokens = self._counter.count_prompt(
-                self._prompts.build(
-                    task=task, request=request, formatted_context=candidate
-                )
-            )
+            candidate_tokens = self._counter.count_prompt(prompt.render(candidate))
             if candidate_tokens > input_limit:
                 budget_excluded += 1
                 excluded.append(item.chunk_id)
@@ -129,7 +164,7 @@ class SecFilingContextBuilder:
         return FilingPackedContext(
             request=request,
             embedding_version=retrieved.embedding_version,
-            prompt_version=self._prompts.version,
+            prompt_version=prompt.version,
             formatted_context=context_text,
             citations=citations,
             included_chunk_ids=included,
