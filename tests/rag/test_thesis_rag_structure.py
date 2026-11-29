@@ -157,7 +157,7 @@ async def test_table_context_is_once_per_chunk_and_records_are_not_headers() -> 
     assert all(len(chunk.text) <= 200 for chunk in chunks)
     assert all("tr:nth-of-type" in chunk.source_locator for chunk in chunks)
     assert SecHtmlFilingParser.version == "sec-html-v2"
-    assert split.version.startswith("sec-structure-v4-")
+    assert split.version.startswith("sec-structure-v5-")
     new_index = make_index_version(
         embedding_model_version="test",
         parser_version=parsed.parser_version,
@@ -166,7 +166,7 @@ async def test_table_context_is_once_per_chunk_and_records_are_not_headers() -> 
     old_index = make_index_version(
         embedding_model_version="test",
         parser_version="sec-html-v1",
-        splitter_version=split.version.replace("sec-structure-v4", "sec-structure-v3"),
+        splitter_version=split.version.replace("sec-structure-v5", "sec-structure-v4"),
     )
     assert new_index != old_index
 
@@ -427,3 +427,31 @@ async def test_continuation_marker_does_not_override_a_different_table_title() -
     assert "Operating expenses" in unrelated.text
     assert "Contract balances" not in unrelated.text
     assert "Account | 2026 | 2025" not in unrelated.text
+
+
+@pytest.mark.asyncio
+async def test_layout_table_with_prose_header_splits_as_prose() -> None:
+    # MA's FY2025 10-K lays out an Item 1 section as a table whose first cell is
+    # a long paragraph; repeating it before each row cannot fit any chunk.
+    intro = "Intro marker. " + "We provide functionality and technology. " * 30
+    bullets = [
+        f"• Bullet {n} describes a product launch in detail. " * 18 for n in range(3)
+    ]
+    rows = "".join(f"<tr><td>{text}</td></tr>" for text in [intro, *bullets])
+    raw = (
+        "<html><body><div>Part I</div><div>Item 1. Business</div>"
+        "<div>Benefiting and Innovating the Payments Ecosystem</div>"
+        f"<table>{rows}</table><div>After the table.</div></body></html>"
+    ).encode()
+    parsed = await SecHtmlFilingParser().parse(_document(raw), raw)
+    table = next(block for block in parsed.blocks if block.kind == "table")
+    assert len(table.text.splitlines()) == 4
+
+    chunks = await splitter().split(parsed)
+    joined = "\n".join(chunk.text for chunk in chunks)
+    for text in [intro, *bullets]:
+        assert text.strip()[:60] in joined
+    # The prose header is not repeated before every row.
+    assert joined.count("Intro marker.") == 1
+    assert all(len(chunk.text) <= splitter().settings.max_chars for chunk in chunks)
+    assert any("tr:nth-of-type" in chunk.source_locator for chunk in chunks)

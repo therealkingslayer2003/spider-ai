@@ -36,6 +36,10 @@ _CONTINUED = re.compile(r"\bcontinu(?:ed|ation)\b", re.IGNORECASE)
 logger = logging.getLogger(__name__)
 
 
+class _TableContextOverflow(ValueError):
+    """A table's repeated context leaves no room for its rows."""
+
+
 @dataclass(frozen=True)
 class _TableRow:
     text: str
@@ -83,7 +87,9 @@ class SecFilingChunkSplitter:
                 sort_keys=True,
             ).encode()
         ).hexdigest()[:16]
-        self.version = f"sec-structure-v4-{digest}"
+        # v5: tables whose repeated header/context cannot fit a chunk (layout
+        # tables holding prose) are split as prose; other output is unchanged.
+        self.version = f"sec-structure-v5-{digest}"
 
     async def split(self, document: ParsedFilingDocument) -> list[FilingChunk]:
         with rag_run() as run_id:
@@ -359,14 +365,19 @@ class SecFilingChunkSplitter:
             )
             label, separator, detail = row.text.partition(" | ")
             row_prefix = "\n".join([*prefix(), *(text for text, _ in context)])
-            if separator and len(label) < 100:
-                fragment_prefix = f"{row_prefix}\n{label} |"
-                fragments = [
-                    f"{label} | {piece}"
-                    for piece in self._pieces(detail, prefix=fragment_prefix)
-                ]
-            else:
-                fragments = self._pieces(row.text, prefix=row_prefix)
+            try:
+                if separator and len(label) < 100:
+                    fragment_prefix = f"{row_prefix}\n{label} |"
+                    fragments = [
+                        f"{label} | {piece}"
+                        for piece in self._pieces(detail, prefix=fragment_prefix)
+                    ]
+                else:
+                    fragments = self._pieces(row.text, prefix=row_prefix)
+            except ValueError as exc:
+                # The repeated context leaves no room for even one word. A truly
+                # indivisible token still fails in the prose fallback.
+                raise _TableContextOverflow(str(exc)) from exc
             for fragment in fragments:
                 candidate_rows = [*content_rows, *additions, (fragment, row.locator)]
                 if not self._fits(text_with(candidate_rows)):
@@ -375,7 +386,7 @@ class SecFilingChunkSplitter:
                     additions = []
                     candidate_rows = [*content_rows, (fragment, row.locator)]
                     if not self._fits(text_with(candidate_rows)):
-                        raise ValueError(
+                        raise _TableContextOverflow(
                             "Table row and required context exceed chunk limits"
                         )
                 content_rows = candidate_rows
@@ -386,9 +397,55 @@ class SecFilingChunkSplitter:
         if not units:
             only_context = "\n".join([*prefix(), *(row.text for row in body)])
             if not self._fits(only_context):
-                raise ValueError("Table header exceeds chunk limits")
+                raise _TableContextOverflow("Table header exceeds chunk limits")
             refs = [*([heading_locator] if heading else []), *prefix_refs]
             units.append((only_context, ";".join(refs) or block.source_locator))
+        return units
+
+    def _layout_table_units(
+        self,
+        block: ParsedFilingBlock,
+        layout: _TableLayout,
+        heading: str,
+        heading_locator: str,
+    ) -> list[tuple[str, str]]:
+        """Split a table as prose when repeating its header cannot fit.
+
+        Filings sometimes use tables only for page layout, with a long prose
+        paragraph as the first row. Repeating that row before every other row
+        is impossible within chunk limits and adds no column meaning, so rows
+        are packed in order like paragraphs, keeping their row locators.
+        """
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "thesis_rag.split.layout_table run_id=%s locator=%s rows=%d",
+                current_run_id(),
+                block.source_locator,
+                len(layout.header) + len(layout.body),
+            )
+        units: list[tuple[str, str]] = []
+        pending: list[str] = [heading] if heading else []
+        refs: list[str] = [heading_locator] if heading else []
+
+        def flush() -> None:
+            if pending and pending != [heading]:
+                units.append(("\n".join(pending), ";".join(dict.fromkeys(refs))))
+            pending.clear()
+            refs.clear()
+
+        for row in [*layout.header, *layout.body]:
+            lead = heading if heading and not units and pending == [heading] else ""
+            for piece in self._pieces(row.text, prefix=lead):
+                if self._fits("\n".join([*pending, piece])):
+                    pending.append(piece)
+                    refs.append(row.locator)
+                    continue
+                flush()
+                pending.append(piece)
+                refs.append(row.locator)
+        flush()
+        if not units:
+            raise ValueError("A layout table produced no chunks")
         return units
 
     def _split(self, document: ParsedFilingDocument) -> list[FilingChunk]:
@@ -476,9 +533,15 @@ class SecFilingChunkSplitter:
                 header = self._continuation_header(
                     previous_table, layout, continuation_marker
                 )
-                for value, locator in self._table_units(
-                    block, header, layout.body, heading, heading_locator
-                ):
+                try:
+                    units = self._table_units(
+                        block, header, layout.body, heading, heading_locator
+                    )
+                except _TableContextOverflow:
+                    units = self._layout_table_units(
+                        block, layout, heading, heading_locator
+                    )
+                for value, locator in units:
                     emit(value, locator, section)
                 heading = heading_locator = ""
                 previous_unit = previous_locator = ""

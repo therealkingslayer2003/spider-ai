@@ -65,6 +65,15 @@ period and unit rows. Blocks and chunks carry source locators; the exact SEC
 response bytes remain in the raw store. The splitter groups paragraphs and
 sentences within sections, splits long table rows, repeats table headers, and
 applies bounded overlap. Its configuration changes the splitter version.
+`sec-structure-v5` adds one fallback: when a table's repeated header and group
+context cannot fit a chunk with even one row fragment, the table is split as
+prose in row order, keeping row locators. Filings use such tables for page
+layout (MA's FY2025 10-K lays out an Item 1 section this way, with a
+1,290-character prose cell as the "header"). Every document v4 could split
+produces identical chunk text, positions, and locators under v5; only the
+version, and therefore chunk, index, and corpus IDs, changed. The reviewed eval
+chunk maps were translated to the v5 index by recomputing IDs for those
+unchanged chunks (see `evals/datasets/thesis_rag_chunk_maps/README.md`).
 `FilingChunk.token_count` and overlap use text-only counts from the pinned
 Nomic v1.5 BERT tokenizer. The splitter and embedding adapter share one local
 counter. Document and query inputs use Nomic's `search_document:` and

@@ -43,6 +43,12 @@ EVAL_THESIS_RAG_MODEL= .venv/bin/python -m evals.thesis_rag.run_all \
   --all --mode retrieval
 ```
 
+The maps target splitter `sec-structure-v5`. They were translated from the
+reviewed v4 maps on 2026-11-29 without re-review: v5 produces identical chunk
+text, positions, and locators for these filings, so each new ID was recomputed
+from the unchanged chunk and checked against the v5 index. Retrieval scores
+were unchanged (candidate MRR 0.8690, final MRR 0.8869 over 28 cases).
+
 Setting `EVAL_THESIS_RAG_MODEL` empty skips judge calls for this mapping check;
 Ragas judge metrics remain unscored. If the dataset or index changes, regenerate
 suggestions and review the new candidate chunks before updating these maps.
