@@ -119,9 +119,12 @@ class SecFilingRetrievalService:
             manifest.index_version != request.corpus.index_version
             or manifest.asset.upper() != request.asset.upper()
             or manifest.issuer_cik != request.issuer_cik
-            or manifest.as_of != request.as_of
         ):
             raise ValueError("Filing corpus does not match the research selection")
+        # Corpora are shared across runs; one is usable only when all of its
+        # content was published by this run's as_of.
+        if manifest.as_of > request.as_of:
+            raise ValueError("Filing corpus was published after the research as_of")
         documents = {}
         for version in manifest.documents:
             document = await self._metadata.get_document(version)

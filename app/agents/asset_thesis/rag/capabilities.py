@@ -1,9 +1,11 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Protocol
 
 from app.domain.schemas.thesis_rag import (
     FilingChunk,
+    FilingCorpusCleanup,
     FilingCorpusManifest,
+    FilingCorpusVersion,
     FilingDocument,
     FilingDocumentVersion,
     FilingVectorMatch,
@@ -77,6 +79,12 @@ class FilingMetadataRepository(Protocol):
 
     async def get_corpus_chunks(self, corpus_id: str) -> list[FilingChunk]: ...
 
+    async def delete_superseded_corpora(
+        self, corpus: FilingCorpusManifest
+    ) -> FilingCorpusCleanup: ...
+
+    async def list_corpus_versions(self) -> list[FilingCorpusVersion]: ...
+
 
 class FilingVectorIndex(Protocol):
     async def upsert(
@@ -101,3 +109,8 @@ class FilingVectorIndex(Protocol):
         query_vector: Sequence[float],
         limit: int,
     ) -> list[FilingVectorMatch]: ...
+
+    async def delete_unreferenced(
+        self,
+        referenced: Callable[[], Awaitable[Sequence[FilingCorpusVersion]]],
+    ) -> int: ...

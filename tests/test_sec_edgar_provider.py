@@ -7,6 +7,7 @@ from app.market_data.sec_edgar_provider import (
     SecEdgarClient,
     filing_available,
     select_filings,
+    strip_sec_edge_script,
 )
 
 
@@ -100,3 +101,51 @@ async def test_document_keeps_original_response_bytes(
         )
         == raw
     )
+
+
+def _edge_script(path: str) -> bytes:
+    return f'<script type="text/javascript"  src="/{path}"></script>'.encode()
+
+
+@pytest.mark.asyncio
+async def test_document_drops_rotating_edge_script_so_hashes_are_stable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = b"<html><body><div><p>Net revenue \xff</p><script>keep()</script></div>"
+    responses = iter(
+        [
+            body + _edge_script("lmTB1nKlC/UtL/GGKtmw/NVoDV") + b"</body></html>\n",
+            body + _edge_script("y-SOgK/nmZCA/QYVAB/exMUAS0") + b"</body></html>\n",
+        ]
+    )
+
+    class OfflineHttpClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url: str):
+            return httpx.Response(
+                200, request=httpx.Request("GET", url), content=next(responses)
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", OfflineHttpClient)
+    client = SecEdgarClient("Research contact@example.com")
+    first = await client.document("https://www.sec.gov/test.htm")
+    second = await client.document("https://www.sec.gov/test.htm")
+    assert first == second == body + b"</body></html>\n"
+
+
+def test_edge_script_strip_handles_edgar_trailer_and_leaves_other_scripts():
+    trailer = b"</body></html>\n</TEXT>\n</DOCUMENT>\n"
+    exhibit = b"<html><body><p>Ex 99.1</p>" + _edge_script("a/b-c_d") + trailer
+    assert strip_sec_edge_script(exhibit) == b"<html><body><p>Ex 99.1</p>" + trailer
+    # Only the tag directly before the last </body> is SEC's; others stay.
+    inline = b"<html><body>" + _edge_script("x/y") + b"<p>Text</p></body></html>"
+    assert strip_sec_edge_script(inline) == inline
+    assert strip_sec_edge_script(b"plain bytes \xff") == b"plain bytes \xff"

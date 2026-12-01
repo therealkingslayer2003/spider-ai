@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import HttpUrl
@@ -35,6 +37,7 @@ from app.infrastructure.db.models import (
 CIK = "0000000123"
 ACCESSION = "0000000123-26-000001"
 AS_OF = datetime(2026, 7, 1, 12, tzinfo=UTC)
+PUBLISHED = AS_OF - timedelta(days=1)
 
 
 def document(filename: str, *, published_at: datetime | None = None) -> FilingDocument:
@@ -46,7 +49,7 @@ def document(filename: str, *, published_at: datetime | None = None) -> FilingDo
         form="10-Q",
         exhibit_type="EX-99.1" if filename != "quarter.htm" else None,
         source_url=HttpUrl(f"https://www.sec.gov/Archives/edgar/data/123/1/{filename}"),
-        published_at=published_at or AS_OF - timedelta(days=1),
+        published_at=published_at or PUBLISHED,
         report_period_end=date(2026, 6, 30),
     )
 
@@ -83,13 +86,12 @@ def manifest(versions: list[FilingDocumentVersion]) -> FilingCorpusManifest:
         corpus_id=make_corpus_id(
             asset="MA",
             issuer_cik=CIK,
-            as_of=AS_OF,
             documents=versions,
             index_version=index_version,
         ),
         asset="MA",
         issuer_cik=CIK,
-        as_of=AS_OF,
+        as_of=PUBLISHED,
         documents=versions,
         index_version=index_version,
         status="selected",
@@ -386,7 +388,7 @@ async def test_storage_rejects_future_documents_and_incomplete_chunk_coverage(
             document("future.htm", published_at=AS_OF + timedelta(microseconds=1)),
             b"<html>future</html>",
         )
-        with pytest.raises(ValueError, match="after as_of"):
+        with pytest.raises(ValueError, match="latest publication time"):
             await storage.publish(
                 manifest([future]),
                 [chunk(future, "Future disclosure.", 0)],
@@ -456,20 +458,21 @@ async def test_separate_corpus_versions_do_not_mix_vector_results(
         version = await storage.store_document(
             document("quarter.htm"), b"<html>A</html>"
         )
+        exhibit = await storage.store_document(document("ex991.htm"), b"<html>B</html>")
         first = manifest([version])
         first_chunk = chunk(version, "First paragraph.", 0)
-        second_chunk = chunk(version, "Second paragraph.", 1)
+        second_chunk = chunk(exhibit, "Second paragraph.", 1)
         ready_first = await storage.publish(
             first, [first_chunk], {first_chunk.chunk_id: [1.0, 0.0]}
         )
-        second = first.model_copy(
+        # A different document set is different content: it never supersedes.
+        second = manifest([exhibit]).model_copy(
             update={
                 "index_version": "another-model-v2",
                 "corpus_id": make_corpus_id(
                     asset="MA",
                     issuer_cik=CIK,
-                    as_of=AS_OF,
-                    documents=[version],
+                    documents=[exhibit],
                     index_version="another-model-v2",
                 ),
             }
@@ -477,6 +480,7 @@ async def test_separate_corpus_versions_do_not_mix_vector_results(
         ready_second = await storage.publish(
             second, [second_chunk], {second_chunk.chunk_id: [0.0, 1.0]}
         )
+        assert await storage.get_ready_corpus(first.corpus_id) == ready_first
         assert [
             item.chunk_id for item in await index.search(ready_first, [1.0, 0.0], 2)
         ] == [first_chunk.chunk_id]
@@ -523,5 +527,210 @@ async def test_raw_and_sql_reject_conflicting_versions(tmp_path: Path) -> None:
             await metadata.upsert_chunks(
                 [item.model_copy(update={"splitter_version": "paragraph-v2"})]
             )
+    finally:
+        await database.close()
+
+
+def reindexed(
+    versions: list[FilingDocumentVersion], index_version: str
+) -> FilingCorpusManifest:
+    """The same documents under another index version, as after a version bump."""
+    return manifest(versions).model_copy(
+        update={
+            "index_version": index_version,
+            "corpus_id": make_corpus_id(
+                asset="MA",
+                issuer_cik=CIK,
+                documents=versions,
+                index_version=index_version,
+            ),
+        }
+    )
+
+
+async def collections(index: ChromaFilingVectorIndex) -> set[str]:
+    return await asyncio.to_thread(index._collection_names)
+
+
+async def chunk_ids_in_sql(database: Database) -> set[str]:
+    async with database.session_factory() as session:
+        return set((await session.scalars(select(FilingChunkModel.chunk_id))).all())
+
+
+@pytest.mark.asyncio
+async def test_new_corpus_removes_superseded_same_content_from_sql_and_chroma(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    index = ChromaFilingVectorIndex(tmp_path / "vectors")
+    raw = FileRawFilingStore(tmp_path / "raw")
+    storage = FilingCorpusStorageService(raw, metadata, index)
+    try:
+        main = await storage.store_document(document("quarter.htm"), b"<html>A</html>")
+        exhibit = await storage.store_document(document("ex991.htm"), b"<html>B</html>")
+        shared = chunk(main, "Shared paragraph.", 0)
+        old_only = chunk(main, "Paragraph the new splitter dropped.", 1)
+        other = chunk(exhibit, "Exhibit paragraph.", 0)
+        old = await storage.publish(
+            manifest([main]),
+            [shared, old_only],
+            {shared.chunk_id: [1.0, 0.0], old_only.chunk_id: [0.0, 1.0]},
+        )
+        unrelated = await storage.publish(
+            reindexed([exhibit], "exhibit-index"),
+            [other],
+            {other.chunk_id: [1.0, 1.0]},
+        )
+        old_collection = index._collection_name(old)
+        assert old_collection in await collections(index)
+
+        new = await storage.publish(
+            reindexed([main], "another-model-v2"),
+            [shared],
+            {shared.chunk_id: [0.5, 0.5]},
+        )
+
+        assert await metadata.get_manifest(old.corpus_id) is None
+        assert old_collection not in await collections(index)
+        assert await collections(index) == {
+            index._collection_name(new),
+            index._collection_name(unrelated),
+        }
+        sql_chunks = await chunk_ids_in_sql(database)
+        assert old_only.chunk_id not in sql_chunks
+        assert {shared.chunk_id, other.chunk_id} <= sql_chunks
+        # Documents and raw bytes are shared and stay.
+        assert await metadata.get_document(main) is not None
+        assert await raw.read(main) == b"<html>A</html>"
+        assert await storage.get_ready_corpus(new.corpus_id) == new
+        assert await storage.get_ready_corpus(unrelated.corpus_id) == unrelated
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_runs_only_after_a_new_corpus_is_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    index = ChromaFilingVectorIndex(tmp_path / "vectors")
+    storage = FilingCorpusStorageService(
+        FileRawFilingStore(tmp_path / "raw"), metadata, index
+    )
+    cleanup = AsyncMock(wraps=storage.cleanup_superseded)
+    monkeypatch.setattr(storage, "cleanup_superseded", cleanup)
+    try:
+        main = await storage.store_document(document("quarter.htm"), b"<html>A</html>")
+        first = chunk(main, "Paragraph.", 0)
+        vectors = {first.chunk_id: [1.0, 0.0]}
+        ready = await storage.publish(manifest([main]), [first], vectors)
+        assert cleanup.await_count == 1
+        assert cleanup.await_args.args == (ready,)
+
+        # Republishing an already ready corpus adds nothing new.
+        await storage.publish(manifest([main]), [first], vectors)
+        assert cleanup.await_count == 1
+
+        # A vector write that cannot be verified never triggers cleanup.
+        monkeypatch.setattr(index, "contains_exactly", AsyncMock(return_value=False))
+        with pytest.raises(RuntimeError, match="complete chunk set"):
+            await storage.publish(
+                reindexed([main], "another-model-v2"), [first], vectors
+            )
+        assert cleanup.await_count == 1
+        assert await metadata.get_ready_manifest(ready.corpus_id) == ready
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_cleanup_keeps_publish_and_next_cleanup_drops_orphans(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    index = ChromaFilingVectorIndex(tmp_path / "vectors")
+    storage = FilingCorpusStorageService(
+        FileRawFilingStore(tmp_path / "raw"), metadata, index
+    )
+    try:
+        main = await storage.store_document(document("quarter.htm"), b"<html>A</html>")
+        exhibit = await storage.store_document(document("ex991.htm"), b"<html>B</html>")
+        first = chunk(main, "Paragraph.", 0)
+        old = await storage.publish(
+            manifest([main]), [first], {first.chunk_id: [1.0, 0.0]}
+        )
+        original = index.delete_unreferenced
+        monkeypatch.setattr(
+            index,
+            "delete_unreferenced",
+            AsyncMock(side_effect=RuntimeError("chroma unavailable")),
+        )
+        new = await storage.publish(
+            reindexed([main], "another-model-v2"),
+            [first],
+            {first.chunk_id: [0.0, 1.0]},
+        )
+        assert new.status == "ready"
+        assert "thesis_rag.cleanup.failed" in caplog.text
+        # SQL already dropped the old corpus; only its collection is left over.
+        assert await metadata.get_manifest(old.corpus_id) is None
+        assert index._collection_name(old) in await collections(index)
+
+        monkeypatch.setattr(index, "delete_unreferenced", original)
+        other = chunk(exhibit, "Exhibit paragraph.", 0)
+        unrelated = await storage.publish(
+            reindexed([exhibit], "exhibit-index"),
+            [other],
+            {other.chunk_id: [1.0, 1.0]},
+        )
+        assert await collections(index) == {
+            index._collection_name(new),
+            index._collection_name(unrelated),
+        }
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_keeps_chunks_of_documents_an_unfinished_corpus_selects(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    storage = FilingCorpusStorageService(
+        FileRawFilingStore(tmp_path / "raw"),
+        metadata,
+        ChromaFilingVectorIndex(tmp_path / "vectors"),
+    )
+    try:
+        main = await storage.store_document(document("quarter.htm"), b"<html>A</html>")
+        exhibit = await storage.store_document(document("ex991.htm"), b"<html>B</html>")
+        old_only = chunk(main, "Old paragraph.", 0)
+        await storage.publish(
+            manifest([main]), [old_only], {old_only.chunk_id: [1.0, 0.0]}
+        )
+        # Another build selecting the same 10-Q is still indexing elsewhere and
+        # has written chunk rows that are not yet linked to its corpus.
+        pending = chunk(main, "Pending paragraph.", 1)
+        await metadata.save_manifest(
+            manifest([main, exhibit]).model_copy(update={"status": "indexing"})
+        )
+        await metadata.upsert_chunks([pending])
+
+        kept = chunk(main, "New paragraph.", 2)
+        await storage.publish(
+            reindexed([main], "another-model-v2"),
+            [kept],
+            {kept.chunk_id: [0.0, 1.0]},
+        )
+
+        sql_chunks = await chunk_ids_in_sql(database)
+        assert {old_only.chunk_id, pending.chunk_id, kept.chunk_id} <= sql_chunks
+        assert await metadata.get_manifest(manifest([main]).corpus_id) is None
     finally:
         await database.close()

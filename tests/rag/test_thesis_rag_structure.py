@@ -12,7 +12,6 @@ from app.agents.asset_thesis.rag.splitter import (
     SplitterSettings,
 )
 from tests.rag.test_thesis_rag_ingestion import (
-    AS_OF,
     FIXTURE,
     filing,
     splitter,
@@ -174,7 +173,6 @@ async def test_table_context_is_once_per_chunk_and_records_are_not_headers() -> 
         return make_corpus_id(
             asset="MA",
             issuer_cik=filing().issuer_cik,
-            as_of=AS_OF,
             documents=[parsed.document],
             index_version=index_version,
         )

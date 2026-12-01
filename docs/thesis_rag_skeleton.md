@@ -10,8 +10,10 @@ corpus-manifest, and retrieved-evidence contracts. One accession may contain a
 primary HTML document and multiple exhibit documents, each with its own ID,
 filename, source URL, and content version. `published_at` records when the
 document became available; `report_period_end` is separate and optional. A
-corpus manifest selects document versions at one `as_of` and is reusable across
-research runs. A retrieved evidence bundle references the selected corpus and
+corpus manifest selects document versions and is reusable across research runs
+(see "Corpus reuse across research runs" below). Its `as_of` is the corpus's own
+knowledge time, the latest `published_at` among its documents, not the cutoff
+of the run that first built it. A retrieved evidence bundle references the selected corpus and
 index together through `FilingCorpusVersion`. An in-memory manifest may lack an
 index version while planning, but persistence requires the version and a corpus
 ID computed from it. That ID remains unchanged through indexing and readiness;
@@ -29,17 +31,27 @@ an explicit document selection. `SecFilingCorpusSelector`
 indexes them with `ingest_documents`; Thesis data preparation calls it. Company
 Facts and market data are prepared separately by the data preparation tools.
 
-Storage is now implemented. `FileRawFilingStore` preserves original SEC response
+Storage is now implemented. `FileRawFilingStore` preserves the SEC document
 bytes under a SHA-256-derived path and checks the hash on read. Stable keys
 include CIK, accession, and filename for document identity; chunks additionally
 include their document version, parser/splitter versions, position, locator, and
-text. A corpus key includes the selected document versions, `as_of`, and an
-index version chosen before the manifest is stored. `SecEdgarClient.document()`
-now returns the original response bytes.
+text. A corpus key includes the asset, issuer, selected document versions, and an
+index version chosen before the manifest is stored; it excludes the research
+`as_of`. `SecEdgarClient.document()` returns the response bytes unchanged
+except for one tag: SEC's edge network appends a bot-management
+`<script type="text/javascript" src="/…"></script>` directly before `</body>`,
+and its path rotates between responses. EDGAR filings cannot contain active
+content, so `strip_sec_edge_script` removes that tag only when it is the last
+element before the final `</body>` (exhibits may end with an EDGAR
+`</TEXT></DOCUMENT>` trailer). Without this, an unchanged filing gets a new
+`content_sha256`, new chunk and corpus IDs, and is re-embedded on every fetch.
+Eval sources and test fixtures are read from saved files with pinned hashes and
+keep the tag.
 
 `SqlFilingMetadataRepository` stores document versions, reusable chunks, corpus
 membership, and the exact indexed chunk set in migration `002`. It rejects
-conflicting writes and future-published or cross-issuer corpus members.
+conflicting writes, cross-issuer corpus members, and a manifest whose `as_of` is
+not exactly the latest publication time of its stored documents.
 Migration `003` backfills chunk plaintext and text-only `token_count` into
 first-class `filing_chunk` columns for direct SQL access. The remaining chunk
 metadata stays in `chunk_json`; new writes do not duplicate those two fields
@@ -61,8 +73,8 @@ graph.
 Stage 3 adds `SecHtmlFilingParser`, `SecFilingChunkSplitter`, and
 `OllamaFilingEmbeddingGenerator`. The parser walks visible Inline XBRL HTML in
 order, retains Part/Item/subsection headings, and serializes tables with their
-period and unit rows. Blocks and chunks carry source locators; the exact SEC
-response bytes remain in the raw store. The splitter groups paragraphs and
+period and unit rows. Blocks and chunks carry source locators; the SEC document
+bytes remain in the raw store. The splitter groups paragraphs and
 sentences within sections, splits long table rows, repeats table headers, and
 applies bounded overlap. Its configuration changes the splitter version.
 `sec-structure-v5` adds one fallback: when a table's repeated header and group
@@ -85,6 +97,71 @@ identity, pinned revision, counting rules, and chunk/embedding bounds. The
 embedding version also changed because indexed vectors now use task prefixes.
 Ready corpora are reused before parsing or embedding again; failed
 embedding/indexing can be retried under the same key.
+
+### Corpus reuse across research runs
+
+The corpus ID is `sha256(asset, issuer CIK, sorted (document_id, content_sha256),
+index_version)`. The research `as_of` only bounds which documents a run may
+select: `ingest_documents` rejects a document published after it. Two runs with
+different cutoffs that select the same document versions therefore get the same
+corpus ID, and the second one returns the ready manifest after a lookup, with no
+parsing, embedding, or vector writes (logged as `thesis_rag.ingest.reused`). A
+new filing, a changed document hash, or a parser, splitter, or embedding version
+change produces a new ID and a new index.
+
+The no-lookahead guarantee stays with each run, not with the corpus ID:
+
+- the manifest `as_of` is derived as the latest document `published_at`, and
+  the metadata repository refuses any other value, so it cannot be set to a
+  later or earlier time than the content supports;
+- document metadata is immutable per version, so this derived time is a pure
+  function of the selected versions;
+- retrieval rejects a corpus whose `as_of` is after the request `as_of` and
+  still checks every member document's `published_at` against the request.
+
+For MA, a second `tests.rag.thesis_prepare_cli` run with a later `as_of` and no
+new filings returns the same corpus ID without embedding (13 s instead of 32 s
+end to end, including SEC and market-data fetches). Reuse across days depends on
+removing SEC's rotating edge script before hashing (see Storage above); without
+it, all four MA documents got new hashes two days apart. Corpora built under the earlier scheme (which
+hashed the research `as_of`) remain in the stores under their old IDs but are no
+longer selected; the first run after the change re-indexes once.
+
+### Cleanup of superseded corpora
+
+Rebuilding the same content leaves the earlier index behind: a parser,
+splitter, or embedding version bump, or the corpus-ID change above, creates a new
+corpus over the same document versions. `FilingCorpusStorageService` removes
+those leftovers in `cleanup_superseded`, which runs only after a *new* corpus is
+written and verified in both SQL and Chroma and marked ready. Reusing a ready
+corpus, republishing it, or a failed or unverified vector write never triggers
+it.
+
+- **What is superseded:** other corpora of the same issuer whose document
+  version set equals the new corpus's, in any status. Corpora over a different
+  document set (for example an earlier selection before a new 10-Q) are kept,
+  because a run with an earlier `as_of` or a follow-up on an earlier thesis may
+  still need them.
+- **SQL first, in one transaction:** `delete_superseded_corpora` deletes their
+  `filing_corpus`, `filing_corpus_document`, and `filing_corpus_chunk` rows, then
+  the chunks of those documents that no remaining corpus indexes. Chunks of a
+  document that an unfinished (`selected`/`indexing`) corpus selects are kept so
+  an in-flight build is not broken. Document rows and raw HTML always stay; the
+  new corpus references them.
+- **Then Chroma:** `delete_unreferenced` drops every `filing_*` collection with
+  no SQL corpus row. Collections are listed before SQL is read, and a corpus row
+  is saved before its first vector write, so an in-flight build is never
+  deleted. This also clears collections left by an earlier failed cleanup.
+- **Best effort:** the new corpus is already ready, so a cleanup error is logged
+  as `thesis_rag.cleanup.failed` and the publish still succeeds. A successful
+  run logs `thesis_rag.cleanup.done` with removed corpus IDs and deleted chunk
+  and collection counts. Chroma calls run off the event loop.
+
+Leftovers that already exist are removed the next time a new corpus is built
+over the same documents. On a copy of the eval stores, rebuilding MA under
+another embedding revision replaced its three same-content corpora (current,
+pre-ID-change, and splitter v4) with one, deleting 239 unreferenced chunks and
+two collections; AMZN and NVDA were untouched.
 
 The tokenizer is [`nomic-ai/nomic-embed-text-v1.5`](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) at commit
 `e9b6763023c676ca8431644204f50c2b100d9aab`. Ollama's published
@@ -256,10 +333,11 @@ upstream Python 3.14 deprecation warning in the test suite.
 
 The baseline has three independently callable components under
 `app/agents/asset_thesis/rag/`. `SecFilingRetrievalService.retrieve` accepts an
-internal `FilingRetrievalRequest`: research ID, question, asset/CIK, exact
+internal `FilingRetrievalRequest`: research ID, question, asset/CIK, the
 research `as_of`, selected corpus/index version, and `top_k`. It checks a ready
-corpus, its selected asset/issuer/date, document publication times, and the
-current Nomic embedding version before dense search. The
+corpus, its asset/issuer, that the corpus `as_of` is not after the research
+`as_of`, each document's publication time, and the current Nomic embedding
+version before dense search. The
 per-corpus Chroma collection provides the scope filter; only returned IDs are
 batch-loaded as canonical SQL chunks. Retrieval does not rescan every indexed
 chunk on each query. Dense mode preserves ascending Chroma L2 distance. The

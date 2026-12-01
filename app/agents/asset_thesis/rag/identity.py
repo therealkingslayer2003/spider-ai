@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
 from app.domain.schemas.thesis_rag import FilingDocumentVersion
@@ -43,25 +43,32 @@ def make_corpus_id(
     *,
     asset: str,
     issuer_cik: str,
-    as_of: datetime,
     documents: Sequence[FilingDocumentVersion],
     index_version: str,
 ) -> str:
-    if as_of.tzinfo is None or as_of.utcoffset() is None:
-        raise ValueError("Corpus as_of must be timezone-aware")
+    """Identify indexed content, not the research run that first selected it.
+
+    The research ``as_of`` is deliberately absent: runs with different cutoffs
+    that select the same document versions share one corpus. Each run still
+    checks that the corpus and every document were published by its own as_of.
+    """
     if index_version is None or not index_version.strip():
         raise ValueError("Corpus identity requires an index version")
     refs = sorted((item.document_id, item.content_sha256) for item in documents)
     return _key(
         "sec-corpus",
-        [
-            asset.strip().upper(),
-            issuer_cik,
-            as_of.astimezone(UTC).isoformat(),
-            refs,
-            index_version.strip(),
-        ],
+        [asset.strip().upper(), issuer_cik, refs, index_version.strip()],
     )
+
+
+def corpus_published_through(published: Iterable[datetime]) -> datetime:
+    """A corpus's own as_of: the latest publication time among its documents."""
+    moments = list(published)
+    if not moments:
+        raise ValueError("A filing corpus needs at least one document")
+    if any(item.tzinfo is None or item.utcoffset() is None for item in moments):
+        raise ValueError("Document publication times must be timezone-aware")
+    return max(moments).astimezone(UTC)
 
 
 def make_index_version(

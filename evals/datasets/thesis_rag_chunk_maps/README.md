@@ -49,6 +49,16 @@ text, positions, and locators for these filings, so each new ID was recomputed
 from the unchanged chunk and checked against the v5 index. Retrieval scores
 were unchanged (candidate MRR 0.8690, final MRR 0.8869 over 28 cases).
 
+On 2026-11-29 the corpus ID stopped hashing the research `as_of` (corpora are
+now shared across runs that select the same document versions). Only each map's
+`corpus.corpus_id` changed: the new ID was computed from the stored manifest's
+asset, issuer, document versions, and index version, and `prepare` rebuilt each
+corpus with exactly that ID and the identical chunk ID set. Chunk IDs, labels,
+and the dataset hash are untouched, and retrieval scores were unchanged
+(candidate MRR 0.8690, final MRR 0.8869 over 28 cases). The corpus manifest
+`as_of` is now the filing's publication time, before the cases' 2026-08-27
+`as_of`.
+
 Setting `EVAL_THESIS_RAG_MODEL` empty skips judge calls for this mapping check;
 Ragas judge metrics remain unscored. If the dataset or index changes, regenerate
 suggestions and review the new candidate chunks before updating these maps.

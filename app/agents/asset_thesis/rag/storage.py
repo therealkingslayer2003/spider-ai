@@ -8,11 +8,13 @@ from app.agents.asset_thesis.rag.capabilities import (
     RawFilingStore,
 )
 from app.agents.asset_thesis.rag.observability import (
+    current_run_id,
     log_failure_once,
     rag_run,
 )
 from app.domain.schemas.thesis_rag import (
     FilingChunk,
+    FilingCorpusCleanup,
     FilingCorpusManifest,
     FilingDocument,
     FilingDocumentVersion,
@@ -179,4 +181,45 @@ class FilingCorpusStorageService:
         await self._vector_index.upsert(indexing, vectors)
         if not await self._vector_index.contains_exactly(indexing, chunk_ids):
             raise RuntimeError("Vector index did not persist the complete chunk set")
-        return await self._metadata.mark_ready(manifest.corpus_id, chunk_ids)
+        ready = await self._metadata.mark_ready(manifest.corpus_id, chunk_ids)
+        # Only a corpus newly verified in both SQL and Chroma triggers cleanup.
+        await self.cleanup_superseded(ready)
+        return ready
+
+    async def cleanup_superseded(
+        self, corpus: FilingCorpusManifest
+    ) -> FilingCorpusCleanup | None:
+        """Remove corpora that ``corpus`` replaces, then unreferenced vectors.
+
+        SQL rows go first, in one transaction, so a removed corpus is never
+        ready without its vectors. Chroma then drops every filing collection
+        with no SQL corpus, which also clears collections left by an earlier
+        failed cleanup. Cleanup is best effort: the new corpus is already
+        ready, so a failure is logged and never fails the publish.
+        """
+        started = perf_counter()
+        try:
+            result = await self._metadata.delete_superseded_corpora(corpus)
+            deleted = await self._vector_index.delete_unreferenced(
+                self._metadata.list_corpus_versions
+            )
+        except Exception:
+            logger.warning(
+                "thesis_rag.cleanup.failed run_id=%s corpus_id=%s",
+                current_run_id(),
+                corpus.corpus_id,
+                exc_info=True,
+            )
+            return None
+        result = result.model_copy(update={"deleted_collections": deleted})
+        logger.info(
+            "thesis_rag.cleanup.done run_id=%s corpus_id=%s removed_corpora=%s "
+            "deleted_chunks=%d deleted_collections=%d duration_ms=%.1f",
+            current_run_id(),
+            corpus.corpus_id,
+            [item.corpus_id for item in result.removed_corpora],
+            result.deleted_chunks,
+            result.deleted_collections,
+            (perf_counter() - started) * 1000,
+        )
+        return result

@@ -4,17 +4,20 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.asset_thesis.rag.identity import (
+    corpus_published_through,
     make_chunk_id,
     make_corpus_id,
     make_document_id,
 )
 from app.domain.schemas.thesis_rag import (
     FilingChunk,
+    FilingCorpusCleanup,
     FilingCorpusManifest,
+    FilingCorpusVersion,
     FilingDocument,
     FilingDocumentVersion,
 )
@@ -121,13 +124,13 @@ class SqlFilingMetadataRepository:
         if manifest.corpus_id != make_corpus_id(
             asset=manifest.asset,
             issuer_cik=manifest.issuer_cik,
-            as_of=manifest.as_of,
             documents=manifest.documents,
             index_version=manifest.index_version,
         ):
             raise ValueError("Filing corpus ID does not match its selection")
         await self._database.initialize()
         async with self._database.session_factory() as session, session.begin():
+            published: list[datetime] = []
             for version in manifest.documents:
                 document = await session.get(
                     FilingDocumentModel,
@@ -137,8 +140,13 @@ class SqlFilingMetadataRepository:
                     raise ValueError("Corpus references an unstored SEC document")
                 if document.issuer_cik != manifest.issuer_cik:
                     raise ValueError("Corpus document belongs to another issuer")
-                if datetime.fromisoformat(document.published_at_utc) > manifest.as_of:
-                    raise ValueError("Corpus contains a document published after as_of")
+                published.append(datetime.fromisoformat(document.published_at_utc))
+            # The corpus as_of is derived from its content so that runs with
+            # different research cutoffs can share one corpus.
+            if corpus_published_through(published) != manifest.as_of:
+                raise ValueError(
+                    "Corpus as_of must be the latest publication time of its documents"
+                )
 
             existing = await self._load_manifest(session, manifest.corpus_id)
             if existing is not None:
@@ -279,6 +287,113 @@ class SqlFilingMetadataRepository:
             assert stored is not None
             stored.status = "ready"
             return manifest.model_copy(update={"status": "ready"})
+
+    async def delete_superseded_corpora(
+        self, corpus: FilingCorpusManifest
+    ) -> FilingCorpusCleanup:
+        """Delete other corpora of the same issuer and exact document versions.
+
+        Such corpora index the same content under another index version or an
+        earlier ID scheme, so the ready ``corpus`` replaces them. Document rows
+        and raw files stay. Chunks are deleted only when no remaining corpus
+        indexes them and no unfinished corpus selects their document.
+        """
+        await self._database.initialize()
+        async with self._database.session_factory() as session, session.begin():
+            current = await self._load_manifest(session, corpus.corpus_id)
+            if current is None or current.status != "ready":
+                raise ValueError("Only a ready corpus can supersede others")
+            selected = {
+                (item.document_id, item.content_sha256) for item in current.documents
+            }
+            candidates = (
+                await session.scalars(
+                    select(FilingCorpusModel.corpus_id).where(
+                        FilingCorpusModel.issuer_cik == current.issuer_cik,
+                        FilingCorpusModel.corpus_id != current.corpus_id,
+                    )
+                )
+            ).all()
+            removed: list[FilingCorpusVersion] = []
+            for candidate_id in candidates:
+                candidate = await self._load_manifest(session, candidate_id)
+                assert candidate is not None and candidate.index_version is not None
+                members = {
+                    (item.document_id, item.content_sha256)
+                    for item in candidate.documents
+                }
+                if members == selected:
+                    removed.append(
+                        FilingCorpusVersion(
+                            corpus_id=candidate.corpus_id,
+                            index_version=candidate.index_version,
+                        )
+                    )
+            if not removed:
+                return FilingCorpusCleanup()
+            removed_ids = [item.corpus_id for item in removed]
+            for model in (FilingCorpusChunkModel, FilingCorpusDocumentModel):
+                await session.execute(
+                    delete(model).where(model.corpus_id.in_(removed_ids))
+                )
+            await session.execute(
+                delete(FilingCorpusModel).where(
+                    FilingCorpusModel.corpus_id.in_(removed_ids)
+                )
+            )
+            await session.flush()
+
+            # Chunks of the shared documents that nothing indexes any more,
+            # including leftovers of interrupted builds.
+            unfinished = set(
+                (
+                    await session.execute(
+                        select(
+                            FilingCorpusDocumentModel.document_id,
+                            FilingCorpusDocumentModel.content_sha256,
+                        )
+                        .join(FilingCorpusModel)
+                        .where(FilingCorpusModel.status != "ready")
+                    )
+                ).all()
+            )
+            indexed = select(FilingCorpusChunkModel.chunk_id)
+            orphaned: list[str] = []
+            for document_id, content_sha256 in selected - {
+                tuple(row) for row in unfinished
+            }:
+                orphaned.extend(
+                    (
+                        await session.scalars(
+                            select(FilingChunkModel.chunk_id).where(
+                                FilingChunkModel.document_id == document_id,
+                                FilingChunkModel.content_sha256 == content_sha256,
+                                FilingChunkModel.chunk_id.not_in(indexed),
+                            )
+                        )
+                    ).all()
+                )
+            for start in range(0, len(orphaned), 500):
+                await session.execute(
+                    delete(FilingChunkModel).where(
+                        FilingChunkModel.chunk_id.in_(orphaned[start : start + 500])
+                    )
+                )
+            return FilingCorpusCleanup(
+                removed_corpora=removed, deleted_chunks=len(orphaned)
+            )
+
+    async def list_corpus_versions(self) -> list[FilingCorpusVersion]:
+        """Every persisted corpus, in any status, with its index version."""
+        await self._database.initialize()
+        async with self._database.session_factory() as session:
+            rows = await session.execute(
+                select(FilingCorpusModel.corpus_id, FilingCorpusModel.index_version)
+            )
+            return [
+                FilingCorpusVersion(corpus_id=corpus_id, index_version=index_version)
+                for corpus_id, index_version in rows.all()
+            ]
 
     async def get_document(
         self, version: FilingDocumentVersion

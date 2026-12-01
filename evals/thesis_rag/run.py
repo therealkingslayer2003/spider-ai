@@ -354,7 +354,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
         if any(
             case.asset.upper() != ready.asset.upper()
             or case.issuer_cik != ready.issuer_cik
-            or case.as_of != ready.as_of
+            or ready.as_of > case.as_of
             for case in selected
         ):
             raise ValueError("All selected cases must match the prepared corpus scope")

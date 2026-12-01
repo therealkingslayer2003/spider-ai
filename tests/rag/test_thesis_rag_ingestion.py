@@ -1,10 +1,11 @@
 import asyncio
 import gzip
 import hashlib
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import HttpUrl
@@ -13,8 +14,13 @@ from sqlalchemy import func, select
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
 from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
-from app.agents.asset_thesis.rag.identity import make_document_id
+from app.agents.asset_thesis.rag.identity import (
+    corpus_published_through,
+    make_corpus_id,
+    make_document_id,
+)
 from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
+from app.agents.asset_thesis.rag.retrieval import SecFilingRetrievalService
 from app.agents.asset_thesis.rag.services import SecFilingIngestionService
 from app.agents.asset_thesis.rag.splitter import (
     SecFilingChunkSplitter,
@@ -22,7 +28,13 @@ from app.agents.asset_thesis.rag.splitter import (
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
 from app.core.config import Settings
-from app.domain.schemas.thesis_rag import FilingDocument
+from app.domain.schemas.thesis_rag import (
+    FilingCorpusManifest,
+    FilingCorpusVersion,
+    FilingDocument,
+    FilingDocumentVersion,
+    FilingRetrievalRequest,
+)
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.infrastructure.db.models import (
@@ -492,3 +504,163 @@ async def test_embedding_failure_can_retry_without_publishing(tmp_path: Path) ->
         assert await storage.get_ready_corpus(ready.corpus_id) == ready
     finally:
         await database.close()
+
+
+def eight_k(published_at: datetime) -> tuple[FilingDocument, bytes]:
+    accession = "0001141391-26-000090"
+    document = FilingDocument(
+        document_id=make_document_id("0001141391", accession, "ma-8k.htm"),
+        issuer_cik="0001141391",
+        accession_number=accession,
+        filename="ma-8k.htm",
+        form="8-K",
+        source_url=HttpUrl(
+            "https://www.sec.gov/Archives/edgar/data/1141391/"
+            "000114139126000090/ma-8k.htm"
+        ),
+        published_at=published_at,
+    )
+    html = (
+        b"<html><body><h1>Item 8.01 Other Events</h1>"
+        b"<p>The board declared a quarterly cash dividend.</p></body></html>"
+    )
+    return document, html
+
+
+@pytest.mark.asyncio
+async def test_later_research_as_of_reuses_corpus_for_unchanged_documents(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    vector_index = ChromaFilingVectorIndex(tmp_path / "vectors")
+    storage = FilingCorpusStorageService(
+        FileRawFilingStore(tmp_path / "raw"), metadata, vector_index
+    )
+    encoder = FakeEncoder()
+    counter = token_counter()
+    embedder = embeddings(encoder, counter)
+    service = SecFilingIngestionService(
+        storage, SecHtmlFilingParser(), splitter(counter), embedder
+    )
+    retrieval = SecFilingRetrievalService(metadata, embedder, vector_index)
+    raw = sample_html()
+    published = filing().published_at
+    later = AS_OF + timedelta(days=45)
+    try:
+        first = await service.ingest_documents(
+            asset="MA", as_of=AS_OF, documents=[(filing(), raw)]
+        )
+        # The corpus as_of is its content's knowledge time, not the run cutoff.
+        assert first.as_of == published
+        calls, cold_sql = encoder.calls, await _sql_counts(database)
+
+        reused = await service.ingest_documents(
+            asset="MA", as_of=later, documents=[(filing(), raw)]
+        )
+        assert reused == first
+        assert encoder.calls == calls
+        assert await _sql_counts(database) == cold_sql
+
+        def request(as_of: datetime) -> FilingRetrievalRequest:
+            return FilingRetrievalRequest(
+                research_id="reuse",
+                question="Why did net revenue increase?",
+                asset="MA",
+                issuer_cik=first.issuer_cik,
+                as_of=as_of,
+                corpus=FilingCorpusVersion(
+                    corpus_id=first.corpus_id, index_version=first.index_version
+                ),
+                top_k=3,
+            )
+
+        bundle = await retrieval.retrieve(request(later))
+        assert bundle.excerpts
+        assert all(item.source.published_at <= later for item in bundle.excerpts)
+        # A run whose cutoff precedes the corpus content can never search it.
+        with pytest.raises(ValueError, match="published after the research as_of"):
+            await retrieval.retrieve(request(published - timedelta(seconds=1)))
+        with pytest.raises(ValueError, match="future-published"):
+            await service.ingest_documents(
+                asset="MA",
+                as_of=published - timedelta(seconds=1),
+                documents=[(filing(), raw)],
+            )
+
+        # A new filing in the selection is new content and gets its own corpus.
+        update = eight_k(later - timedelta(days=1))
+        grown = await service.ingest_documents(
+            asset="MA", as_of=later, documents=[(filing(), raw), update]
+        )
+        assert grown.corpus_id != first.corpus_id
+        assert grown.as_of == update[0].published_at
+        assert encoder.calls > calls
+        assert await storage.get_ready_corpus(first.corpus_id) == first
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_metadata_rejects_corpus_as_of_other_than_latest_publication(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    storage = FilingCorpusStorageService(
+        FileRawFilingStore(tmp_path / "raw"),
+        metadata,
+        ChromaFilingVectorIndex(tmp_path / "vectors"),
+    )
+    try:
+        version = await storage.store_document(filing(), sample_html())
+        index_version = "sec-index-test"
+        base = FilingCorpusManifest(
+            corpus_id=make_corpus_id(
+                asset="MA",
+                issuer_cik=filing().issuer_cik,
+                documents=[version],
+                index_version=index_version,
+            ),
+            asset="MA",
+            issuer_cik=filing().issuer_cik,
+            as_of=filing().published_at,
+            documents=[version],
+            index_version=index_version,
+            status="selected",
+        )
+        for shift in (timedelta(seconds=-1), timedelta(days=1)):
+            wrong = base.model_copy(update={"as_of": base.as_of + shift})
+            with pytest.raises(ValueError, match="latest publication time"):
+                await metadata.save_manifest(wrong)
+        await metadata.save_manifest(base)
+        assert await metadata.get_manifest(base.corpus_id) == base
+    finally:
+        await database.close()
+
+
+def test_corpus_id_ignores_research_cutoff_but_tracks_content() -> None:
+    version = FilingDocumentVersion(
+        document_id=filing().document_id, content_sha256="a" * 64
+    )
+    changed = version.model_copy(update={"content_sha256": "b" * 64})
+
+    def corpus(*versions: FilingDocumentVersion, index: str = "idx-1") -> str:
+        return make_corpus_id(
+            asset="MA",
+            issuer_cik="0001141391",
+            documents=list(versions),
+            index_version=index,
+        )
+
+    assert corpus(version) == corpus(version)
+    assert corpus(version) != corpus(changed)
+    assert corpus(version) != corpus(version, index="idx-2")
+    assert (
+        corpus_published_through(
+            [AS_OF, AS_OF.astimezone(ZoneInfo("America/New_York"))]
+        )
+        == AS_OF
+    )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        corpus_published_through([datetime(2026, 7, 1)])

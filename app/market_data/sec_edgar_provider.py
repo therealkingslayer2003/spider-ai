@@ -125,7 +125,8 @@ class SecEdgarClient:
             return {"facts": {}}
 
     async def document(self, url: str) -> bytes:
-        return await self._get(url)
+        """Filing HTML as published, without SEC's per-response edge script."""
+        return strip_sec_edge_script(await self._get(url))
 
     async def html_exhibits(self, cik: str, accession: str) -> list[str]:
         base = archive_base(cik, accession)
@@ -140,6 +141,28 @@ class SecEdgarClient:
             if str(item.get("name", "")).lower().endswith((".htm", ".html"))
             and re.search(r"ex(?:hibit)?[-_ x]?\d", str(item.get("name", "")).lower())
         ]
+
+
+# SEC's edge network appends a bot-management script whose path rotates between
+# responses. EDGAR filings cannot contain active content, so the tag is never
+# part of the filing; leaving it in would give unchanged filings new hashes.
+_SEC_EDGE_SCRIPT = re.compile(
+    rb'<script type="text/javascript"\s+src="/[A-Za-z0-9_\-/]+"></script>\s*\Z',
+    re.IGNORECASE,
+)
+
+
+def strip_sec_edge_script(raw: bytes) -> bytes:
+    """Remove the edge-injected script tag that directly precedes ``</body>``.
+
+    Exhibits may carry an EDGAR ``</TEXT></DOCUMENT>`` trailer after
+    ``</html>``, so the tag is located against the last ``</body>``.
+    """
+    end = raw.lower().rfind(b"</body>")
+    if end < 0:
+        return raw
+    head = _SEC_EDGE_SCRIPT.sub(b"", raw[:end], count=1)
+    return head + raw[end:]
 
 
 def _columnar_rows(columns: dict[str, list[Any]]) -> list[dict[str, Any]]:

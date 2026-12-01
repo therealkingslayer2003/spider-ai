@@ -157,7 +157,7 @@ def validate_chunk_mapping(
         for case in dataset.cases
         if case.asset == corpus.asset
         and case.issuer_cik == corpus.issuer_cik
-        and case.as_of == corpus.as_of
+        and corpus.as_of <= case.as_of
     ]
     selected = list(cases) if cases is not None else scoped
     scoped_ids = {item.case_id for item in scoped}

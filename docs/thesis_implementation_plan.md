@@ -22,7 +22,7 @@ Implementation notes for Phases 0–1 (where the code differs from the text belo
 - `FinancialMetric` adds `net_income` and `net_cash_from_operating_activities` (needed for eligibility and P/E).
 - Eligibility rules are code constants versioned by `ELIGIBILITY_POLICY_VERSION` rather than settings: they define the v1 scope, not tuning.
 - Live verification (MA, 2026-11-29) found and fixed: a `ProfitLoss` net-income fallback (normalizer v2), `exx991`-style exhibit filenames, and RAG splitter v5 (layout tables split as prose).
-- **Known gap:** filing corpus IDs include the research `as_of`, so each live run with a new `as_of` builds and embeds a new corpus (about 18 s for MA). Reusing a corpus across `as_of` values when the selected documents are unchanged needs a RAG identity change and is open work.
+- **Resolved gap (corpus reuse):** filing corpus IDs no longer include the research `as_of`. They hash the asset, issuer, selected document versions, and index version; the manifest `as_of` is the latest document publication time, and retrieval requires it to be at or before the run's `as_of`. A live run whose selection is unchanged reuses the ready corpus without embedding (MA: about 5 s instead of 19 s). See "Corpus reuse across research runs" in `docs/thesis_rag_skeleton.md`.
 - The data-prep graph is built by `get_thesis_data_preparation_graph()` and used by the dev CLI; injecting it into the endpoint's graph waits for Phase 5 so the endpoint does not run minutes of preparation before returning 501.
 
 ## Cross-cutting design decisions

@@ -3,7 +3,7 @@ import hashlib
 import logging
 import math
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -14,9 +14,14 @@ from app.agents.asset_thesis.rag.observability import (
     log_failure_once,
     rag_run,
 )
-from app.domain.schemas.thesis_rag import FilingCorpusManifest, FilingVectorMatch
+from app.domain.schemas.thesis_rag import (
+    FilingCorpusManifest,
+    FilingCorpusVersion,
+    FilingVectorMatch,
+)
 
 logger = logging.getLogger(__name__)
+_COLLECTION_PREFIX = "filing_"
 
 
 class ChromaFilingVectorIndex:
@@ -133,11 +138,49 @@ class ChromaFilingVectorIndex:
                 )
             return matches
 
-    @staticmethod
-    def _collection_name(corpus: FilingCorpusManifest) -> str:
+    async def delete_unreferenced(
+        self,
+        referenced: Callable[[], Awaitable[Sequence[FilingCorpusVersion]]],
+    ) -> int:
+        """Delete filing collections that no persisted corpus references.
+
+        Collections are listed before ``referenced`` reads SQL. A corpus row is
+        saved before its first vector write, so a build in progress elsewhere
+        is always referenced by the time its collection exists.
+        """
+        if not self._root.exists():
+            return 0
+        existing = await asyncio.to_thread(self._collection_names)
+        keep = {
+            self._name_for(item.corpus_id, item.index_version)
+            for item in await referenced()
+        }
+        stale = sorted(existing - keep)
+        if stale:
+            await asyncio.to_thread(self._delete_collections, stale)
+        return len(stale)
+
+    @classmethod
+    def _collection_name(cls, corpus: FilingCorpusManifest) -> str:
         assert corpus.index_version is not None
-        pair = f"{corpus.corpus_id}\0{corpus.index_version}".encode()
-        return f"filing_{hashlib.sha256(pair).hexdigest()}"
+        return cls._name_for(corpus.corpus_id, corpus.index_version)
+
+    @staticmethod
+    def _name_for(corpus_id: str, index_version: str) -> str:
+        pair = f"{corpus_id}\0{index_version}".encode()
+        return f"{_COLLECTION_PREFIX}{hashlib.sha256(pair).hexdigest()}"
+
+    def _collection_names(self) -> set[str]:
+        return {
+            item.name
+            for item in self._get_client().list_collections()
+            if item.name.startswith(_COLLECTION_PREFIX)
+        }
+
+    def _delete_collections(self, names: Sequence[str]) -> None:
+        client = self._get_client()
+        for name in names:
+            client.delete_collection(name=name)
 
     @staticmethod
     def _vector_hash(vector: Sequence[float]) -> str:

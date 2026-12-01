@@ -84,7 +84,12 @@ class FilingChunk(BaseModel):
 
 
 class FilingCorpusManifest(BaseModel):
-    """Reusable corpus selection; research runs reference its ID and version."""
+    """Reusable corpus selection; research runs reference its ID and version.
+
+    ``as_of`` is the corpus's own knowledge time: the latest publication time
+    among its documents, not the research cutoff of the run that built it. Any
+    run whose as_of is at or after it may use the corpus.
+    """
 
     corpus_id: Text
     asset: Text
@@ -104,6 +109,14 @@ class FilingCorpusManifest(BaseModel):
 class FilingCorpusVersion(BaseModel):
     corpus_id: Text
     index_version: Text
+
+
+class FilingCorpusCleanup(BaseModel):
+    """What one cleanup removed after a new corpus became ready."""
+
+    removed_corpora: list[FilingCorpusVersion] = Field(default_factory=list)
+    deleted_chunks: int = Field(default=0, ge=0)
+    deleted_collections: int = Field(default=0, ge=0)
 
 
 class FilingRetrievalRequest(BaseModel):

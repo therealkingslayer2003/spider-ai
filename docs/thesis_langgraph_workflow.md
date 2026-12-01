@@ -190,7 +190,7 @@ flowchart LR
 | Earnings date | Retrieved the same ET day and not yet past (no historical view) |
 | Company Facts | No newer 10-K/10-Q or amendment is available by `as_of` |
 
-NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused only for the same `as_of`, because the corpus ID includes it; reuse across runs is open work. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live.
+NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live.
 
 ## Execution and recovery
 

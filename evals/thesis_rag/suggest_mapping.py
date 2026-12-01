@@ -45,7 +45,7 @@ async def suggest(dataset_path: Path, catalog_path: Path, output: Path) -> None:
                 passage.anchor_id: passage
                 for case in dataset.cases
                 if case.issuer_cik == manifest.issuer_cik
-                and case.as_of == manifest.as_of
+                and manifest.as_of <= case.as_of
                 for passage in case.gold_evidence
             }
             suggestions = {}

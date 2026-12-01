@@ -2,8 +2,9 @@
 
 Selection follows the fixed research boundary: the latest 10-K, the latest
 10-Q filed after it, and 8-Ks (with HTML exhibits) from the 90 days before
-``as_of``. Indexing reuses the explicit-document ingestion service, whose corpus
-IDs make repeated selections idempotent.
+``as_of``. Indexing reuses the explicit-document ingestion service. Corpus IDs
+exclude the research ``as_of``, so a later run that selects the same document
+versions reuses the ready corpus instead of embedding again.
 """
 
 import logging

@@ -818,11 +818,12 @@ async def test_retrieval_rejects_wrong_scope_future_filing_and_embedding_version
     for changes in (
         {"issuer_cik": "0000000456"},
         {"asset": "OTHER"},
-        {"as_of": AS_OF - timedelta(days=1)},
         {"corpus": FilingCorpusVersion(corpus_id="corpus-1", index_version="old")},
     ):
         with pytest.raises(ValueError, match="selection"):
             await service.retrieve(_request(**changes))
+    with pytest.raises(ValueError, match="published after the research as_of"):
+        await service.retrieve(_request(as_of=AS_OF - timedelta(days=1)))
     metadata.document = _document(published_at=AS_OF + timedelta(days=1))
     with pytest.raises(RuntimeError, match="future document"):
         await service.retrieve(_request())
@@ -832,6 +833,18 @@ async def test_retrieval_rejects_wrong_scope_future_filing_and_embedding_version
         await service.retrieve(_request())
     assert not embeddings.queries and index.calls == 0
     assert metadata.chunk_reads == []
+
+
+@pytest.mark.asyncio
+async def test_later_research_as_of_reuses_an_earlier_corpus() -> None:
+    metadata, embeddings, index = _Metadata(), _Embeddings(), _Index()
+    later = _request(as_of=AS_OF + timedelta(days=30))
+
+    result = await _retriever(metadata, embeddings, index).retrieve(later)
+
+    assert result.request.as_of == later.as_of
+    assert result.excerpts
+    assert all(item.source.published_at <= later.as_of for item in result.excerpts)
 
 
 @pytest.mark.asyncio

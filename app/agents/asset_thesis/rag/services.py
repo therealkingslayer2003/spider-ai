@@ -11,7 +11,11 @@ from app.agents.asset_thesis.rag.capabilities import (
     FilingEmbeddingGenerator,
     FilingHtmlParser,
 )
-from app.agents.asset_thesis.rag.identity import make_corpus_id, make_index_version
+from app.agents.asset_thesis.rag.identity import (
+    corpus_published_through,
+    make_corpus_id,
+    make_index_version,
+)
 from app.agents.asset_thesis.rag.observability import (
     current_run_id,
     log_failure_once,
@@ -95,7 +99,14 @@ class SecFilingIngestionService:
         as_of: datetime,
         documents: Sequence[tuple[FilingDocument, bytes]],
     ) -> FilingCorpusManifest:
-        """Index a caller-selected filing and its optional exhibits."""
+        """Index a caller-selected filing and its optional exhibits.
+
+        ``as_of`` is the research cutoff and only bounds the selection. The
+        corpus is identified by its document versions and index version, so a
+        later run that selects the same documents reuses the ready corpus
+        without parsing or embedding again. The manifest's own ``as_of`` is
+        the latest publication time among its documents.
+        """
         with rag_run() as run_id:
             started = perf_counter()
             logger.info(
@@ -161,12 +172,23 @@ class SecFilingIngestionService:
         corpus_id = make_corpus_id(
             asset=asset,
             issuer_cik=issuer_cik,
-            as_of=as_of,
             documents=versions,
             index_version=index_version,
         )
+        published_through = corpus_published_through(
+            doc.published_at for doc, _ in selected
+        )
         ready = await self._storage.get_ready_corpus(corpus_id)
         if ready is not None:
+            if ready.as_of != published_through:
+                raise RuntimeError(
+                    "Ready corpus publication time differs from its documents"
+                )
+            logger.info(
+                "thesis_rag.ingest.reused run_id=%s corpus_id=%s",
+                current_run_id(),
+                corpus_id,
+            )
             return ready
         chunks: list[FilingChunk] = []
         for (doc, raw), version in zip(selected, versions, strict=True):
@@ -182,7 +204,7 @@ class SecFilingIngestionService:
             corpus_id=corpus_id,
             asset=asset,
             issuer_cik=issuer_cik,
-            as_of=as_of,
+            as_of=published_through,
             documents=versions,
             index_version=index_version,
             status="selected",
