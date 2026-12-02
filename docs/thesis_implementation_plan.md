@@ -12,7 +12,7 @@ When all phases are done, the endpoint returns a validated `StockAssetThesis`.
 
 Each phase is one reviewable commit with its own tests. This is the approved plan (2026-11-29); [the workflow design](thesis_langgraph_workflow.md) remains the source for stage semantics.
 
-**Status:** Phases 0 and 1 are implemented and tested; Phases 2–5 are planned.
+**Status:** Phases 0–2 are implemented and tested; Phases 3–5 are planned.
 
 Implementation notes for Phases 0–1 (where the code differs from the text below):
 - `SecFilingContextBuilder.build(..., task=...)` is unchanged; the new `pack(..., prompt=...)` takes any `PackablePrompt`.
@@ -126,6 +126,8 @@ Topology: `resolve_issuer` → [filings ∥ financials ∥ quote] → `validate_
 ## Phase 2: Asset Overview subgraph (T1)
 
 Nodes: `retrieve_baseline` → `generate_overview` → `finalize_overview`.
+
+Implementation notes: retrieval is the shared `SectionRetriever` (interleaving by rank, lead-in completion); growth and margins for every period are computed in code; a numeric guard drops list claims with percentages that neither code nor excerpts support; business-line shares of one breakdown and period must not exceed total revenue; the subgraph returns its retry and dropped-citation notes as `dropped_claims`. `THESIS_SECTION_RETRIEVAL_TOP_K` sets excerpts per question. `get_thesis_overview_graph()` and `tests/rag/thesis_overview_cli.py` run it live; the endpoint wiring waits for Phase 5. Live MA runs (2026-12-01) found the model miscalculating ratios, misreading period names, and copying amounts from other periods; those findings drove the guards above. A T1 run takes about 100–210 s locally.
 - **Retrieval questions:** segment and revenue disaggregation, business description, MD&A drivers of results, the latest-quarter change.
 - **Draft schema.** Claims citing E/F labels, segment rows (line, reported amount, period, label), and a working hypothesis whose assumption IDs come from an enum in the schema. `snapshot_context` is rendered as background only, never as evidence.
 - **Finalize, in code.** It computes `revenue_share` from the cited segment amount and the total-revenue fact. If the amount or period doesn't match, the share is null with a reason. It then builds `ThesisAssetOverview` and returns the cited evidence.

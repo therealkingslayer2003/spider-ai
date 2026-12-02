@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     thesis_llm_infra_backoff_seconds: float = Field(default=1.0, ge=0)
     thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
     thesis_market_history_period: str = "5y"
+    thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

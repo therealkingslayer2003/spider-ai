@@ -20,7 +20,9 @@ class UnconfiguredDataPreparationGraph:
         )
 
 
-class ThesisAssetOverviewGraph:
+class UnconfiguredAssetOverviewGraph:
+    """Placeholder until the composition root injects the real overview graph."""
+
     async def ainvoke(
         self, state: ThesisAssetOverviewState
     ) -> ThesisAssetOverviewState:

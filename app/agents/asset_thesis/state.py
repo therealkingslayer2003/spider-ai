@@ -98,11 +98,13 @@ class ThesisDataPreparationState(TypedDict, total=False):
 
 class ThesisAssetOverviewState(TypedDict, total=False):
     asset: str
+    research_id: str
     as_of: datetime
     prepared_data: PreparedThesisData
     snapshot_context: StockAssetSnapshot
     result: ThesisAssetOverview
     evidence: list[ThesisEvidence]
+    dropped_claims: list[str]
 
 
 class ThesisCatalystsState(TypedDict, total=False):

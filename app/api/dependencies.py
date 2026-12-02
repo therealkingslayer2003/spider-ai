@@ -19,6 +19,7 @@ from app.agents.asset_thesis.data_preparation.tools import (
 )
 from app.agents.asset_thesis.generation import GenerationPolicy
 from app.agents.asset_thesis.graph import AssetThesisGraph
+from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
@@ -41,6 +42,7 @@ from app.agents.asset_thesis.rag.splitter import (
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
+from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.core.config import get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
@@ -48,6 +50,7 @@ from app.infrastructure.db.source_data_repository import SourceDataRepository
 from app.llm.ollama_client import OllamaChatClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
+from app.llm.prompts.thesis_overview_prompt_builder import ThesisOverviewPromptBuilder
 from app.llm.tokenization import (
     ChatTokenCounter,
     ChatTokenizerUnavailableError,
@@ -396,4 +399,25 @@ def get_thesis_generation_policy() -> GenerationPolicy:
     return GenerationPolicy(
         infra_retries=settings.thesis_llm_infra_retries,
         infra_backoff_seconds=settings.thesis_llm_infra_backoff_seconds,
+    )
+
+
+@cache
+def get_thesis_overview_graph() -> ThesisAssetOverviewGraph:
+    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
+    return ThesisAssetOverviewGraph(
+        get_thesis_section_retriever(),
+        get_filing_context_builder(),
+        ThesisOverviewPromptBuilder(),
+        OllamaChatClient(),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_thesis_section_retriever() -> SectionRetriever:
+    return SectionRetriever(
+        get_filing_retrieval_service(),
+        SqlFilingMetadataRepository(get_database()),
+        top_k=get_settings().thesis_section_retrieval_top_k,
     )

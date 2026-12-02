@@ -6,7 +6,7 @@ This is the **planned** execution design for the existing
 Thesis endpoint still returns 501.
 [`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) compiles
 the topology below, and `consistency_check` is implemented. Data preparation
-is implemented; the overview, catalyst, and risk subgraphs are typed stubs, and the
+and the T1 overview are implemented; the catalyst and risk subgraphs are typed stubs, and the
 valuation and synthesis nodes are unimplemented. See
 [Implementation gaps](#implementation-gaps).
 
@@ -47,7 +47,7 @@ the public `StockAssetThesis` response and from business persistence records.
 | --- | --- | --- |
 | `initialize_research` / parent | `AssetThesisRequest` | Asset identity, `research_id`, fixed `as_of`, optional Snapshot context |
 | `prepare_data` / `ThesisDataPreparation` | Identity, `as_of`, known artifact versions | Prepared-data references, coverage, data gaps, eligibility |
-| `asset_overview` (T1) / subgraph | Prepared data; compatible Snapshot context | Asset Overview, exposure map, working hypothesis, candidate catalysts |
+| `asset_overview` (T1) / subgraph | Prepared data; optional Snapshot context | Asset Overview, exposure map, working hypothesis |
 | `valuation` (T2) / parent | Baseline, financials, quote, versioned policy | Chosen scenarios, Python DCF range, price-implied view, code-assigned label |
 | `current_catalysts` (T3) ∥ `thesis_risks_and_invalidation` (T4) | Same baseline and valuation result | Separate catalyst and risk fields |
 | `consistency_check` / parent (code only) | T3 and T4 results, evidence registry | Merged duplicates, validated citations, dropped-claim log |
@@ -75,10 +75,13 @@ The order follows the reasoning chain: observation → economic mechanism → sc
 and horizon → affected assumption → signal for revisiting the thesis. Each stage
 needs the previous stage's output.
 
-- **`asset_overview` (T1)** builds the shared baseline.
-  - Reuse a compatible SQL-stored Snapshot (or its `AssetFundamentalsContext`) whose facts are available by `as_of`, keeping periods and provenance. Otherwise assemble the baseline from the shared data layer. No extra LLM call is needed for context.
-  - Output: the business description, an **exposure map**, up to two material changes with their strongest alternative explanation, one **working hypothesis** to carry into valuation, and candidate catalysts.
-  - The exposure map lists business lines with revenue share, period, and evidence ID. It comes from the 10-K segment or revenue-disaggregation notes; the yfinance summary and Company Facts are too coarse for this.
+- **`asset_overview` (T1)** builds the shared baseline. Implemented in `app/agents/asset_thesis/overview/` as `retrieve_baseline` → `generate_overview` → `finalize_overview`.
+  - Retrieval (`SectionRetriever`, shared with T3 and T4) runs a fixed, versioned set of questions (segments, the revenue disaggregation note, business description, MD&A drivers, latest-quarter change), interleaves their results by rank, adds the chunk that follows any short lead-in ending with a colon (the table it introduces), and packs everything against the complete T1 prompt.
+  - The prompt also carries a Company Facts block with `F` labels and code-computed growth and margins for every period, named by fiscal year (FY2025 vs FY2024), so the model cites figures without doing arithmetic. A request's `snapshot_context` is background only and never cited.
+  - One schema-enforced call writes a draft: the business description, drivers, historical context, business lines as printed (amount, scale, period), and one **working hypothesis** with assumption IDs and its strongest alternative explanation.
+  - Code finalizes: labels become stable evidence IDs, and each business line's **revenue share** is its scaled amount divided by the Company Facts total revenue for the same 12- or 3-month period. Without a matching total, or when the shares of one breakdown (category, region) and period sum past 100%, the shares are null with a reason.
+  - A numeric guard (`numeric_check.py`) requires every percentage in a claim to match a code-computed figure or one printed in a supplied excerpt. Driver and history claims that fail are dropped and recorded in `dropped_claims`; the guard cannot catch a correct number attached to the wrong period.
+  - Deferred: reusing a stored SQL Snapshot, and candidate catalysts (T3 owns catalysts in v1).
 - **`valuation` (T2)**: the LLM maps the hypothesis to the one or two inputs it affects most and chooses from supplied scenario IDs. Python then runs:
   - the five-year FCFF DCF plus terminal value, with configured WACC and terminal growth;
   - the enterprise value → equity value → per-share bridge;
@@ -219,7 +222,7 @@ The topology and contract match this design. What exists:
 
 Remaining work:
 
-- Analysis behavior (see [the implementation plan](thesis_implementation_plan.md)): T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round. Data preparation and the shared generation plumbing (`evidence.py`, `generation.py`) exist; the endpoint does not use them yet.
+- Analysis behavior (see [the implementation plan](thesis_implementation_plan.md)): T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round. Data preparation, the T1 overview, and the shared generation plumbing (`evidence.py`, `generation.py`) exist; the endpoint does not use them yet.
 - The scheduled earnings-date catalyst needs a provider method and an evidence kind for calendar data.
 - User-facing claim types (reported fact / management view / our analysis) are not yet a `ThesisClaim` field.
 - The citation check does not yet verify issuer or reporting period; filing evidence carries no CIK.

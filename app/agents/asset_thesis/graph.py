@@ -8,6 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
+from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.state import (
     PreparedThesisData,
     ThesisAssetOverviewState,
@@ -17,9 +18,9 @@ from app.agents.asset_thesis.state import (
     ThesisState,
 )
 from app.agents.asset_thesis.subgraphs import (
-    ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
     ThesisRisksGraph,
+    UnconfiguredAssetOverviewGraph,
     UnconfiguredDataPreparationGraph,
 )
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
@@ -41,12 +42,14 @@ class AssetThesisGraph:
         data_preparation: ThesisDataPreparationGraph
         | UnconfiguredDataPreparationGraph
         | None = None,
-        asset_overview: ThesisAssetOverviewGraph | None = None,
+        asset_overview: ThesisAssetOverviewGraph
+        | UnconfiguredAssetOverviewGraph
+        | None = None,
         catalysts: ThesisCatalystsGraph | None = None,
         risks: ThesisRisksGraph | None = None,
     ) -> None:
         self._data_preparation = data_preparation or UnconfiguredDataPreparationGraph()
-        self._asset_overview = asset_overview or ThesisAssetOverviewGraph()
+        self._asset_overview = asset_overview or UnconfiguredAssetOverviewGraph()
         self._catalysts = catalysts or ThesisCatalystsGraph()
         self._risks = risks or ThesisRisksGraph()
         self.graph = self._build_graph()
@@ -118,6 +121,7 @@ class AssetThesisGraph:
     async def run_asset_overview(self, state: ThesisState) -> ThesisState:
         child_input: ThesisAssetOverviewState = {
             "asset": state["asset"],
+            "research_id": state["research_id"],
             "as_of": state["as_of"],
             "prepared_data": state["prepared_data"],
         }
@@ -131,6 +135,7 @@ class AssetThesisGraph:
         return {
             "asset_overview": overview,
             "evidence": _child_evidence(child_output, "asset overview"),
+            "dropped_claims": list(child_output.get("dropped_claims", [])),
         }
 
     async def valuation(self, state: ThesisState) -> ThesisState:

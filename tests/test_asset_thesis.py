@@ -17,10 +17,10 @@ from pydantic import ValidationError
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.graph import AssetThesisGraph
+from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
 from app.agents.asset_thesis.subgraphs import (
-    ThesisAssetOverviewGraph,
     ThesisCatalystsGraph,
     ThesisRisksGraph,
 )
@@ -635,6 +635,7 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     overview_update = await graph.run_asset_overview(state)
     expected_overview_input = {
         "asset": "EXAMPLE",
+        "research_id": state["research_id"],
         "as_of": state["as_of"],
         "prepared_data": prepared_data,
     }
@@ -644,6 +645,7 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     assert overview_update == {
         "asset_overview": thesis.asset_overview,
         "evidence": thesis.sources_and_evidence[:1],
+        "dropped_claims": [],
     }
 
     state.update(overview_update)
