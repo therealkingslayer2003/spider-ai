@@ -1,5 +1,28 @@
 # Thesis SEC filings RAG skeleton
 
+## Isolated LangGraph workflow (stage 5)
+
+`SecFilingRagGraph` in `app/agents/asset_thesis/rag/graph.py` compiles a
+four-node workflow: `prepare_corpus` → `retrieve` → `build_context` →
+`generate`. Each node delegates to the existing independent service. The caller
+provides a fixed asset, issuer, research ID, `as_of`, document-version selection,
+question, result limit, and analytical task. Document HTML must already be in
+the raw store with matching SQL metadata; the graph reads it by version instead
+of checkpointing large HTML bytes. Chunk text remains in SQL and vectors in
+Chroma. Stage outputs are serialized as plain dictionaries for LangGraph
+checkpoints and validated back into Pydantic contracts at the next node.
+
+The isolated graph is intentionally sequential. It has no reducers or branch
+join; the parent Thesis graph's analytical branches belong to the later
+integration stage. No application dependency or HTTP route invokes this graph
+yet. To resume a failed stage, construct it with a LangGraph checkpointer, call
+`ainvoke(initial_state, config={"configurable": {"thread_id": run_id}})`, then
+call `ainvoke(None, config=same_config)` after the failure is resolved. A
+completed preparation checkpoint prevents generation retries from repeating
+document embedding or vector writes. The compiled graph tests use a frozen
+answer provider and embedding response with isolated SQLite, raw-file, and
+Chroma stores; they verify source references, state transitions, and resume.
+
 The SEC filing RAG boundary supports storage, explicit-document ingestion,
 retrieval, and fixed-evidence analytical generation. The parent Thesis graph
 and `ThesisDataPreparationGraph` stub remain
