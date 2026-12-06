@@ -43,6 +43,7 @@ from app.agents.asset_thesis.rag.splitter import (
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
+from app.agents.asset_thesis.valuation import ThesisValuationService, ValuationPolicy
 from app.core.config import get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
@@ -51,6 +52,9 @@ from app.llm.ollama_client import OllamaChatClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
 from app.llm.prompts.thesis_overview_prompt_builder import ThesisOverviewPromptBuilder
+from app.llm.prompts.thesis_valuation_prompt_builder import (
+    ThesisValuationPromptBuilder,
+)
 from app.llm.tokenization import (
     ChatTokenCounter,
     ChatTokenizerUnavailableError,
@@ -420,4 +424,42 @@ def get_thesis_section_retriever() -> SectionRetriever:
         get_filing_retrieval_service(),
         SqlFilingMetadataRepository(get_database()),
         top_k=get_settings().thesis_section_retrieval_top_k,
+    )
+
+
+@cache
+def get_thesis_valuation_policy() -> ValuationPolicy:
+    settings = get_settings()
+    return ValuationPolicy(
+        version=settings.thesis_dcf_policy_version,
+        discount_rate=settings.thesis_dcf_discount_rate,
+        terminal_growth_rate=settings.thesis_dcf_terminal_growth_rate,
+        sensitivity_rate_step=settings.thesis_dcf_sensitivity_rate_step,
+        sensitivity_growth_step=settings.thesis_dcf_sensitivity_growth_step,
+        growth_floor=settings.thesis_dcf_growth_floor,
+        growth_cap=settings.thesis_dcf_growth_cap,
+        fallback_tax_rate=settings.thesis_dcf_fallback_tax_rate,
+        scenario_deltas={
+            "revenue_growth": settings.thesis_dcf_scenario_growth_delta,
+            "operating_margin": settings.thesis_dcf_scenario_margin_delta,
+            "tax_rate": settings.thesis_dcf_scenario_tax_delta,
+            "depreciation_and_amortization_to_revenue": (
+                settings.thesis_dcf_scenario_ratio_delta
+            ),
+            "capital_expenditures_to_revenue": settings.thesis_dcf_scenario_ratio_delta,
+            "change_in_working_capital_to_revenue": (
+                settings.thesis_dcf_scenario_ratio_delta
+            ),
+        },
+    )
+
+
+@cache
+def get_thesis_valuation_service() -> ThesisValuationService:
+    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
+    return ThesisValuationService(
+        OllamaChatClient(),
+        ThesisValuationPromptBuilder(),
+        get_thesis_valuation_policy(),
+        generation=get_thesis_generation_policy(),
     )

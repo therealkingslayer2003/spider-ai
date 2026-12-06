@@ -562,3 +562,39 @@ def test_net_income_falls_back_to_profit_loss():
     )
     financials = _normalize(payload=payload)
     assert _value(financials.annual, "net_income", date(2025, 12, 31)) == 25.0
+
+
+def test_stale_share_counts_fall_back_to_recent_diluted_shares():
+    payload = _company_facts()
+    payload["facts"]["dei"]["EntityCommonStockSharesOutstanding"]["units"]["shares"] = [
+        _row(None, "2010-10-27", 122.0, "old", "2010-10-30", "10-Q")
+    ]
+    payload["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"] = {
+        "units": {
+            "shares": [
+                _row("2026-01-01", "2026-03-31", 884.0, Q26, "2026-05-01", "10-Q"),
+                _row("2025-01-01", "2025-12-31", 900.0, K26, "2026-02-01", "10-K"),
+            ]
+        }
+    }
+    shares = next(
+        item
+        for item in _normalize(payload=payload).balance_sheet
+        if item.metric == "shares_outstanding"
+    )
+    assert (shares.value, shares.period_end) == (884.0, date(2026, 3, 31))
+
+
+def test_share_classes_reported_in_one_filing_are_summed():
+    payload = _company_facts()
+    payload["facts"]["dei"]["EntityCommonStockSharesOutstanding"]["units"]["shares"] = [
+        _row(None, "2026-04-20", 40.0, Q26, "2026-05-01", "10-Q"),
+        _row(None, "2026-04-20", 9.0, Q26, "2026-05-01", "10-Q"),
+    ]
+    shares = next(
+        item
+        for item in _normalize(payload=payload).balance_sheet
+        if item.metric == "shares_outstanding"
+    )
+    assert shares.value == 49.0
+    assert len(shares.evidence_ids) == 2

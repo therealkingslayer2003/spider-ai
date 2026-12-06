@@ -26,7 +26,7 @@ from app.domain.schemas.asset_thesis import (
 from app.domain.schemas.thesis_data import PreparedFinancials
 from app.market_data.sec_edgar_provider import archive_base
 
-NORMALIZER_VERSION = "sec-company-facts-v2"
+NORMALIZER_VERSION = "sec-company-facts-v3"
 
 _ANNUAL_DAYS = range(350, 381)
 _QUARTER_DAYS = range(80, 101)
@@ -82,6 +82,10 @@ _SHARE_CONCEPTS = (
     ("dei", "EntityCommonStockSharesOutstanding"),
     ("us-gaap", "CommonStockSharesOutstanding"),
 )
+_DILUTED_SHARES = "WeightedAverageNumberOfDilutedSharesOutstanding"
+# A reported share count older than this (relative to as_of) is stale; MA, for
+# example, last tagged its cover-page count in 2010, before a 10-for-1 split.
+_SHARE_MAX_AGE = timedelta(days=400)
 
 
 @dataclass(frozen=True)
@@ -320,18 +324,40 @@ class _Builder:
         return self._input("total_debt", parts)
 
     def shares_outstanding(self, *, fallback_day: date) -> ThesisFinancialInput:
+        """Recent reported shares (summing share classes), else diluted average."""
         for taxonomy, concept in _SHARE_CONCEPTS:
             facts = [
                 fact
                 for fact in self.facts(taxonomy, concept, "shares")
-                if fact.start is None
+                if fact.start is None and fallback_day - fact.end <= _SHARE_MAX_AGE
             ]
             if facts:
                 latest_day = max(fact.end for fact in facts)
-                same_day = [fact for fact in facts if fact.end == latest_day]
-                return self._input("shares_outstanding", [_latest_filed(same_day)])
+                accession = _latest_filed(
+                    [fact for fact in facts if fact.end == latest_day]
+                ).accession
+                # Multi-class issuers report one count per class in a filing.
+                classes = {
+                    fact.value: fact
+                    for fact in facts
+                    if fact.end == latest_day and fact.accession == accession
+                }
+                return self._input("shares_outstanding", list(classes.values()))
+        diluted = [
+            fact
+            for fact in self.facts("us-gaap", _DILUTED_SHARES, "shares")
+            if fact.days in _QUARTER_DAYS and fallback_day - fact.end <= _SHARE_MAX_AGE
+        ]
+        if diluted:
+            latest_day = max(fact.end for fact in diluted)
+            return self._input(
+                "shares_outstanding",
+                [_latest_filed([f for f in diluted if f.end == latest_day])],
+            )
         return _missing(
-            "shares_outstanding", fallback_day, "No shares outstanding fact."
+            "shares_outstanding",
+            fallback_day,
+            "No recent shares outstanding or diluted share count fact.",
         )
 
     def _instant_fact(

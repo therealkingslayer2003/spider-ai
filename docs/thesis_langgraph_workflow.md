@@ -5,8 +5,8 @@ This is the **planned** execution design for the existing
 [`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract. The
 Thesis endpoint still returns 501.
 [`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) compiles
-the topology below, and `consistency_check` is implemented. Data preparation
-and the T1 overview are implemented; the catalyst and risk subgraphs are typed stubs, and the
+the topology below, and `consistency_check` is implemented. Data preparation,
+the T1 overview, and T2 valuation are implemented; the catalyst and risk subgraphs are typed stubs, and the
 valuation and synthesis nodes are unimplemented. See
 [Implementation gaps](#implementation-gaps).
 
@@ -48,7 +48,7 @@ the public `StockAssetThesis` response and from business persistence records.
 | `initialize_research` / parent | `AssetThesisRequest` | Asset identity, `research_id`, fixed `as_of`, optional Snapshot context |
 | `prepare_data` / `ThesisDataPreparation` | Identity, `as_of`, known artifact versions | Prepared-data references, coverage, data gaps, eligibility |
 | `asset_overview` (T1) / subgraph | Prepared data; optional Snapshot context | Asset Overview, exposure map, working hypothesis |
-| `valuation` (T2) / parent | Baseline, financials, quote, versioned policy | Chosen scenarios, Python DCF range, price-implied view, code-assigned label |
+| `valuation` (T2) / parent | Baseline, financials, quote, versioned policy | Chosen scenarios, Python DCF range, price-implied view, `valuation_conclusion` |
 | `current_catalysts` (T3) ∥ `thesis_risks_and_invalidation` (T4) | Same baseline and valuation result | Separate catalyst and risk fields |
 | `consistency_check` / parent (code only) | T3 and T4 results, evidence registry | Merged duplicates, validated citations, dropped-claim log |
 | `short_thesis_overview` (T5) | Checked findings, position readings, label | Plain-language thesis overview |
@@ -82,14 +82,12 @@ needs the previous stage's output.
   - Code finalizes: labels become stable evidence IDs, and each business line's **revenue share** is its scaled amount divided by the Company Facts total revenue for the same 12- or 3-month period. Without a matching total, or when the shares of one breakdown (category, region) and period sum past 100%, the shares are null with a reason.
   - A numeric guard (`numeric_check.py`) requires every percentage in a claim to match a code-computed figure or one printed in a supplied excerpt. Driver and history claims that fail are dropped and recorded in `dropped_claims`; the guard cannot catch a correct number attached to the wrong period.
   - Deferred: reusing a stored SQL Snapshot, and candidate catalysts (T3 owns catalysts in v1).
-- **`valuation` (T2)**: the LLM maps the hypothesis to the one or two inputs it affects most and chooses from supplied scenario IDs. Python then runs:
-  - the five-year FCFF DCF plus terminal value, with configured WACC and terminal growth;
-  - the enterprise value → equity value → per-share bridge;
-  - sensitivity;
-  - a price-implied (reverse DCF) growth view;
-  - multiples compared with the company's own history.
-
-  Code assigns the label from an explicit rule. Candidate catalysts that change an assumption are applied here, before the DCF runs.
+- **`valuation` (T2)**: implemented as `ThesisValuationService` (`app/agents/asset_thesis/valuation/`), called by the parent `valuation` node.
+  - **Base assumptions (code, `thesis-dcf-v1`):** revenue growth starts at the two-year CAGR (clamped to policy bounds) and fades linearly toward terminal growth; operating margin, D&A and capex ratios are three-year averages; tax is the average effective rate; the working-capital ratio is the average change in operating working capital over revenue (clamped). Fallbacks and clamps are recorded as limitations.
+  - **Scenarios (one LLM call):** for each assumption the working hypothesis affects (except the policy-owned discount rate and terminal growth), the model picks low, base or high from a table of supplied values, with a cited rationale. A rationale stating a percentage that neither code nor the table supports reverts that choice to base. No affected assumption, or an ineligible company, means no model call.
+  - **Python runs:** the five-year FCFF DCF plus terminal value with one configured WACC (9%) and terminal growth (2.5%); the enterprise value → equity → per-share bridge from the latest reported debt, cash and shares; a 3×3 sensitivity grid (rate ±1pp, growth ±0.5pp) whose minimum and maximum form the **model range**; a reverse DCF solving the constant five-year growth the price implies; and P/E, EV/EBIT and EV/revenue against their own monthly history.
+  - **Label (code):** price below the range → undervalued, within → fairly valued, above → overvalued; no price or range → uncertain; ineligible → not applicable. It is stored as `valuation_conclusion` for T5 to copy.
+  - Candidate catalysts are not applied before the DCF in v1.
 - **`current_catalysts` (T3) and `thesis_risks_and_invalidation` (T4)** run as an all-branch fan-out from `valuation`. Both read the same SEC corpus and the same baseline, and neither needs the other's output. Their retrieval focus differs:
   - T3: recent 8-Ks and exhibits, the latest 10-Q MD&A, guidance, and the scheduled earnings date.
   - T4: current Risk Factors, MD&A headwinds, customer concentration, and segment weakness.

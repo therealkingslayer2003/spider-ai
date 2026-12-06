@@ -372,6 +372,17 @@ class HistoricalMultiple(BaseModel):
         return self
 
 
+ScenarioId = Literal["low", "base", "high"]
+
+
+class ScenarioChoice(BaseModel):
+    """The scenario chosen for one assumption the working hypothesis affects."""
+
+    assumption: ValuationAssumptionId
+    scenario: ScenarioId
+    rationale: ThesisClaim
+
+
 class ThesisValuation(BaseModel):
     method: Literal["two_stage_fcff_dcf"] = "two_stage_fcff_dcf"
     currency: Literal["USD"] = "USD"
@@ -385,6 +396,10 @@ class ThesisValuation(BaseModel):
     )
     assumptions: DcfAssumptionBasis | None
     assumptions_unavailable_reason: Text | None = None
+    scenario_choices: list[ScenarioChoice] = Field(
+        default_factory=list,
+        description="Policy scenarios applied to the base assumptions; empty = base.",
+    )
     reference_price: ThesisReferencePrice
     calculated_results: DcfResults
     sensitivity: list[DcfSensitivityPoint]
@@ -421,6 +436,7 @@ class ThesisValuation(BaseModel):
             )
         if self.applicability == "not_applicable" and (
             self.assumptions is not None
+            or self.scenario_choices
             or self.price_implied_view is not None
             or self.calculated_results.intrinsic_value_per_share.value is not None
         ):

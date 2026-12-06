@@ -79,6 +79,9 @@ class ThesisState(TypedDict, total=False):
     evidence: Annotated[list[ThesisEvidence], merge_evidence]
     asset_overview: ThesisAssetOverview
     valuation: ThesisValuation
+    valuation_conclusion: Literal[
+        "undervalued", "fairly_valued", "overvalued", "uncertain", "not_applicable"
+    ]
     current_position: ThesisCurrentPosition
     current_catalysts: list[ThesisCatalyst]
     thesis_risks_and_invalidation: ThesisRisksAndInvalidation

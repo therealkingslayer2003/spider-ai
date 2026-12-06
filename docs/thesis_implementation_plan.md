@@ -12,7 +12,7 @@ When all phases are done, the endpoint returns a validated `StockAssetThesis`.
 
 Each phase is one reviewable commit with its own tests. This is the approved plan (2026-11-29); [the workflow design](thesis_langgraph_workflow.md) remains the source for stage semantics.
 
-**Status:** Phases 0–2 are implemented and tested; Phases 3–5 are planned.
+**Status:** Phases 0–3 are implemented and tested; Phases 4–5 are planned.
 
 Implementation notes for Phases 0–1 (where the code differs from the text below):
 - `SecFilingContextBuilder.build(..., task=...)` is unchanged; the new `pack(..., prompt=...)` takes any `PackablePrompt`.
@@ -134,6 +134,8 @@ Implementation notes: retrieval is the shared `SectionRetriever` (interleaving b
 - **Deferred:** reusing a stored Snapshot from SQL, and the "candidate catalysts" output. T3 owns catalysts in v1; I'll update the doc to match.
 
 ## Phase 3: Valuation node (T2) and calculations
+
+Implementation notes: WACC is one configured value (9%) with terminal growth 2.5%, as chosen on 2026-12-02. `ThesisValuation.scenario_choices` records each chosen scenario and its rationale; the parent state gains `valuation_conclusion`. Live MA verification found MA's cover-page share count last tagged in 2010 (pre-split), so the Company Facts normalizer (v3) now rejects share counts older than about a year, sums share classes from one filing, and falls back to the latest diluted weighted-average count. The bridge uses the latest *reported* debt, cash and shares. `tests/rag/thesis_valuation_cli.py` runs data prep, T1 and T2 live. MA on 2026-12-02: value $461/share (range $375–$597) vs $672 price → overvalued; the price implies 21.1% growth vs 14.3% historical; P/E 39.3 vs a 37.5 own-history median.
 
 - `app/agents/asset_thesis/valuation/` holds pure functions with exhaustive unit tests:
   - base assumptions from history (versioned policy);

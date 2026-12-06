@@ -89,7 +89,8 @@ such a valuation reports no assumptions, price-implied view or per-share value.
 
 The Asset Overview carries an exposure map (business lines with sourced revenue
 shares and periods) and one working hypothesis linked to DCF input IDs
-(`ValuationAssumptionId`). Valuation adds a price-implied (reverse DCF) view and
+(`ValuationAssumptionId`). Valuation records the scenario chosen for each
+affected assumption (`scenario_choices`, with rationale), a price-implied (reverse DCF) view and
 multiples compared with the company's own history. Catalysts and risks each carry
 an exposure assessment; any materiality judgment other than `undetermined`
 requires evidence, because missing disclosure is not zero exposure. Catalysts

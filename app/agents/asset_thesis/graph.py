@@ -23,6 +23,7 @@ from app.agents.asset_thesis.subgraphs import (
     UnconfiguredAssetOverviewGraph,
     UnconfiguredDataPreparationGraph,
 )
+from app.agents.asset_thesis.valuation import ThesisValuationService
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
 from app.domain.schemas.asset_thesis import (
     ThesisAssetOverview,
@@ -47,11 +48,13 @@ class AssetThesisGraph:
         | None = None,
         catalysts: ThesisCatalystsGraph | None = None,
         risks: ThesisRisksGraph | None = None,
+        valuation: ThesisValuationService | None = None,
     ) -> None:
         self._data_preparation = data_preparation or UnconfiguredDataPreparationGraph()
         self._asset_overview = asset_overview or UnconfiguredAssetOverviewGraph()
         self._catalysts = catalysts or ThesisCatalystsGraph()
         self._risks = risks or ThesisRisksGraph()
+        self._valuation = valuation
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -139,9 +142,18 @@ class AssetThesisGraph:
         }
 
     async def valuation(self, state: ThesisState) -> ThesisState:
-        raise AssetThesisNotImplementedError(
-            "Asset thesis research is not implemented yet."
+        if self._valuation is None:
+            raise AssetThesisNotImplementedError(
+                "Asset thesis research is not implemented yet."
+            )
+        outcome = await self._valuation.value(
+            state["prepared_data"], state["asset_overview"]
         )
+        return {
+            "valuation": outcome.valuation,
+            "valuation_conclusion": outcome.conclusion,
+            "dropped_claims": outcome.notes,
+        }
 
     async def run_current_catalysts(self, state: ThesisState) -> ThesisState:
         child_input: ThesisCatalystsState = _analysis_input(state)
