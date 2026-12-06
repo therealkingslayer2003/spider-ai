@@ -4,6 +4,30 @@
 
 Spider-AI is a local-first asset market research copilot. Snapshot explains business structure, peers, drivers, and risks; Thesis adds valuation, catalysts, and invalidation. Users provide asset name/type; research assumptions belong to the workflow.
 
+Current status:
+
+- **Asset Snapshot**: implemented for `stock` only; other asset types must raise the explicit unsupported-type error.
+- **Chat**: `ChatService` calls the LLM directly, no graph.
+- **Thesis**: `POST /api/v1/asset/thesis` intentionally returns 501; `AssetThesisGraph` is compiled. `ThesisDataPreparationGraph` (`app/agents/asset_thesis/data_preparation/`) the T1 `ThesisAssetOverviewGraph` (`app/agents/asset_thesis/overview/`), and T2 `ThesisValuationService` (`app/agents/asset_thesis/valuation/`) work and are tested but run only from the `tests/rag/thesis_*_cli.py` dev CLIs until endpoint wiring; the other analysis stages are stubs. Build order: `docs/thesis_implementation_plan.md`.
+- **Thesis SEC-filing RAG** (`app/agents/asset_thesis/rag/`): storage, explicit-document ingestion, retrieval, context packing, generation, and the isolated `SecFilingRagGraph` work and are tested, but are not wired into routes or the analysis subgraphs. `SecFilingCorpusSelector` selects a run's filings and indexes them through `ingest_documents`.
+
+## Commands
+
+Python ≥3.12 via `uv`. Copy `.env.example` to `.env`; model calls need local Ollama.
+
+```bash
+uv sync                                  # add --group eval for Thesis RAG evals
+uv run uvicorn app.main:app --reload     # http://localhost:8000/docs
+make lint | make lint-fix | make format | make format-check
+make test                                # uv run pytest
+uv run pytest tests/test_nodes.py::test_name -vv
+RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py -m live_llm -vv
+```
+
+- Ruff: line length 88, rules `E,F,I,UP`; pre-commit runs ruff and ruff-format. pytest uses `asyncio_mode = "auto"`, and `tests/conftest.py` uses a temp SQLite DB with LangSmith disabled.
+- Some `tests/rag/*_cli.py` files are also developer CLIs (`python -m tests.rag.<name> --fixture MA ...`); see `docs/thesis_rag_skeleton.md`.
+- Evals are never run by pytest and need judge models in `.env`: `python -m evals.asset_snapshot.run [--validate-only|--deterministic-only|--case ID]`, `python -m evals.thesis_rag.prepare`, then `python -m evals.thesis_rag.run_all --all [--mode retrieval|end_to_end]`. Only `approved` cases run by default.
+
 ## Architecture
 
 Use vertical feature packages with shared infrastructure. HTTP endpoints call services, services invoke graph runners, and runners expose typed results. Graph routers have subgraphs; their nodes coordinate capability tools and LLM generation. The service then persists validated output and evidence. Chat calls the LLM through its service directly.
@@ -15,18 +39,22 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 | `app/services/` | Application use cases and persistence transaction orchestration. |
 | `app/agents/<feature>/` | Runner, graphs, state, nodes, and feature helpers. Snapshot separates `router/` from `stock/`. |
 | `app/agents/asset_snapshot/tools/` | Capability interfaces for nodes; provider fallback, enrichment, and normalized-result caching. |
+| `app/agents/asset_thesis/rag/` | Filing RAG ports (`capabilities.py`), independent services, storage adapters, retrieval, and the isolated graph. |
 | `app/market_data/` | Provider protocols, vendor I/O, and normalization into domain contexts. |
 | `app/domain/schemas/` | Pydantic requests, responses, evidence, and normalized context contracts. |
 | `app/llm/`, `app/llm/prompts/` | Model-client abstraction/adapters; prompt templates, builders, and projections. |
 | `app/infrastructure/db/` | Async SQLAlchemy/SQLite, ORM models, focused DAOs, and numbered SQL migrations. |
 | `app/core/` | Settings, logging, and shared exceptions. |
+| `evals/` | Local eval harnesses; they import `app`, and production code never imports `evals` or branches on evaluation mode. |
 
 - Follow existing naming and constructor injection. Nodes depend on capabilities; vendor selection belongs in tools/providers. Avoid vendor clients or SQL in endpoints and graph nodes.
 - Keep graph wiring separate from node behavior. Keep router state minimal and feature-specific context inside subgraphs.
-- Reuse `BaseChatModelClient` and prompt builders. Structured generation returns Pydantic objects; avoid unnecessary JSON round-trips.
-- Preserve shared tool lifetimes and tool-owned caches; do not add duplicate provider caches. Keep blocking vendor calls off the async event loop.
-- Put runtime tuning (including RAG splitter and embedding limits) in `app/core/config.py` and `.env.example`, then inject it at composition roots. Avoid hidden tuning defaults in feature constructors or CLIs; validate related limits and version processing changes.
-- Put config values of llm/embedding/tokenizer/integration services into .env under it's own category divided by comments, never hardcode config values in specific code places
+- Reuse `BaseChatModelClient` and prompt builders. Structured generation returns Pydantic objects; avoid unnecessary JSON round-trips. Snapshot uses one `with_structured_output` call with no retry/repair loop.
+- Preserve shared tool lifetimes and tool-owned caches; do not add duplicate provider caches. Tool caches outlive requests only because `dependencies.py` builds tools as `@cache` singletons. Keep blocking vendor, Chroma, and filesystem calls off the async event loop.
+- Thesis RAG storage is split: raw SEC bytes on disk, metadata and chunk text in SQLite, vectors in Chroma per corpus/index version. Writes are idempotent; a corpus is ready only after its full vector set is verified.
+- Put runtime tuning (including RAG splitter, embedding, retrieval, and token limits) in `app/core/config.py` and `.env.example`, then inject it at composition roots. Avoid hidden tuning defaults in feature constructors or CLIs; validate related limits and bump versions (index, parser, splitter, ranking) when processing changes.
+- Put config values of LLM/embedding/tokenizer/integration services in `.env` under their own comment-separated category; never hardcode them in code.
+- Migrations run on startup; add a new numbered SQL file rather than editing an applied one.
 
 ## Contracts and evidence
 
@@ -35,7 +63,7 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 
 ## Working rules
 
-Read `docs/architecture.md` for boundaries, `docs/product definition.md` for product intent, and relevant feature docs such as `docs/thesis_mode_v1.md` or `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
+Read `docs/architecture.md` for boundaries and `docs/product definition.md` for product intent. Feature docs: `docs/peer_landscape.md`, `docs/thesis_mode_v1.md`, `docs/thesis_langgraph_workflow.md` (planned Thesis graph), `docs/thesis_implementation_plan.md` (phased Thesis build plan), `docs/thesis_rag_skeleton.md` (RAG implementation and CLIs), `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
 
 Complete the requested scope; reuse existing paths before introducing abstractions. Update affected docs/contracts and report changes, checks actually run, and remaining gaps. Keep this file focused on repository-wide rules; detailed feature plans belong in their own documents.
 After an implementation finished provide a clear design overview to a user so it's easy to understand what was done and why.
