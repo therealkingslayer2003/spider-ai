@@ -53,4 +53,5 @@ class AssetSnapshotGraphRunner:
         return AssetSnapshotRunResult(
             snapshot=validated_output,
             evidence=evidence,
+            research_artifact_id=final_state.get("research_artifact_id"),
         )

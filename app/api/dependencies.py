@@ -175,8 +175,14 @@ def get_asset_snapshot_router_graph(
     stock_snapshot_subgraph: StockSnapshotSubgraph = Depends(
         get_stock_snapshot_subgraph
     ),
+    persistence_service: SnapshotArtifactPersistenceService = Depends(
+        get_snapshot_artifact_persistence_service
+    ),
 ) -> AssetSnapshotRouterGraph:
-    return AssetSnapshotRouterGraph(stock_snapshot_subgraph=stock_snapshot_subgraph)
+    return AssetSnapshotRouterGraph(
+        stock_snapshot_subgraph=stock_snapshot_subgraph,
+        persistence=persistence_service,
+    )
 
 
 def get_graph_runner(
@@ -193,14 +199,8 @@ def get_chat_service(
 
 def get_asset_snapshot_service(
     graph_runner: AssetSnapshotGraphRunner = Depends(get_graph_runner),
-    persistence_service: SnapshotArtifactPersistenceService = Depends(
-        get_snapshot_artifact_persistence_service
-    ),
 ) -> AssetSnapshotService:
-    return AssetSnapshotService(
-        graph_runner=graph_runner,
-        persistence_service=persistence_service,
-    )
+    return AssetSnapshotService(graph_runner=graph_runner)
 
 
 @cache
@@ -212,6 +212,7 @@ def get_asset_thesis_graph() -> AssetThesisGraph:
         risks=get_thesis_risks_graph(),
         valuation=get_thesis_valuation_service(),
         synthesis=get_thesis_synthesis_service(),
+        persistence=get_thesis_artifact_persistence_service(),
     )
 
 
@@ -366,13 +367,8 @@ def get_asset_thesis_graph_runner(
 
 def get_asset_thesis_service(
     graph_runner: AssetThesisGraphRunner = Depends(get_asset_thesis_graph_runner),
-    persistence_service: ThesisArtifactPersistenceService = Depends(
-        get_thesis_artifact_persistence_service
-    ),
 ) -> AssetThesisService:
-    return AssetThesisService(
-        graph_runner=graph_runner, persistence_service=persistence_service
-    )
+    return AssetThesisService(graph_runner=graph_runner)
 
 
 @cache

@@ -35,8 +35,9 @@ This skeleton supplies no financial defaults or configuration.
 The asynchronous service now delegates to an injected `AssetThesisGraphRunner`,
 matching Snapshot's service/runner dependency chain. `AssetThesisGraph` now
 compiles the parent topology, including the deterministic `consistency_check`.
-The composition root injects every stage, and the service persists each
-validated thesis. `AssetThesisNotImplementedError` now only signals a graph built
+The composition root injects every stage and the artifact writer; the graph's
+`persist_thesis` node saves each validated thesis, and the service refuses a
+result that was not saved. `AssetThesisNotImplementedError` now only signals a graph built
 without its stages, as in unit tests.
 Importing and registering the endpoint do not construct external clients; they
 are built on the first request. Existing application startup still initializes the shared

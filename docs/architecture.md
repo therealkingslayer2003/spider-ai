@@ -78,11 +78,15 @@ API endpoint
   -> Company*Tool classes
   -> market_data providers
 
-Validated result
-  -> SnapshotArtifactPersistenceService
+Validated result (router graph's final `persist_snapshot` node)
+  -> SnapshotArtifactPersistenceService (injected writer)
   -> focused DAOs
   -> SQLite
 ```
+
+The service checks that the runner's result carries a saved
+`research_artifact_id` and turns a missing one into a `ServiceError`. A router
+built without a writer (evals, unit tests) skips the persist node.
 
 The router chooses the asset-domain workflow. Stock-specific prompts, nodes,
 fallback behavior, and tool calls stay inside the stock subgraph. Vendor API

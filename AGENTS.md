@@ -8,7 +8,7 @@ Current status:
 
 - **Asset Snapshot**: implemented for `stock` only; other asset types must raise the explicit unsupported-type error.
 - **Chat**: `ChatService` calls the LLM directly, no graph.
-- **Thesis**: `POST /api/v1/asset/thesis` runs the full `AssetThesisGraph` (stock only) and returns a validated `StockAssetThesis`; a run takes minutes on local Ollama. Stages: data preparation (`app/agents/asset_thesis/data_preparation/`), T1 overview (`overview/`), T2 valuation (`valuation/`), T3 catalysts ∥ T4 risks (`catalysts/`, `risks/`), the code consistency check, code position metrics (`position.py`), T5 synthesis (`synthesis/`), and T6 assembly (`assembly.py`). `AssetThesisService` saves each validated thesis (`thesis_research_artifact`, migration 005). No checkpointer yet. Build order and notes: `docs/thesis_implementation_plan.md`.
+- **Thesis**: `POST /api/v1/asset/thesis` runs the full `AssetThesisGraph` (stock only) and returns a validated `StockAssetThesis`; a run takes minutes on local Ollama. Stages: data preparation (`app/agents/asset_thesis/data_preparation/`), T1 overview (`overview/`), T2 valuation (`valuation/`), T3 catalysts ∥ T4 risks (`catalysts/`, `risks/`), the code consistency check, code position metrics (`position.py`), T5 synthesis (`synthesis/`), and T6 assembly (`assembly.py`). The graph's `persist_thesis` node saves each validated thesis (`thesis_research_artifact`, migration 005). No checkpointer yet. Build order and notes: `docs/thesis_implementation_plan.md`.
 - **Thesis SEC-filing RAG** (`app/agents/asset_thesis/rag/`): storage, explicit-document ingestion, retrieval, context packing, generation, and the isolated `SecFilingRagGraph` work and are tested, but are not wired into routes or the analysis subgraphs. `SecFilingCorpusSelector` selects a run's filings and indexes them through `ingest_documents`.
 
 ## Commands
@@ -30,7 +30,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 
 ## Architecture
 
-Use vertical feature packages with shared infrastructure. HTTP endpoints call services, services invoke graph runners, and runners expose typed results. Graph routers have subgraphs; their nodes coordinate capability tools and LLM generation. The service then persists validated output and evidence. Chat calls the LLM through its service directly.
+Use vertical feature packages with shared infrastructure. HTTP endpoints call services, services invoke graph runners, and runners expose typed results. Graph routers have subgraphs; their nodes coordinate capability tools and LLM generation. The graph's final node saves the validated output and evidence through an injected writer (`persist_snapshot`, `persist_thesis`); the service runs the graph, refuses a result without a saved artifact ID, and owns user-facing errors. Chat calls the LLM through its service directly.
 
 | Location | Responsibility |
 | --- | --- |

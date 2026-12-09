@@ -1,6 +1,8 @@
 """Parent Thesis workflow topology and explicit child-state boundaries."""
 
+import logging
 from datetime import UTC, datetime
+from typing import Protocol
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
@@ -31,6 +33,7 @@ from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.valuation import ThesisValuationService
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
 from app.domain.schemas.asset_thesis import (
+    StockAssetThesis,
     ThesisAssetOverview,
     ThesisCatalyst,
     ThesisEvidence,
@@ -38,11 +41,30 @@ from app.domain.schemas.asset_thesis import (
 )
 
 _EVIDENCE_LIST = TypeAdapter(list[ThesisEvidence])
+logger = logging.getLogger(__name__)
+
+
+class ThesisArtifactWriter(Protocol):
+    """Saves one validated thesis with its run metadata; returns the artifact ID."""
+
+    async def persist(
+        self,
+        thesis: StockAssetThesis,
+        *,
+        research_id: str,
+        as_of: datetime,
+        corpus_id: str | None,
+        dropped_claims: list[str],
+    ) -> int: ...
 
 
 class AssetThesisGraph:
     """Overview → valuation → [catalysts ∥ risks] → code check → position →
-    synthesis → assembly. Persistence belongs to the service, not the graph."""
+    synthesis → assembly → persist.
+
+    Without a writer (unit tests) the persist step is skipped and the result
+    carries no artifact ID; the service refuses such a result.
+    """
 
     def __init__(
         self,
@@ -56,6 +78,7 @@ class AssetThesisGraph:
         risks: ThesisRisksGraph | UnconfiguredRisksGraph | None = None,
         valuation: ThesisValuationService | None = None,
         synthesis: ThesisSynthesisService | None = None,
+        persistence: ThesisArtifactWriter | None = None,
     ) -> None:
         self._data_preparation = data_preparation or UnconfiguredDataPreparationGraph()
         self._asset_overview = asset_overview or UnconfiguredAssetOverviewGraph()
@@ -63,6 +86,7 @@ class AssetThesisGraph:
         self._risks = risks or UnconfiguredRisksGraph()
         self._valuation = valuation
         self._synthesis = synthesis
+        self._persistence = persistence
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -79,6 +103,7 @@ class AssetThesisGraph:
         graph.add_node("current_position", self.current_position)
         graph.add_node("short_thesis_overview", self.short_thesis_overview)
         graph.add_node("assemble_and_validate", self.assemble_and_validate)
+        graph.add_node("persist_thesis", self.persist_thesis)
 
         graph.add_edge(START, "initialize_research")
         graph.add_edge("initialize_research", "prepare_data")
@@ -93,7 +118,8 @@ class AssetThesisGraph:
         graph.add_edge("consistency_check", "current_position")
         graph.add_edge("current_position", "short_thesis_overview")
         graph.add_edge("short_thesis_overview", "assemble_and_validate")
-        graph.add_edge("assemble_and_validate", END)
+        graph.add_edge("assemble_and_validate", "persist_thesis")
+        graph.add_edge("persist_thesis", END)
         return graph.compile()
 
     async def ainvoke(self, state: ThesisState) -> ThesisState:
@@ -248,6 +274,30 @@ class AssetThesisGraph:
             evidence=state.get("evidence", []),
         )
         return {"final_response": thesis}
+
+    async def persist_thesis(self, state: ThesisState) -> ThesisState:
+        thesis = state.get("final_response")
+        if self._persistence is None or thesis is None:
+            return {"research_artifact_id": None}
+        corpus = state["prepared_data"].filings_index
+        try:
+            artifact_id = await self._persistence.persist(
+                thesis,
+                research_id=state["research_id"],
+                as_of=state["as_of"],
+                corpus_id=corpus.corpus_id if corpus is not None else None,
+                dropped_claims=list(state.get("dropped_claims", [])),
+            )
+        except Exception as exc:
+            logger.exception(
+                "asset_thesis.persistence_failed asset=%s research_id=%s",
+                state["asset"],
+                state["research_id"],
+            )
+            raise ServiceError(
+                "Asset thesis persistence failed. Please try again."
+            ) from exc
+        return {"research_artifact_id": artifact_id}
 
 
 def _analysis_input(state: ThesisState) -> ThesisCatalystsState:

@@ -18,3 +18,4 @@ class AssetSnapshotEvidence(BaseModel):
 class AssetSnapshotRunResult(BaseModel):
     snapshot: StockAssetSnapshot
     evidence: AssetSnapshotEvidence
+    research_artifact_id: int | None = None

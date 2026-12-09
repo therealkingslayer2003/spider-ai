@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.agents.asset_snapshot.router.graph import AssetSnapshotRouterGraph
 from app.agents.asset_snapshot.runner import AssetSnapshotGraphRunner
 from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_profile_context import AssetProfileContext
@@ -14,7 +15,6 @@ from app.domain.schemas.asset_snapshot import (
 )
 from app.domain.schemas.asset_snapshot_evidence import (
     AssetSnapshotEvidence,
-    AssetSnapshotRunResult,
 )
 from app.domain.schemas.company_peer_context import CompanyPeer, CompanyPeersContext
 from app.infrastructure.db.dao import SnapshotResearchArtifactDao
@@ -30,6 +30,21 @@ from evals.asset_snapshot.graders import PeerCoverageGrader
 from tests.test_asset_snapshot_context_tools import make_profile
 from tests.test_database import make_evidence, make_snapshot, table_counts
 from tests.test_evals_execution import FakeGenerationClient
+
+
+def _stock_subgraph(snapshot, evidence=None) -> AsyncMock:
+    """A stock subgraph stand-in whose final state yields this evidence."""
+    subgraph = AsyncMock()
+    subgraph.ainvoke.return_value = {
+        "validated_output": snapshot,
+        "asset_profile_context": evidence and evidence.asset_profile_context,
+        "company_peers_context": evidence and evidence.company_peers_context,
+        "company_fundamentals_context": evidence
+        and evidence.company_fundamentals_context,
+        "data_scope": evidence.data_scope if evidence else snapshot.data_scope,
+        "errors": [],
+    }
+    return subgraph
 
 
 @pytest.fixture
@@ -61,9 +76,12 @@ async def test_missing_peer_tickers_restored_through_graph_service_and_database(
     ]
     client = FakeGenerationClient("AAPL", "profile_with_peers", generated_peers)
     execution = build_frozen_execution(case, client)
-    service = AssetSnapshotService(
-        execution.runner, SnapshotArtifactPersistenceService(database)
+    frozen_router = execution.runner._router_graph
+    router = AssetSnapshotRouterGraph(
+        frozen_router._stock_snapshot_subgraph,
+        persistence=SnapshotArtifactPersistenceService(database),
     )
+    service = AssetSnapshotService(AssetSnapshotGraphRunner(router))
 
     result = await service.get_snapshot(case.request)
 
@@ -131,21 +149,17 @@ async def test_successful_asset_snapshot_is_persisted_after_validation(
     assert "Designs processors." in prompt
     assert "Provides support." in prompt
     assert "Full canonical evidence" not in prompt
-    runner = AsyncMock(spec=AssetSnapshotGraphRunner)
-    runner.run_result.return_value = AssetSnapshotRunResult(
-        snapshot=snapshot,
-        evidence=evidence,
-    )
     persistence = SnapshotArtifactPersistenceService(
         database,
         model="llama3.1:8b",
         prompt_version="stock_snapshot_v1",
     )
-    service = AssetSnapshotService(runner, persistence)
+    router = AssetSnapshotRouterGraph(_stock_subgraph(snapshot, evidence), persistence)
 
-    result = await service.get_snapshot(
+    run = await AssetSnapshotGraphRunner(router).run_result(
         AssetSnapshotRequest(asset="NVDA", asset_type=AssetType.STOCK)
     )
+    result = run.snapshot
 
     async with database.session_factory() as session:
         stored = await SnapshotResearchArtifactDao(session).get_latest_for_asset(
@@ -155,6 +169,7 @@ async def test_successful_asset_snapshot_is_persisted_after_validation(
 
     assert result == snapshot
     assert stored is not None
+    assert stored.research_artifact_id == run.research_artifact_id
     assert stored.snapshot == snapshot
     assert stored.evidence == evidence
     assert stored.evidence.model_dump_json() == original_evidence
@@ -164,12 +179,12 @@ async def test_successful_asset_snapshot_is_persisted_after_validation(
 
 @pytest.mark.asyncio
 async def test_failed_generation_is_not_persisted(database: Database) -> None:
-    runner = AsyncMock(spec=AssetSnapshotGraphRunner)
-    runner.run_result.side_effect = ServiceError("generation failed")
-    service = AssetSnapshotService(
-        runner,
-        SnapshotArtifactPersistenceService(database),
+    subgraph = AsyncMock()
+    subgraph.ainvoke.return_value = {"errors": ["generation failed"]}
+    router = AssetSnapshotRouterGraph(
+        subgraph, SnapshotArtifactPersistenceService(database)
     )
+    service = AssetSnapshotService(AssetSnapshotGraphRunner(router))
 
     with pytest.raises(ServiceError, match="generation failed"):
         await service.get_snapshot(
@@ -187,16 +202,10 @@ async def test_failed_generation_is_not_persisted(database: Database) -> None:
 
 @pytest.mark.asyncio
 async def test_persistence_failure_becomes_controlled_service_error() -> None:
-    snapshot = make_snapshot()
-    evidence = make_evidence()
-    runner = AsyncMock(spec=AssetSnapshotGraphRunner)
-    runner.run_result.return_value = AssetSnapshotRunResult(
-        snapshot=snapshot,
-        evidence=evidence,
-    )
     persistence = AsyncMock(spec=SnapshotArtifactPersistenceService)
     persistence.persist.side_effect = RuntimeError("database unavailable")
-    service = AssetSnapshotService(runner, persistence)
+    router = AssetSnapshotRouterGraph(_stock_subgraph(make_snapshot()), persistence)
+    service = AssetSnapshotService(AssetSnapshotGraphRunner(router))
 
     with pytest.raises(ServiceError, match="persistence failed"):
         await service.get_snapshot(

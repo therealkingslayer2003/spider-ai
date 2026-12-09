@@ -20,7 +20,7 @@ from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.risks import ThesisRisksGraph
-from app.agents.asset_thesis.runner import AssetThesisGraphRunner
+from app.agents.asset_thesis.runner import AssetThesisGraphRunner, AssetThesisRunResult
 from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.valuation import ThesisValuationService
@@ -485,15 +485,14 @@ def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
         "get_thesis_valuation_service": AsyncMock(spec=ThesisValuationService),
         "get_thesis_synthesis_service": AsyncMock(spec=ThesisSynthesisService),
     }
+    persistence = dependencies.get_thesis_artifact_persistence_service.__wrapped__()
+    stages["get_thesis_artifact_persistence_service"] = persistence
     for name, stage in stages.items():
         monkeypatch.setattr(dependencies, name, lambda stage=stage: stage)
 
     graph = dependencies.get_asset_thesis_graph.__wrapped__()
     runner = get_asset_thesis_graph_runner(thesis_graph=graph)
-    persistence = dependencies.get_thesis_artifact_persistence_service.__wrapped__()
-    service = get_asset_thesis_service(
-        graph_runner=runner, persistence_service=persistence
-    )
+    service = get_asset_thesis_service(graph_runner=runner)
 
     assert graph._data_preparation is stages["get_thesis_data_preparation_graph"]
     assert graph._asset_overview is stages["get_thesis_overview_graph"]
@@ -503,7 +502,7 @@ def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
     assert graph._synthesis is stages["get_thesis_synthesis_service"]
     assert runner._thesis_graph is graph
     assert service.graph_runner is runner
-    assert service._persistence_service is persistence
+    assert graph._persistence is persistence
     assert set(persistence._prompt_versions) == {
         "overview",
         "valuation",
@@ -561,19 +560,34 @@ async def test_thesis_service_delegates_request_to_runner(thesis_payload):
     request = AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
     thesis = StockAssetThesis.model_validate(thesis_payload)
     runner = AsyncMock(spec=AssetThesisGraphRunner)
-    runner.run.return_value = thesis
+    runner.run_result.return_value = AssetThesisRunResult(
+        thesis=thesis,
+        research_id="research-1",
+        as_of=datetime(2026, 9, 27, 12, tzinfo=UTC),
+        corpus_id=None,
+        research_artifact_id=3,
+    )
     service = AssetThesisService(graph_runner=runner)
 
     result = await service.get_thesis(request)
 
-    runner.run.assert_awaited_once_with(request)
+    runner.run_result.assert_awaited_once_with(request)
     assert result is thesis
+
+    runner.run_result.return_value = AssetThesisRunResult(
+        thesis=thesis,
+        research_id="research-1",
+        as_of=datetime(2026, 9, 27, 12, tzinfo=UTC),
+        corpus_id=None,
+    )
+    with pytest.raises(ServiceError, match="persistence failed"):
+        await service.get_thesis(request)
 
 
 @pytest.mark.asyncio
 async def test_thesis_service_propagates_runner_failure():
     runner = AsyncMock(spec=AssetThesisGraphRunner)
-    runner.run.side_effect = ServiceError("Research failed.")
+    runner.run_result.side_effect = ServiceError("Research failed.")
     service = AssetThesisService(graph_runner=runner)
 
     with pytest.raises(ServiceError, match="Research failed"):

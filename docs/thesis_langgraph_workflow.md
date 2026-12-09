@@ -5,7 +5,7 @@ This is the execution design behind
 [`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract.
 [`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) runs
 the topology below end to end, and the endpoint returns the validated thesis.
-The service, not the graph, persists it. Checkpointing is not implemented yet;
+Its final node persists it. Checkpointing is not implemented yet;
 see [Implementation gaps](#implementation-gaps).
 
 The audience is retail investors who want to understand what they are investing
@@ -52,7 +52,7 @@ the public `StockAssetThesis` response and from business persistence records.
 | `current_position` / parent (code only) | Prepared data, valuation | Position metrics for four readings |
 | `short_thesis_overview` (T5) | Checked findings, position metrics, label | Thesis overview and the four reading summaries |
 | `assemble_and_validate` (T6) | All results and evidence IDs | Validated `StockAssetThesis` |
-| `AssetThesisService` (after the graph) | Validated thesis and run metadata | Saved `thesis_research_artifact` row |
+| `persist_thesis` / parent (code only) | Validated thesis and run metadata | Saved `thesis_research_artifact` row and its ID |
 
 Complex subgraphs own internal state. They receive explicit parent inputs and
 return selected updates through wrapper nodes. Simple nodes read and update
@@ -68,7 +68,7 @@ flowchart LR
     valuation --> thesis_risks_and_invalidation
     current_catalysts --> consistency_check
     thesis_risks_and_invalidation --> consistency_check
-    consistency_check --> current_position --> short_thesis_overview --> assemble_and_validate --> END
+    consistency_check --> current_position --> short_thesis_overview --> assemble_and_validate --> persist_thesis --> END
 ```
 
 The order follows the reasoning chain: observation → economic mechanism → scale
@@ -105,7 +105,7 @@ needs the previous stage's output.
 - **`current_position`** (code, `position.py`) computes the metrics behind the four readings: business health (latest fiscal year growth, operating and free-cash-flow margins, net debt and net debt ÷ operating income; dilution is reported as unavailable), valuation (price, model range, base value, price-implied vs historical growth), recent changes (latest quarter vs the same quarter a year earlier), and price context (52-week closing range, drawdown, trailing dividends and yield).
 - **`short_thesis_overview` (T5)** (`synthesis/`) is one structured call that writes the thesis overview, the valuation rationale, up to four limitations, and one summary per reading, from the checked findings and the labeled position figures. The label is copied from code. A claim with an unsupported percentage or a different valuation label is replaced by a code-written sentence, or dropped if optional, and logged in `dropped_claims`.
 - **`assemble_and_validate` (T6)** builds Sources / Evidence deterministically from the cited IDs and validates the full response; a failure is a pipeline bug (`ServiceError`, no retry).
-- **Persistence** happens in `AssetThesisService` after the graph returns: one `thesis_research_artifact` row with the response, `research_id`, `corpus_id`, the valuation policy version, the stage prompt versions, and the dropped-claim log.
+- **`persist_thesis`** saves one `thesis_research_artifact` row (the response, `research_id`, `corpus_id`, the valuation policy version, the stage prompt versions, and the dropped-claim log) through an injected `ThesisArtifactWriter`. A save failure is a `ServiceError`. `AssetThesisService` returns the thesis only when the run result carries the saved artifact ID.
 
 There is no LLM reconciliation stage that re-evaluates claims, and no separate
 Risk Discovery stage.

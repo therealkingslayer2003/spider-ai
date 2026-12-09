@@ -14,3 +14,4 @@ class AssetSnapshotRouterState(TypedDict, total=False):
     validated_output: StockAssetSnapshot | None
     evidence: AssetSnapshotEvidence | None
     error: str | None
+    research_artifact_id: int | None

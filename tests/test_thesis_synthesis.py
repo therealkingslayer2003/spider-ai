@@ -10,7 +10,7 @@ import pytest
 from app.agents.asset_thesis.assembly import assemble_thesis
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.position import compute_position_metrics
-from app.agents.asset_thesis.runner import AssetThesisGraphRunner, AssetThesisRunResult
+from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.synthesis.inputs import render_inputs
 from app.core.exceptions import ServiceError
@@ -32,7 +32,6 @@ from app.infrastructure.db.database import Database
 from app.llm.prompts.thesis_synthesis_prompt_builder import (
     ThesisSynthesisPromptBuilder,
 )
-from app.services.asset_thesis_service import AssetThesisService
 from app.services.thesis_artifact_persistence_service import (
     ThesisArtifactPersistenceService,
 )
@@ -426,14 +425,13 @@ async def database(tmp_path: Path):
     await database.close()
 
 
-def _run_result(thesis_payload) -> AssetThesisRunResult:  # noqa: F811
-    return AssetThesisRunResult(
-        thesis=StockAssetThesis.model_validate(thesis_payload),
-        research_id="research-1",
-        as_of=AS_OF,
-        corpus_id="corpus-1",
-        dropped_claims=["risks: dropped one"],
-    )
+def _run_metadata() -> dict[str, Any]:
+    return {
+        "research_id": "research-1",
+        "as_of": AS_OF,
+        "corpus_id": "corpus-1",
+        "dropped_claims": ["risks: dropped one"],
+    }
 
 
 async def test_persistence_saves_thesis_with_run_metadata(
@@ -446,9 +444,9 @@ async def test_persistence_saves_thesis_with_run_metadata(
         prompt_versions={"synthesis": "thesis-synthesis-v1"},
         valuation_policy_version="policy-v1",
     )
-    result = _run_result(thesis_payload)
+    thesis = StockAssetThesis.model_validate(thesis_payload)
 
-    artifact_id = await service.persist(result)
+    artifact_id = await service.persist(thesis, **_run_metadata())
 
     async with database.session_factory() as session:
         record = await ThesisResearchArtifactDao(session).get_by_research_id(
@@ -456,7 +454,7 @@ async def test_persistence_saves_thesis_with_run_metadata(
         )
     assert record is not None
     assert record.research_artifact_id == artifact_id
-    assert record.thesis == result.thesis
+    assert record.thesis == thesis
     assert record.corpus_id == "corpus-1"
     assert record.model == "qwen3:14b"
     assert record.prompt_versions == {"synthesis": "thesis-synthesis-v1"}
@@ -464,22 +462,30 @@ async def test_persistence_saves_thesis_with_run_metadata(
     assert record.dropped_claims == ["risks: dropped one"]
     assert record.data_as_of.replace(tzinfo=UTC) == AS_OF
     with pytest.raises(Exception):  # research_id is unique
-        await service.persist(result)
+        await service.persist(thesis, **_run_metadata())
 
 
-async def test_service_persists_after_the_run_and_maps_save_failures(
+async def test_graph_persists_the_assembled_thesis_and_maps_save_failures(
     thesis_payload,  # noqa: F811
+    prepared_data,  # noqa: F811
 ):
-    result = _run_result(thesis_payload)
-    runner = AsyncMock(spec=AssetThesisGraphRunner)
-    runner.run_result.return_value = result
+    thesis = StockAssetThesis.model_validate(thesis_payload)
     persistence = AsyncMock(spec=ThesisArtifactPersistenceService)
-    service = AssetThesisService(runner, persistence)
-    request = AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
+    persistence.persist.return_value = 11
+    graph = AssetThesisGraph(persistence=persistence)
+    state = {
+        "asset": "EXAMPLE",
+        "prepared_data": prepared_data,
+        "final_response": thesis,
+        **_run_metadata(),
+    }
 
-    assert await service.get_thesis(request) is result.thesis
-    persistence.persist.assert_awaited_once_with(result)
+    assert await graph.persist_thesis(state) == {"research_artifact_id": 11}
+    persistence.persist.assert_awaited_once_with(thesis, **_run_metadata())
 
     persistence.persist.side_effect = RuntimeError("disk full")
     with pytest.raises(ServiceError, match="persistence failed"):
-        await service.get_thesis(request)
+        await graph.persist_thesis(state)
+    assert await AssetThesisGraph().persist_thesis(state) == {
+        "research_artifact_id": None
+    }

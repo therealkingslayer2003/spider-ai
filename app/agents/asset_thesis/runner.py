@@ -15,6 +15,7 @@ class AssetThesisRunResult:
     as_of: datetime
     corpus_id: str | None
     dropped_claims: list[str] = field(default_factory=list)
+    research_artifact_id: int | None = None
 
 
 class AssetThesisGraphRunner:
@@ -37,4 +38,5 @@ class AssetThesisGraphRunner:
             as_of=final_state["as_of"],
             corpus_id=corpus.corpus_id if corpus is not None else None,
             dropped_claims=list(final_state.get("dropped_claims", [])),
+            research_artifact_id=final_state.get("research_artifact_id"),
         )

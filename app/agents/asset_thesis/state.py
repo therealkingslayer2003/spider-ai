@@ -116,6 +116,7 @@ class ThesisState(TypedDict, total=False):
     dropped_claims: Annotated[list[str], operator.add]
     short_thesis_overview: ShortThesisOverview
     final_response: StockAssetThesis | None
+    research_artifact_id: int | None
     error: str | None
 
 
