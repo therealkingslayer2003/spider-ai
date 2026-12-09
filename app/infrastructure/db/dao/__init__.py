@@ -6,6 +6,10 @@ from app.infrastructure.db.dao.snapshot_research_artifact import (
     SnapshotArtifactAggregate,
     SnapshotResearchArtifactDao,
 )
+from app.infrastructure.db.dao.thesis_research_artifact import (
+    ThesisArtifactRecord,
+    ThesisResearchArtifactDao,
+)
 
 __all__ = [
     "AssetDao",
@@ -14,4 +18,6 @@ __all__ = [
     "ResearchArtifactDao",
     "SnapshotArtifactAggregate",
     "SnapshotResearchArtifactDao",
+    "ThesisArtifactRecord",
+    "ThesisResearchArtifactDao",
 ]

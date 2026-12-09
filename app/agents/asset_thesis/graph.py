@@ -6,9 +6,13 @@ from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
 from pydantic import TypeAdapter, ValidationError
 
+from app.agents.asset_thesis.assembly import assemble_thesis
+from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
+from app.agents.asset_thesis.position import compute_position_metrics
+from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.state import (
     PreparedThesisData,
     ThesisAssetOverviewState,
@@ -18,11 +22,12 @@ from app.agents.asset_thesis.state import (
     ThesisState,
 )
 from app.agents.asset_thesis.subgraphs import (
-    ThesisCatalystsGraph,
-    ThesisRisksGraph,
     UnconfiguredAssetOverviewGraph,
+    UnconfiguredCatalystsGraph,
     UnconfiguredDataPreparationGraph,
+    UnconfiguredRisksGraph,
 )
+from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.valuation import ThesisValuationService
 from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
 from app.domain.schemas.asset_thesis import (
@@ -36,7 +41,8 @@ _EVIDENCE_LIST = TypeAdapter(list[ThesisEvidence])
 
 
 class AssetThesisGraph:
-    """Overview → valuation → [catalysts ∥ risks] → code check → synthesis."""
+    """Overview → valuation → [catalysts ∥ risks] → code check → position →
+    synthesis → assembly. Persistence belongs to the service, not the graph."""
 
     def __init__(
         self,
@@ -46,15 +52,17 @@ class AssetThesisGraph:
         asset_overview: ThesisAssetOverviewGraph
         | UnconfiguredAssetOverviewGraph
         | None = None,
-        catalysts: ThesisCatalystsGraph | None = None,
-        risks: ThesisRisksGraph | None = None,
+        catalysts: ThesisCatalystsGraph | UnconfiguredCatalystsGraph | None = None,
+        risks: ThesisRisksGraph | UnconfiguredRisksGraph | None = None,
         valuation: ThesisValuationService | None = None,
+        synthesis: ThesisSynthesisService | None = None,
     ) -> None:
         self._data_preparation = data_preparation or UnconfiguredDataPreparationGraph()
         self._asset_overview = asset_overview or UnconfiguredAssetOverviewGraph()
-        self._catalysts = catalysts or ThesisCatalystsGraph()
-        self._risks = risks or ThesisRisksGraph()
+        self._catalysts = catalysts or UnconfiguredCatalystsGraph()
+        self._risks = risks or UnconfiguredRisksGraph()
         self._valuation = valuation
+        self._synthesis = synthesis
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -68,9 +76,9 @@ class AssetThesisGraph:
             "thesis_risks_and_invalidation", self.run_thesis_risks_and_invalidation
         )
         graph.add_node("consistency_check", self.consistency_check)
+        graph.add_node("current_position", self.current_position)
         graph.add_node("short_thesis_overview", self.short_thesis_overview)
         graph.add_node("assemble_and_validate", self.assemble_and_validate)
-        graph.add_node("persist_thesis", self.persist_thesis)
 
         graph.add_edge(START, "initialize_research")
         graph.add_edge("initialize_research", "prepare_data")
@@ -82,10 +90,10 @@ class AssetThesisGraph:
             ["current_catalysts", "thesis_risks_and_invalidation"],
             "consistency_check",
         )
-        graph.add_edge("consistency_check", "short_thesis_overview")
+        graph.add_edge("consistency_check", "current_position")
+        graph.add_edge("current_position", "short_thesis_overview")
         graph.add_edge("short_thesis_overview", "assemble_and_validate")
-        graph.add_edge("assemble_and_validate", "persist_thesis")
-        graph.add_edge("persist_thesis", END)
+        graph.add_edge("assemble_and_validate", END)
         return graph.compile()
 
     async def ainvoke(self, state: ThesisState) -> ThesisState:
@@ -166,6 +174,7 @@ class AssetThesisGraph:
         return {
             "current_catalysts": catalysts,
             "evidence": _child_evidence(child_output, "catalysts"),
+            "dropped_claims": list(child_output.get("dropped_claims", [])),
         }
 
     async def run_thesis_risks_and_invalidation(
@@ -179,6 +188,7 @@ class AssetThesisGraph:
         return {
             "thesis_risks_and_invalidation": risks,
             "evidence": _child_evidence(child_output, "risks"),
+            "dropped_claims": list(child_output.get("dropped_claims", [])),
         }
 
     async def consistency_check(self, state: ThesisState) -> ThesisState:
@@ -194,26 +204,57 @@ class AssetThesisGraph:
             "dropped_claims": result.dropped_claims,
         }
 
+    async def current_position(self, state: ThesisState) -> ThesisState:
+        return {
+            "position_metrics": compute_position_metrics(
+                state["prepared_data"], state["valuation"], state["as_of"]
+            )
+        }
+
     async def short_thesis_overview(self, state: ThesisState) -> ThesisState:
-        raise AssetThesisNotImplementedError(
-            "Asset thesis research is not implemented yet."
+        if self._synthesis is None:
+            raise AssetThesisNotImplementedError(
+                "Asset thesis research is not implemented yet."
+            )
+        outcome = await self._synthesis.synthesize(
+            asset=state["asset"],
+            as_of=state["as_of"],
+            prepared=state["prepared_data"],
+            overview=state["asset_overview"],
+            valuation=state["valuation"],
+            valuation_conclusion=state["valuation_conclusion"],
+            metrics=state["position_metrics"],
+            catalysts=state["current_catalysts"],
+            risks=state["thesis_risks_and_invalidation"],
+            evidence=state.get("evidence", []),
         )
+        return {
+            "short_thesis_overview": outcome.short_thesis_overview,
+            "current_position": outcome.current_position,
+            "dropped_claims": outcome.notes,
+        }
 
     async def assemble_and_validate(self, state: ThesisState) -> ThesisState:
-        raise AssetThesisNotImplementedError(
-            "Asset thesis research is not implemented yet."
+        thesis = assemble_thesis(
+            asset=state["asset"],
+            as_of=state["as_of"],
+            prepared=state["prepared_data"],
+            current_position=state["current_position"],
+            short_thesis_overview=state["short_thesis_overview"],
+            asset_overview=state["asset_overview"],
+            valuation=state["valuation"],
+            catalysts=state["current_catalysts"],
+            risks=state["thesis_risks_and_invalidation"],
+            evidence=state.get("evidence", []),
         )
-
-    async def persist_thesis(self, state: ThesisState) -> ThesisState:
-        raise AssetThesisNotImplementedError(
-            "Asset thesis research is not implemented yet."
-        )
+        return {"final_response": thesis}
 
 
 def _analysis_input(state: ThesisState) -> ThesisCatalystsState:
     """Shared baseline for the parallel catalyst and risk branches."""
     return {
         "asset": state["asset"],
+        "research_id": state["research_id"],
         "as_of": state["as_of"],
         "prepared_data": state["prepared_data"],
         "asset_overview": state["asset_overview"],

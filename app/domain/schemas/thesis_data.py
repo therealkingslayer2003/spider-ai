@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, FiniteFloat, StringConstra
 
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
+    MarketCalendarEvidence,
     MarketPriceEvidence,
     ThesisFinancialInput,
 )
@@ -88,5 +89,7 @@ class PreparedMarketData(BaseModel):
         description="Daily closes and dividends up to as_of, oldest first."
     )
     history_evidence: MarketPriceEvidence | None
-    next_earnings_date: date | None = None
+    next_earnings: MarketCalendarEvidence | None = Field(
+        default=None, description="Next scheduled earnings date on or after as_of."
+    )
     gaps: list[Text] = Field(default_factory=list)

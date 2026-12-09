@@ -15,7 +15,7 @@ OVERVIEW_QUESTIONS: tuple[str, ...] = (
     "year earlier, according to MD&A?",
 )
 
-_ASSUMPTION_GUIDE = (
+ASSUMPTION_GUIDE = (
     "revenue_growth (sales growth), operating_margin (operating income / "
     "revenue), tax_rate, depreciation_and_amortization_to_revenue, "
     "capital_expenditures_to_revenue, change_in_working_capital_to_revenue, "
@@ -93,7 +93,7 @@ class OverviewPrompt:
             "Use null amount and a note when a line has no disclosed amount.\n"
             "- working_hypothesis: the one material change most likely to move "
             "the valuation. affected_assumptions uses only these IDs: "
-            f"{_ASSUMPTION_GUIDE}. Give the strongest alternative explanation. "
+            f"{ASSUMPTION_GUIDE}. Give the strongest alternative explanation. "
             "status is supported when the evidence establishes the change and "
             "its scale, otherwise untested.\n"
             "Never predict the share price or market reaction.\n"

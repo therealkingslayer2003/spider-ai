@@ -1,4 +1,4 @@
-"""Typed child graph boundaries; their workflows arrive in later phases."""
+"""Placeholders used until the composition root injects the real child graphs."""
 
 from app.agents.asset_thesis.state import (
     ThesisAssetOverviewState,
@@ -31,14 +31,18 @@ class UnconfiguredAssetOverviewGraph:
         )
 
 
-class ThesisCatalystsGraph:
+class UnconfiguredCatalystsGraph:
+    """Placeholder until the composition root injects the real catalyst graph."""
+
     async def ainvoke(self, state: ThesisCatalystsState) -> ThesisCatalystsState:
         raise AssetThesisNotImplementedError(
             "Asset thesis research is not implemented yet."
         )
 
 
-class ThesisRisksGraph:
+class UnconfiguredRisksGraph:
+    """Placeholder until the composition root injects the real risk graph."""
+
     async def ainvoke(self, state: ThesisRisksState) -> ThesisRisksState:
         raise AssetThesisNotImplementedError(
             "Asset thesis research is not implemented yet."

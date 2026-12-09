@@ -4,7 +4,9 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.agents.asset_thesis.data_preparation.freshness import EASTERN
 from app.domain.schemas.asset_thesis import (
+    MarketCalendarEvidence,
     MarketPriceEvidence,
     ThesisCatalyst,
     ThesisEvidence,
@@ -32,13 +34,20 @@ def check_consistency(
 
     A catalyst and a risk citing the same event both stay: they answer different
     questions (what could change an input vs what would invalidate the thesis).
+    Catalysts merge only when the title also matches: distinct events often cite
+    the same filing excerpts, and losing an event is worse than keeping a
+    near-duplicate.
     """
     checker = _CitationChecker(evidence, as_of)
     kept_catalysts: dict[tuple, ThesisCatalyst] = {}
     for catalyst in catalysts:
         if not checker.accepts(catalyst, f"catalyst '{catalyst.title}'"):
             continue
-        key = (catalyst.disclosed_on, frozenset(catalyst.evidence_ids))
+        key = (
+            _normalized(catalyst.title),
+            catalyst.disclosed_on,
+            frozenset(catalyst.evidence_ids),
+        )
         existing = kept_catalysts.get(key)
         if existing is None:
             kept_catalysts[key] = catalyst
@@ -57,7 +66,7 @@ def check_consistency(
     for risk in risks.risks:
         if not checker.accepts(risk, f"risk '{risk.observable_risk}'"):
             continue
-        key = (risk.observable_risk.casefold(), frozenset(risk.evidence_ids))
+        key = (_normalized(risk.observable_risk), frozenset(risk.evidence_ids))
         if key in kept_risks:
             checker.dropped.append(f"risk '{risk.observable_risk}': duplicate")
             continue
@@ -108,7 +117,17 @@ class _CitationChecker:
         return True
 
 
+def _normalized(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
 def _published_after(source: ThesisEvidence, as_of: datetime) -> bool:
     if isinstance(source, MarketPriceEvidence):
         return source.price_as_of > as_of
+    if isinstance(source, MarketCalendarEvidence):
+        # Calendars have no history: a same-ET-day observation is the as_of view.
+        return (
+            source.observed_at.astimezone(EASTERN).date()
+            > as_of.astimezone(EASTERN).date()
+        )
     return source.filed_on > as_of.date()

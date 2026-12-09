@@ -1,10 +1,10 @@
 # Thesis Mode v1 skeleton
 
-`POST /api/v1/asset/thesis` accepts `AssetThesisRequest` and declares
-`StockAssetThesis` as its eventual response. The current implementation always
-returns **501** for valid requests: `Asset thesis research is not implemented yet.`
-Invalid requests return 422. Future execution failures use the existing
-`ServiceError` / 502 boundary, separately from research uncertainty.
+`POST /api/v1/asset/thesis` accepts `AssetThesisRequest`, runs the full Thesis
+graph, saves the validated result, and returns `StockAssetThesis`. A run takes
+minutes on local Ollama. Invalid requests return 422. Execution and persistence
+failures use the `ServiceError` / 502 boundary, separately from research
+uncertainty (a completed thesis can still say `uncertain`).
 
 ```json
 {"asset": " nvda ", "asset_type": "stock"}
@@ -35,12 +35,11 @@ This skeleton supplies no financial defaults or configuration.
 The asynchronous service now delegates to an injected `AssetThesisGraphRunner`,
 matching Snapshot's service/runner dependency chain. `AssetThesisGraph` now
 compiles the parent topology, including the deterministic `consistency_check`.
-`ThesisDataPreparationGraph` is implemented but not yet injected into the
-endpoint's graph, so the endpoint stays fast and returns 501. The analysis
-subgraphs and remaining nodes still raise `AssetThesisNotImplementedError`,
-which only the endpoint translates to HTTP.
-Importing/registering the endpoint and resolving its dependency do not construct
-external clients. Existing application startup still initializes the shared
+The composition root injects every stage, and the service persists each
+validated thesis. `AssetThesisNotImplementedError` now only signals a graph built
+without its stages, as in unit tests.
+Importing and registering the endpoint do not construct external clients; they
+are built on the first request. Existing application startup still initializes the shared
 local SQLite database. Data preparation selects and indexes filings, normalizes
 SEC Company Facts, and prepares market data, storing reusable source records in
 SQLite (see [the implementation plan](thesis_implementation_plan.md)). Section

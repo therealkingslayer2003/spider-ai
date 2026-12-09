@@ -1,8 +1,8 @@
 """Per-prompt evidence labels and their translation to stable Thesis evidence.
 
 A small model cites short labels (``E1`` for filing excerpts, ``F1`` for Company
-Facts, ``P1`` for market data). Labels are scoped to one prompt; only stable
-``ThesisEvidence`` IDs leave a subgraph.
+Facts, ``P1`` for market data and calendars). Labels are scoped to one prompt;
+only stable ``ThesisEvidence`` IDs leave a subgraph.
 """
 
 from collections.abc import Iterable, Sequence
@@ -76,6 +76,19 @@ class PromptEvidence:
     def add_market_data(self, records: Iterable[MarketPriceEvidence]) -> dict[str, str]:
         """Assign P labels; returns evidence ID → label."""
         return {record.evidence_id: self._add("P", record) for record in records}
+
+    def add_records(self, records: Iterable[ThesisEvidence]) -> dict[str, str]:
+        """Assign labels by kind (filing E, fact F, market P); ID → label."""
+        prefixes = {
+            "filing": "E",
+            "company_fact": "F",
+            "market_price": "P",
+            "market_calendar": "P",
+        }
+        return {
+            record.evidence_id: self._add(prefixes[record.kind], record)
+            for record in records
+        }
 
     @property
     def labels(self) -> list[str]:

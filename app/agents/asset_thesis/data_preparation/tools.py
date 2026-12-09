@@ -18,7 +18,10 @@ from app.agents.asset_thesis.data_preparation.freshness import (
     quote_is_fresh,
     session_close,
 )
-from app.domain.schemas.asset_thesis import MarketPriceEvidence
+from app.domain.schemas.asset_thesis import (
+    MarketCalendarEvidence,
+    MarketPriceEvidence,
+)
 from app.domain.schemas.thesis_data import (
     MarketQuote,
     PreparedFinancials,
@@ -71,13 +74,13 @@ class MarketDataTool:
             else None
         )
         quote = await self._quote(asset, as_of, bars, history_record, gaps)
-        next_earnings = await self._earnings_date(asset, as_of, gaps)
+        next_earnings = await self._next_earnings(asset, as_of, gaps)
         return PreparedMarketData(
             provider=self._provider.name,
             quote=quote,
             daily_history=bars,
             history_evidence=history_evidence,
-            next_earnings_date=next_earnings,
+            next_earnings=next_earnings,
             gaps=gaps,
         )
 
@@ -209,9 +212,9 @@ class MarketDataTool:
         gaps.append("No market price is available for as_of.")
         return None
 
-    async def _earnings_date(
+    async def _next_earnings(
         self, asset: str, as_of: datetime, gaps: list[str]
-    ) -> date | None:
+    ) -> MarketCalendarEvidence | None:
         for record in await self._repository.newest(
             asset=asset,
             kind="earnings_date",
@@ -221,7 +224,7 @@ class MarketDataTool:
         ):
             stored = _optional_date(record.payload.get("next_earnings_date"))
             if earnings_date_is_fresh(record.retrieved_at, stored, as_of):
-                return stored
+                return self._earnings_evidence(asset, stored, record.observed_at)
         if as_of.astimezone(EASTERN).date() != self._clock().astimezone(EASTERN).date():
             gaps.append("Scheduled earnings dates have no historical view for as_of.")
             return None
@@ -248,7 +251,24 @@ class MarketDataTool:
         )
         if next_date is not None and next_date < as_of.astimezone(EASTERN).date():
             return None
-        return next_date
+        return self._earnings_evidence(asset, next_date, retrieved_at)
+
+    def _earnings_evidence(
+        self, asset: str, event_date: date | None, observed_at: datetime
+    ) -> MarketCalendarEvidence | None:
+        if event_date is None:
+            return None
+        return MarketCalendarEvidence(
+            evidence_id=(
+                f"calendar:{self._provider.name}:{asset}:earnings_date:{event_date}"
+            ),
+            url=f"https://finance.yahoo.com/quote/{asset}",
+            retrieved_at=observed_at,
+            provider=self._provider.name,
+            event="earnings_date",
+            event_date=event_date,
+            observed_at=observed_at,
+        )
 
     def _market_quote(
         self,

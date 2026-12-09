@@ -1,14 +1,12 @@
 # Thesis Mode v1 LangGraph workflow
 
-This is the **planned** execution design for the existing
-[`AssetThesisService`](../app/services/asset_thesis_service.py) and
-[`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract. The
-Thesis endpoint still returns 501.
-[`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) compiles
-the topology below, and `consistency_check` is implemented. Data preparation,
-the T1 overview, and T2 valuation are implemented; the catalyst and risk subgraphs are typed stubs, and the
-valuation and synthesis nodes are unimplemented. See
-[Implementation gaps](#implementation-gaps).
+This is the execution design behind
+[`AssetThesisService`](../app/services/asset_thesis_service.py) and the
+[`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract.
+[`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) runs
+the topology below end to end, and the endpoint returns the validated thesis.
+The service, not the graph, persists it. Checkpointing is not implemented yet;
+see [Implementation gaps](#implementation-gaps).
 
 The audience is retail investors who want to understand what they are investing
 in and where the stock currently stands. The workflow turns a small local model
@@ -51,8 +49,10 @@ the public `StockAssetThesis` response and from business persistence records.
 | `valuation` (T2) / parent | Baseline, financials, quote, versioned policy | Chosen scenarios, Python DCF range, price-implied view, `valuation_conclusion` |
 | `current_catalysts` (T3) ∥ `thesis_risks_and_invalidation` (T4) | Same baseline and valuation result | Separate catalyst and risk fields |
 | `consistency_check` / parent (code only) | T3 and T4 results, evidence registry | Merged duplicates, validated citations, dropped-claim log |
-| `short_thesis_overview` (T5) | Checked findings, position readings, label | Plain-language thesis overview |
-| `assemble_and_validate` (T6), `persist_thesis` | All results and evidence IDs | Validated `StockAssetThesis`; saved artifact reference |
+| `current_position` / parent (code only) | Prepared data, valuation | Position metrics for four readings |
+| `short_thesis_overview` (T5) | Checked findings, position metrics, label | Thesis overview and the four reading summaries |
+| `assemble_and_validate` (T6) | All results and evidence IDs | Validated `StockAssetThesis` |
+| `AssetThesisService` (after the graph) | Validated thesis and run metadata | Saved `thesis_research_artifact` row |
 
 Complex subgraphs own internal state. They receive explicit parent inputs and
 return selected updates through wrapper nodes. Simple nodes read and update
@@ -68,7 +68,7 @@ flowchart LR
     valuation --> thesis_risks_and_invalidation
     current_catalysts --> consistency_check
     thesis_risks_and_invalidation --> consistency_check
-    consistency_check --> short_thesis_overview --> assemble_and_validate --> persist_thesis --> END
+    consistency_check --> current_position --> short_thesis_overview --> assemble_and_validate --> END
 ```
 
 The order follows the reasoning chain: observation → economic mechanism → scale
@@ -93,10 +93,19 @@ needs the previous stage's output.
   - T4: current Risk Factors, MD&A headwinds, customer concentration, and segment weakness.
 
   Fan-out is logical; start with inference concurrency limited to one.
+
+  Both are implemented (`app/agents/asset_thesis/catalysts/`, `risks/`) and follow the T1 pattern: fixed versioned questions through `SectionRetriever`, one schema-enforced draft, then code checks. Shared pieces live in `analysis.py` and `baseline.py`:
+  - **Baseline block (background, never cited):** the exposure map with shares and periods, the working hypothesis and its alternative, and the valuation baseline (yearly growth and margin, discount rate, terminal growth, scenario choices, model range, price, price-implied growth). Its percentages are code-computed, so the numeric guard allows them. The Company Facts block (F labels) gives the denominators for materiality.
+  - **Exposure check (code):** `affected_business_line` must match an exposure-map line (case-insensitive) or becomes null with a note; a match adds the line's evidence. A `material` or `immaterial` judgment needs evidence the model cited in the exposure itself, otherwise it becomes `undetermined`.
+  - **T3 checks:** a catalyst without supplied evidence is dropped; `disclosed_on` is the latest filing date among the cited sources (the model does not write it); duplicate assumption links are removed. Items whose text states an unsupported percentage are dropped.
+  - **Earnings-date catalyst (code):** built from the provider's calendar (`MarketCalendarEvidence`, kind `market_calendar`), status `guided`, direction `unclear`, materiality `undetermined`, linked to revenue growth, operating margin, and the hypothesis's operating assumptions (never the discount rate or terminal growth, which a company report does not reveal). Calendar evidence is valid only on the `as_of` Eastern day, because calendars have no history.
+  - **T4 checks:** a risk without supplied evidence, affected assumptions, or reassessment signals is dropped; thesis gaps may be uncited.
+  - **T4 evidence request:** the first draft may ask one search question. The answer is retrieved, interleaved by rank with the original excerpts (so it competes for the budget instead of filling what is left), and repacked; the model answers once more with a schema that has no request field. If the search adds no new excerpt to the prompt, the first answer stands. Both outcomes are logged in `dropped_claims`.
 - **`consistency_check`** is deterministic code and makes no LLM call. It merges events that both branches cite (same evidence ID or event key) and validates citations as described below.
-- **`short_thesis_overview` (T5)** writes the plain-language overview from the checked findings, the code-computed position readings, and the label.
-- **`assemble_and_validate` (T6)** builds Sources / Evidence deterministically from the cited IDs and validates the full response.
-- **`persist_thesis`** stores the validated artifact.
+- **`current_position`** (code, `position.py`) computes the metrics behind the four readings: business health (latest fiscal year growth, operating and free-cash-flow margins, net debt and net debt ÷ operating income; dilution is reported as unavailable), valuation (price, model range, base value, price-implied vs historical growth), recent changes (latest quarter vs the same quarter a year earlier), and price context (52-week closing range, drawdown, trailing dividends and yield).
+- **`short_thesis_overview` (T5)** (`synthesis/`) is one structured call that writes the thesis overview, the valuation rationale, up to four limitations, and one summary per reading, from the checked findings and the labeled position figures. The label is copied from code. A claim with an unsupported percentage or a different valuation label is replaced by a code-written sentence, or dropped if optional, and logged in `dropped_claims`.
+- **`assemble_and_validate` (T6)** builds Sources / Evidence deterministically from the cited IDs and validates the full response; a failure is a pipeline bug (`ServiceError`, no retry).
+- **Persistence** happens in `AssetThesisService` after the graph returns: one `thesis_research_artifact` row with the response, `research_id`, `corpus_id`, the valuation policy version, the stage prompt versions, and the dropped-claim log.
 
 There is no LLM reconciliation stage that re-evaluates claims, and no separate
 Risk Discovery stage.
@@ -213,14 +222,15 @@ The topology and contract match this design. What exists:
 - **Baseline**: `ThesisAssetOverview` carries `exposure_map` (`BusinessLineExposure`) and `working_hypothesis`.
 - **Valuation**: `ThesisValuation` carries `applicability` with `not_applicable_reason`, `price_implied_view`, and `historical_multiples`. `valuation_conclusion` gains `not_applicable`, which is valid exactly when valuation is not applicable.
 - **Catalysts and risks**: both carry a `ThesisExposure`. A materiality judgment other than `undetermined` requires evidence. Catalysts add `status`, `direction`, `linked_assumptions`, and `horizon`.
-- **Current position**: `StockAssetThesis.current_position` holds the four code-computed readings.
+- **Current position**: `StockAssetThesis.current_position` holds the four readings; code computes the metrics and T5 writes the summaries.
 - **Eligibility**: `PreparedThesisData.valuation_eligibility` records whether the company is in the valuation scope, with a required reason when it is not.
 - **Evidence flow**: subgraphs return cited evidence beside their result, and the `evidence` state field merges it by ID across the parallel branches.
-- **`consistency_check`**: drops claims that cite unknown or post-`as_of` evidence and records them in `dropped_claims`. It merges duplicates within each section. A catalyst and a risk citing the same event both stay, because they answer different questions.
+- **`consistency_check`**: drops claims that cite unknown or post-`as_of` evidence and records them in `dropped_claims`. It merges duplicates within each section: catalysts with the same normalized title, `disclosed_on` and evidence-ID set (the title is part of the key because distinct events often cite the same filing excerpts), and risks with the same normalized text and evidence-ID set. A catalyst and a risk citing the same event both stay, because they answer different questions.
 
 Remaining work:
 
-- Analysis behavior (see [the implementation plan](thesis_implementation_plan.md)): T1–T5 prompts, DCF and price-implied calculations, position metrics, assembly, persistence, checkpointing, and the T4 evidence-request round. Data preparation, the T1 overview, and the shared generation plumbing (`evidence.py`, `generation.py`) exist; the endpoint does not use them yet.
-- The scheduled earnings-date catalyst needs a provider method and an evidence kind for calendar data.
+- Checkpointing and resume (described above) are not implemented; a failed run starts over.
+- The endpoint is synchronous and takes minutes; a background job with status polling would suit a UI better.
+- Dilution needs a share-count history that the Company Facts normalizer does not keep yet.
 - User-facing claim types (reported fact / management view / our analysis) are not yet a `ThesisClaim` field.
 - The citation check does not yet verify issuer or reporting period; filing evidence carries no CIK.

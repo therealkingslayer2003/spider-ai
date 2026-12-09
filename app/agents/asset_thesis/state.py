@@ -8,6 +8,7 @@ from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
+    PositionMetric,
     ShortThesisOverview,
     StockAssetThesis,
     ThesisAssetOverview,
@@ -68,6 +69,32 @@ class PreparedThesisData(BaseModel):
         return self
 
 
+class PositionMetrics(BaseModel):
+    """The code half of ``ThesisCurrentPosition``; T5 adds the summaries."""
+
+    business_health: list[PositionMetric]
+    valuation: list[PositionMetric]
+    recent_changes: list[PositionMetric]
+    price_context: list[PositionMetric]
+
+    def readings(self) -> dict[str, list[PositionMetric]]:
+        return {
+            "business_health": self.business_health,
+            "valuation": self.valuation,
+            "recent_changes": self.recent_changes,
+            "price_context": self.price_context,
+        }
+
+    def ratio_percentages(self) -> list[float]:
+        """Ratio metrics as percentages, for the numeric guard."""
+        return [
+            metric.value * 100
+            for metrics in self.readings().values()
+            for metric in metrics
+            if metric.unit == "ratio" and metric.value is not None
+        ]
+
+
 class ThesisState(TypedDict, total=False):
     """Per-execution parent state; nodes update only their own fields."""
 
@@ -82,6 +109,7 @@ class ThesisState(TypedDict, total=False):
     valuation_conclusion: Literal[
         "undervalued", "fairly_valued", "overvalued", "uncertain", "not_applicable"
     ]
+    position_metrics: PositionMetrics
     current_position: ThesisCurrentPosition
     current_catalysts: list[ThesisCatalyst]
     thesis_risks_and_invalidation: ThesisRisksAndInvalidation
@@ -112,19 +140,23 @@ class ThesisAssetOverviewState(TypedDict, total=False):
 
 class ThesisCatalystsState(TypedDict, total=False):
     asset: str
+    research_id: str
     as_of: datetime
     prepared_data: PreparedThesisData
     asset_overview: ThesisAssetOverview
     valuation: ThesisValuation
     result: list[ThesisCatalyst]
     evidence: list[ThesisEvidence]
+    dropped_claims: list[str]
 
 
 class ThesisRisksState(TypedDict, total=False):
     asset: str
+    research_id: str
     as_of: datetime
     prepared_data: PreparedThesisData
     asset_overview: ThesisAssetOverview
     valuation: ThesisValuation
     result: ThesisRisksAndInvalidation
     evidence: list[ThesisEvidence]
+    dropped_claims: list[str]

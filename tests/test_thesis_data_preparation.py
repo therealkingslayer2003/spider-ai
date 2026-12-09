@@ -352,7 +352,9 @@ async def test_closed_market_uses_the_daily_close_and_reuses_stored_history(repo
     assert market.quote is not None
     assert (market.quote.price, market.quote.basis) == (102.0, "daily_close")
     assert market.quote.price_as_of <= CLOSED_AS_OF
-    assert market.next_earnings_date == date(2026, 7, 30)
+    assert market.next_earnings is not None
+    assert market.next_earnings.event_date == date(2026, 7, 30)
+    assert market.next_earnings.observed_at == CLOSED_AS_OF
 
     provider.calls.clear()
     again = await tool.prepare("EXM", CLOSED_AS_OF + timedelta(minutes=30))

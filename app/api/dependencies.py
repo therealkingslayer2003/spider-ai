@@ -12,6 +12,7 @@ from app.agents.asset_snapshot.tools import (
     CompanyPeersTool,
     CompanyProfileTool,
 )
+from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.data_preparation.tools import (
     CompanyFactsTool,
@@ -41,8 +42,10 @@ from app.agents.asset_thesis.rag.splitter import (
     SplitterSettings,
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
+from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
+from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.valuation import ThesisValuationService, ValuationPolicy
 from app.core.config import get_settings
 from app.infrastructure.db.database import Database
@@ -50,8 +53,15 @@ from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRe
 from app.infrastructure.db.source_data_repository import SourceDataRepository
 from app.llm.ollama_client import OllamaChatClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
+from app.llm.prompts.thesis_catalysts_prompt_builder import (
+    ThesisCatalystsPromptBuilder,
+)
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
 from app.llm.prompts.thesis_overview_prompt_builder import ThesisOverviewPromptBuilder
+from app.llm.prompts.thesis_risks_prompt_builder import ThesisRisksPromptBuilder
+from app.llm.prompts.thesis_synthesis_prompt_builder import (
+    ThesisSynthesisPromptBuilder,
+)
 from app.llm.prompts.thesis_valuation_prompt_builder import (
     ThesisValuationPromptBuilder,
 )
@@ -73,6 +83,9 @@ from app.services.asset_thesis_service import AssetThesisService
 from app.services.chat_service import ChatService
 from app.services.snapshot_artifact_persistence_service import (
     SnapshotArtifactPersistenceService,
+)
+from app.services.thesis_artifact_persistence_service import (
+    ThesisArtifactPersistenceService,
 )
 
 logger = logging.getLogger(__name__)
@@ -190,8 +203,33 @@ def get_asset_snapshot_service(
     )
 
 
+@cache
 def get_asset_thesis_graph() -> AssetThesisGraph:
-    return AssetThesisGraph()
+    return AssetThesisGraph(
+        data_preparation=get_thesis_data_preparation_graph(),
+        asset_overview=get_thesis_overview_graph(),
+        catalysts=get_thesis_catalysts_graph(),
+        risks=get_thesis_risks_graph(),
+        valuation=get_thesis_valuation_service(),
+        synthesis=get_thesis_synthesis_service(),
+    )
+
+
+@cache
+def get_thesis_artifact_persistence_service() -> ThesisArtifactPersistenceService:
+    settings = get_settings()
+    return ThesisArtifactPersistenceService(
+        database=get_database(),
+        model=settings.ollama_chat_model,
+        prompt_versions={
+            "overview": ThesisOverviewPromptBuilder.version,
+            "valuation": ThesisValuationPromptBuilder.version,
+            "catalysts": ThesisCatalystsPromptBuilder.version,
+            "risks": ThesisRisksPromptBuilder.version,
+            "synthesis": ThesisSynthesisPromptBuilder.version,
+        },
+        valuation_policy_version=settings.thesis_dcf_policy_version,
+    )
 
 
 @cache
@@ -328,8 +366,13 @@ def get_asset_thesis_graph_runner(
 
 def get_asset_thesis_service(
     graph_runner: AssetThesisGraphRunner = Depends(get_asset_thesis_graph_runner),
+    persistence_service: ThesisArtifactPersistenceService = Depends(
+        get_thesis_artifact_persistence_service
+    ),
 ) -> AssetThesisService:
-    return AssetThesisService(graph_runner=graph_runner)
+    return AssetThesisService(
+        graph_runner=graph_runner, persistence_service=persistence_service
+    )
 
 
 @cache
@@ -388,7 +431,6 @@ def get_thesis_company_facts_tool() -> CompanyFactsTool:
 
 @cache
 def get_thesis_data_preparation_graph() -> ThesisDataPreparationGraph:
-    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
     return ThesisDataPreparationGraph(
         get_sec_client(),
         SecFilingCorpusSelector(get_sec_client(), get_filing_ingestion_service()),
@@ -408,11 +450,32 @@ def get_thesis_generation_policy() -> GenerationPolicy:
 
 @cache
 def get_thesis_overview_graph() -> ThesisAssetOverviewGraph:
-    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
     return ThesisAssetOverviewGraph(
         get_thesis_section_retriever(),
         get_filing_context_builder(),
         ThesisOverviewPromptBuilder(),
+        OllamaChatClient(),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_thesis_catalysts_graph() -> ThesisCatalystsGraph:
+    return ThesisCatalystsGraph(
+        get_thesis_section_retriever(),
+        get_filing_context_builder(),
+        ThesisCatalystsPromptBuilder(),
+        OllamaChatClient(),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_thesis_risks_graph() -> ThesisRisksGraph:
+    return ThesisRisksGraph(
+        get_thesis_section_retriever(),
+        get_filing_context_builder(),
+        ThesisRisksPromptBuilder(),
         OllamaChatClient(),
         policy=get_thesis_generation_policy(),
     )
@@ -455,8 +518,16 @@ def get_thesis_valuation_policy() -> ValuationPolicy:
 
 
 @cache
+def get_thesis_synthesis_service() -> ThesisSynthesisService:
+    return ThesisSynthesisService(
+        OllamaChatClient(),
+        ThesisSynthesisPromptBuilder(),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
 def get_thesis_valuation_service() -> ThesisValuationService:
-    """Built for the dev CLI now; the endpoint wiring follows in Phase 5."""
     return ThesisValuationService(
         OllamaChatClient(),
         ThesisValuationPromptBuilder(),

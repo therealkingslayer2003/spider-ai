@@ -120,8 +120,20 @@ class MarketPriceEvidence(ThesisEvidenceSource):
     )
 
 
+class MarketCalendarEvidence(ThesisEvidenceSource):
+    """A scheduled corporate event from the market-data provider's calendar."""
+
+    kind: Literal["market_calendar"] = "market_calendar"
+    provider: Text
+    event: Literal["earnings_date"]
+    event_date: date
+    observed_at: AwareDatetime = Field(
+        description="When the schedule was observed; calendars have no history."
+    )
+
+
 ThesisEvidence = Annotated[
-    FilingEvidence | CompanyFactEvidence | MarketPriceEvidence,
+    FilingEvidence | CompanyFactEvidence | MarketPriceEvidence | MarketCalendarEvidence,
     Field(discriminator="kind"),
 ]
 

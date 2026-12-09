@@ -122,6 +122,8 @@ class ThesisDataPreparationGraph:
             evidence.append(market.quote.evidence)
         if market.history_evidence is not None:
             evidence.append(market.history_evidence)
+        if market.next_earnings is not None:
+            evidence.append(market.next_earnings)
         return {"market": market, "evidence": evidence}
 
     async def validate_data_readiness(

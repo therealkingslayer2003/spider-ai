@@ -24,9 +24,9 @@ answer provider and embedding response with isolated SQLite, raw-file, and
 Chroma stores; they verify source references, state transitions, and resume.
 
 The SEC filing RAG boundary supports storage, explicit-document ingestion,
-retrieval, and fixed-evidence analytical generation. The parent Thesis graph
-and `ThesisDataPreparationGraph` stub remain
-unchanged; an ordinary Thesis request still returns 501.
+retrieval, and fixed-evidence analytical generation. The Thesis analysis
+subgraphs use retrieval and packing through `SectionRetriever`; the isolated
+`SecFilingRagGraph` is not part of the Thesis endpoint.
 
 `app/domain/schemas/thesis_rag.py` holds filing-document, parsed-block, chunk,
 corpus-manifest, and retrieved-evidence contracts. One accession may contain a

@@ -14,18 +14,18 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
+from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
-from app.agents.asset_thesis.subgraphs import (
-    ThesisCatalystsGraph,
-    ThesisRisksGraph,
-)
+from app.agents.asset_thesis.synthesis import ThesisSynthesisService
+from app.agents.asset_thesis.valuation import ThesisValuationService
+from app.api import dependencies
 from app.api.dependencies import (
-    get_asset_thesis_graph,
     get_asset_thesis_graph_runner,
     get_asset_thesis_service,
 )
@@ -466,11 +466,9 @@ def test_available_price_requires_timestamp_and_source(thesis_payload, changes):
 
 
 @pytest.mark.asyncio
-async def test_service_signals_unimplemented_without_http_or_research_output():
-    graph = get_asset_thesis_graph()
-    runner = get_asset_thesis_graph_runner(thesis_graph=graph)
-    service = get_asset_thesis_service(graph_runner=runner)
-    assert isinstance(service, AssetThesisService)
+async def test_unconfigured_graph_signals_unimplemented_without_research_output():
+    runner = AssetThesisGraphRunner(thesis_graph=AssetThesisGraph())
+    service = AssetThesisService(graph_runner=runner)
     with pytest.raises(AssetThesisNotImplementedError) as caught:
         await service.get_thesis(
             AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
@@ -478,31 +476,71 @@ async def test_service_signals_unimplemented_without_http_or_research_output():
     assert not isinstance(caught.value, (HTTPException, ServiceError))
 
 
-def test_thesis_dependency_chain_injects_graph_into_runner_and_service():
-    graph = get_asset_thesis_graph()
-    runner = get_asset_thesis_graph_runner(thesis_graph=graph)
-    service = get_asset_thesis_service(graph_runner=runner)
+def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
+    stages = {
+        "get_thesis_data_preparation_graph": AsyncMock(spec=ThesisDataPreparationGraph),
+        "get_thesis_overview_graph": AsyncMock(spec=ThesisAssetOverviewGraph),
+        "get_thesis_catalysts_graph": AsyncMock(spec=ThesisCatalystsGraph),
+        "get_thesis_risks_graph": AsyncMock(spec=ThesisRisksGraph),
+        "get_thesis_valuation_service": AsyncMock(spec=ThesisValuationService),
+        "get_thesis_synthesis_service": AsyncMock(spec=ThesisSynthesisService),
+    }
+    for name, stage in stages.items():
+        monkeypatch.setattr(dependencies, name, lambda stage=stage: stage)
 
-    assert isinstance(graph, AssetThesisGraph)
-    assert isinstance(runner, AssetThesisGraphRunner)
+    graph = dependencies.get_asset_thesis_graph.__wrapped__()
+    runner = get_asset_thesis_graph_runner(thesis_graph=graph)
+    persistence = dependencies.get_thesis_artifact_persistence_service.__wrapped__()
+    service = get_asset_thesis_service(
+        graph_runner=runner, persistence_service=persistence
+    )
+
+    assert graph._data_preparation is stages["get_thesis_data_preparation_graph"]
+    assert graph._asset_overview is stages["get_thesis_overview_graph"]
+    assert graph._catalysts is stages["get_thesis_catalysts_graph"]
+    assert graph._risks is stages["get_thesis_risks_graph"]
+    assert graph._valuation is stages["get_thesis_valuation_service"]
+    assert graph._synthesis is stages["get_thesis_synthesis_service"]
     assert runner._thesis_graph is graph
     assert service.graph_runner is runner
+    assert service._persistence_service is persistence
+    assert set(persistence._prompt_versions) == {
+        "overview",
+        "valuation",
+        "catalysts",
+        "risks",
+        "synthesis",
+    }
 
 
 @pytest.mark.asyncio
-async def test_thesis_runner_passes_request_state_and_returns_validated_response(
-    thesis_payload,
+async def test_thesis_runner_passes_request_state_and_returns_run_metadata(
+    thesis_payload, prepared_data
 ):
     request = AssetThesisRequest(asset="EXAMPLE", asset_type="stock")
     thesis = StockAssetThesis.model_validate(thesis_payload)
+    as_of = datetime(2026, 9, 27, 12, tzinfo=UTC)
     graph = AsyncMock(spec=AssetThesisGraph)
-    graph.ainvoke.return_value = {"request": request, "final_response": thesis}
+    graph.ainvoke.return_value = {
+        "request": request,
+        "research_id": "research-1",
+        "as_of": as_of,
+        "prepared_data": prepared_data,
+        "dropped_claims": ["risks: dropped one"],
+        "final_response": thesis,
+    }
     runner = AssetThesisGraphRunner(thesis_graph=graph)
 
-    result = await runner.run(request)
+    result = await runner.run_result(request)
 
     graph.ainvoke.assert_awaited_once_with({"request": request})
-    assert result is thesis
+    assert result.thesis is thesis
+    assert (result.research_id, result.as_of) == ("research-1", as_of)
+    assert result.corpus_id == (
+        prepared_data.filings_index.corpus_id if prepared_data.filings_index else None
+    )
+    assert result.dropped_claims == ["risks: dropped one"]
+    assert await runner.run(request) is thesis
 
 
 @pytest.mark.parametrize(
@@ -595,6 +633,7 @@ def analysis_mocks(prepared_data, thesis):
     risks.ainvoke.return_value = {
         "result": thesis.thesis_risks_and_invalidation,
         "evidence": thesis.sources_and_evidence[:1],
+        "dropped_claims": ["risks: dropped one"],
     }
     return preparation, overview, catalysts, risks
 
@@ -652,6 +691,7 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     state["valuation"] = thesis.valuation
     expected_analysis_input = {
         "asset": "EXAMPLE",
+        "research_id": state["research_id"],
         "as_of": state["as_of"],
         "prepared_data": prepared_data,
         "asset_overview": thesis.asset_overview,
@@ -659,13 +699,18 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     }
     catalyst_update = await graph.run_current_catalysts(state)
     catalysts.ainvoke.assert_awaited_once_with(expected_analysis_input)
-    assert catalyst_update == {"current_catalysts": [], "evidence": []}
+    assert catalyst_update == {
+        "current_catalysts": [],
+        "evidence": [],
+        "dropped_claims": [],
+    }
 
     risk_update = await graph.run_thesis_risks_and_invalidation(state)
     risks.ainvoke.assert_awaited_once_with(expected_analysis_input)
     assert risk_update == {
         "thesis_risks_and_invalidation": thesis.thesis_risks_and_invalidation,
         "evidence": thesis.sources_and_evidence[:1],
+        "dropped_claims": ["risks: dropped one"],
     }
 
 
@@ -755,11 +800,12 @@ async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
             assert state["dropped_claims"] == []
             return {"short_thesis_overview": thesis.short_thesis_overview}
 
+        async def current_position(self, state):
+            order.append("current_position")
+            return {}
+
         async def assemble_and_validate(self, state):
             return {"final_response": thesis}
-
-        async def persist_thesis(self, state):
-            return {"final_response": state["final_response"]}
 
     graph = CompletedGraph(
         data_preparation=preparation,
@@ -788,7 +834,7 @@ async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
 
     assert order[0] == "valuation"
     assert set(order[1:3]) == {"catalysts", "risks"}
-    assert order[3:] == ["consistency_check"]
+    assert order[3:] == ["consistency_check", "current_position"]
     assert final_state["final_response"] is thesis
     assert {source.evidence_id for source in final_state["evidence"]} == {
         source.evidence_id for source in thesis.sources_and_evidence
@@ -841,7 +887,10 @@ def test_consistency_check_merges_duplicates_and_drops_invalid_citations(
     result = check_consistency(
         catalysts=[
             catalyst(thesis_payload, links=["revenue_growth"]),
-            catalyst(thesis_payload, title="Same award", links=["operating_margin"]),
+            catalyst(
+                thesis_payload, title=" contract  AWARD", links=["operating_margin"]
+            ),
+            catalyst(thesis_payload, title="Litigation settlement"),
             catalyst(thesis_payload, title="Invented", evidence_ids=["made-up"]),
             catalyst(thesis_payload, title="Late", evidence_ids=["filing-late"]),
         ],
@@ -855,7 +904,12 @@ def test_consistency_check_merges_duplicates_and_drops_invalid_citations(
         as_of=datetime(2026, 9, 27, 12, tzinfo=UTC),
     )
 
-    assert [item.title for item in result.catalysts] == ["Contract award"]
+    # Same normalized title + date + citations merges; a different event citing
+    # the same excerpt stays.
+    assert [item.title for item in result.catalysts] == [
+        "Contract award",
+        "Litigation settlement",
+    ]
     assert result.catalysts[0].linked_assumptions == [
         "revenue_growth",
         "operating_margin",
@@ -973,12 +1027,11 @@ def test_ineligible_preparation_requires_reason(thesis_payload):
     assert PreparedThesisData.model_validate(payload).ineligibility_reason
 
 
-def test_import_registration_openapi_and_501_without_clients():
+def test_import_registration_and_openapi_without_clients():
     # Fresh process proves import-time behavior as well as request dependency wiring.
     script = """
 from unittest.mock import patch
 from contextlib import ExitStack
-from fastapi.testclient import TestClient
 from app.llm.ollama_client import OllamaChatClient
 from app.market_data.fmp_provider import FmpProvider
 from app.market_data.yfinance_provider import YFinanceCompanyProfileProvider
@@ -995,15 +1048,9 @@ with ExitStack() as stack:
     operation = app.openapi()["paths"]["/api/v1/asset/thesis"]["post"]
     schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("/StockAssetThesis")
-    assert "501" in operation["responses"]
+    assert "502" in operation["responses"]
+    assert "501" not in operation["responses"]
     assert StockAssetThesis.model_json_schema()["properties"]["valuation"]
-    response = TestClient(app).post(
-        "/api/v1/asset/thesis", json={"asset": "example", "asset_type": "stock"}
-    )
-    assert response.status_code == 501, response.text
-    assert response.json() == {
-        "detail": "Asset thesis research is not implemented yet."
-    }
 """
     result = subprocess.run(
         [sys.executable, "-c", script],
