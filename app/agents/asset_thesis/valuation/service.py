@@ -1,8 +1,9 @@
 """T2 valuation: code derives inputs and runs the DCF; the model picks scenarios.
 
-Steps: historical base → base assumptions (code) → one schema-enforced call that
-picks low/base/high for the assumptions the working hypothesis affects → DCF,
-sensitivity range, reverse DCF and own-history multiples (code) → code label.
+Steps: historical base → base assumptions and history-based low/high operating
+cases (code) → one schema-enforced call that picks low/base/high for the
+assumptions the working hypothesis affects → DCF, model range (operating cases x
+sensitivity grid), reverse DCF and own-history multiples (code) → code label.
 Ineligible companies get a not-applicable valuation without a model call.
 """
 
@@ -36,10 +37,19 @@ from app.agents.asset_thesis.valuation.label import (
     valuation_label,
 )
 from app.agents.asset_thesis.valuation.multiples import own_history_multiples
+from app.agents.asset_thesis.valuation.operating_cases import (
+    OPERATING_ASSUMPTIONS,
+    HistoricalOperatingRange,
+    ScenarioPaths,
+    apply_scenarios,
+    historical_operating_range,
+    scenario_paths,
+)
 from app.agents.asset_thesis.valuation.policy import ValuationPolicy
 from app.domain.schemas.asset_thesis import (
     DcfAssumptionBasis,
     DcfAssumptions,
+    DcfOperatingCase,
     DcfResults,
     DcfSensitivityPoint,
     FinancialValue,
@@ -59,21 +69,6 @@ from app.llm.prompts.thesis_valuation_prompt_builder import (
 
 logger = logging.getLogger(__name__)
 _STAGE = "valuation"
-_FIELD = {
-    "revenue_growth": "revenue_growth",
-    "operating_margin": "operating_margin",
-    "tax_rate": "tax_rate",
-    "depreciation_and_amortization_to_revenue": (
-        "depreciation_and_amortization_to_revenue"
-    ),
-    "capital_expenditures_to_revenue": "capital_expenditures_to_revenue",
-    "change_in_working_capital_to_revenue": "change_in_working_capital_to_revenue",
-}
-_NON_NEGATIVE = {
-    "tax_rate",
-    "depreciation_and_amortization_to_revenue",
-    "capital_expenditures_to_revenue",
-}
 _BASE_METRICS = {
     "revenue",
     "operating_income",
@@ -186,17 +181,34 @@ class ThesisValuationService:
                 conclusion="uncertain",
             )
 
-        choices, notes = await self._choose_scenarios(prepared, overview, base)
-        assumptions = _apply(base.values, choices, self._policy)
-        outcome = run_dcf(base.revenue_base, assumptions, bridge)
-        grid = sensitivity_grid(
-            base.revenue_base,
-            assumptions,
-            bridge,
-            rate_step=self._policy.sensitivity_rate_step,
-            growth_step=self._policy.sensitivity_growth_step,
+        history = historical_operating_range(financials, self._policy)
+        paths = scenario_paths(base.values, self._policy, history)
+        choices, notes = await self._choose_scenarios(prepared, overview, base, paths)
+        assumptions = apply_scenarios(
+            base.values, paths, {c.assumption: c.scenario for c in choices}
         )
-        value_range = model_range([value for _, _, value in grid])
+        outcome = run_dcf(base.revenue_base, assumptions, bridge)
+        cases = {
+            "low": apply_scenarios(
+                assumptions, paths, dict.fromkeys(OPERATING_ASSUMPTIONS, "low")
+            ),
+            "base": assumptions,
+            "high": apply_scenarios(
+                assumptions, paths, dict.fromkeys(OPERATING_ASSUMPTIONS, "high")
+            ),
+        }
+        grid = [
+            (case, rate, growth, value)
+            for case, case_assumptions in cases.items()
+            for rate, growth, value in sensitivity_grid(
+                base.revenue_base,
+                case_assumptions,
+                bridge,
+                rate_step=self._policy.sensitivity_rate_step,
+                growth_step=self._policy.sensitivity_growth_step,
+            )
+        ]
+        value_range = model_range([value for *_, value in grid])
         conclusion = valuation_label(price, value_range)
         implied = (
             implied_revenue_growth(base.revenue_base, assumptions, bridge, price)
@@ -213,6 +225,7 @@ class ThesisValuationService:
             ),
             scenario_choices=choices,
             reference_price=reference,
+            operating_cases=_operating_cases(cases, history, base),
             calculated_results=DcfResults(
                 forecast_fcff=[FinancialValue(value=v) for v in outcome.fcff],
                 terminal_value=FinancialValue(value=outcome.terminal_value),
@@ -230,16 +243,20 @@ class ThesisValuationService:
             ),
             sensitivity=[
                 DcfSensitivityPoint(
+                    operating_case=case,
                     discount_rate=rate,
                     terminal_growth_rate=growth,
                     intrinsic_value_per_share=_value(value, bridge_reason),
                 )
-                for rate, growth, value in grid
+                for case, rate, growth, value in grid
             ],
             price_implied_view=price_view,
             price_implied_unavailable_reason=price_reason,
             historical_multiples=multiples.multiples,
-            limitations=_claims([*base.notes, *multiples.notes]),
+            limitations=_claims(
+                [*base.notes, _operating_case_note(history, self._policy)]
+                + multiples.notes
+            ),
         )
         logger.info(
             "thesis.valuation.done label=%s per_share=%s range=%s implied_growth=%s",
@@ -255,6 +272,7 @@ class ThesisValuationService:
         prepared: PreparedThesisData,
         overview: ThesisAssetOverview,
         base: BaseAssumptions,
+        paths: ScenarioPaths,
     ) -> tuple[list[ScenarioChoice], list[str]]:
         hypothesis = overview.working_hypothesis
         selectable = [
@@ -267,7 +285,7 @@ class ThesisValuationService:
         facts = build_facts_block(prepared.financials)
         registry = PromptEvidence()
         registry.add_company_facts(facts.facts)
-        table, offered = self._scenario_table(base.values, selectable)
+        table, offered = _scenario_table(paths, selectable)
         prompt = self._prompts.build(
             company_name=prepared.entity.name if prepared.entity else "the company",
             hypothesis=hypothesis.statement.text,
@@ -310,39 +328,69 @@ class ThesisValuationService:
             )
         return choices, notes
 
-    def _scenario_table(
-        self, values: DcfAssumptions, selectable: list[str]
-    ) -> tuple[str, list[float]]:
-        lines, offered = [], []
-        for assumption in selectable:
-            delta = self._policy.scenario_deltas[assumption]
-            yearly = [getattr(y, _FIELD[assumption]) for y in values.forecast_years]
-            cells = []
-            for scenario, sign in (("low", -1), ("base", 0), ("high", 1)):
-                shifted = [v + sign * delta for v in yearly]
-                offered.extend(round(v * 100, 1) for v in shifted)
-                cells.append(f"{scenario}: " + ", ".join(f"{v:.1%}" for v in shifted))
-            lines.append(f"- {assumption}: " + " | ".join(cells))
-        return "\n".join(lines), offered
+
+def _scenario_table(
+    paths: ScenarioPaths, selectable: list[ValuationAssumptionId]
+) -> tuple[str, list[float]]:
+    lines, offered = [], []
+    for assumption in selectable:
+        cells = []
+        for scenario in ("low", "base", "high"):
+            yearly = paths[assumption][scenario]
+            offered.extend(round(v * 100, 1) for v in yearly)
+            cells.append(f"{scenario}: " + ", ".join(f"{v:.1%}" for v in yearly))
+        lines.append(f"- {assumption}: " + " | ".join(cells))
+    return "\n".join(lines), offered
 
 
-def _apply(
-    values: DcfAssumptions, choices: list[ScenarioChoice], policy: ValuationPolicy
-) -> DcfAssumptions:
-    years = []
-    for year in values.forecast_years:
-        update = {}
-        for choice in choices:
-            sign = {"low": -1, "base": 0, "high": 1}[choice.scenario]
-            name = _FIELD[choice.assumption]
-            shifted = (
-                getattr(year, name) + sign * policy.scenario_deltas[choice.assumption]
+def _operating_cases(
+    cases: dict[str, DcfAssumptions],
+    history: HistoricalOperatingRange | None,
+    base: BaseAssumptions,
+) -> list[DcfOperatingCase]:
+    result = []
+    for case, values in cases.items():
+        first = values.forecast_years[0]
+        from_history = case != "base" and history is not None
+        result.append(
+            DcfOperatingCase(
+                case=case,
+                basis="selected_assumptions"
+                if case == "base"
+                else "company_history"
+                if from_history
+                else "policy_delta",
+                first_year_revenue_growth=first.revenue_growth,
+                operating_margin=first.operating_margin,
+                history_first_fiscal_year_end=history.first_year
+                if from_history
+                else None,
+                history_last_fiscal_year_end=history.last_year
+                if from_history
+                else None,
+                evidence_ids=history.evidence_ids
+                if from_history
+                else base.evidence_ids,
             )
-            if choice.assumption in _NON_NEGATIVE:
-                shifted = max(shifted, 0.0)
-            update[name] = shifted
-        years.append(year.model_copy(update=update))
-    return values.model_copy(update={"forecast_years": years})
+        )
+    return result
+
+
+def _operating_case_note(
+    history: HistoricalOperatingRange | None, policy: ValuationPolicy
+) -> str:
+    if history is None:
+        return (
+            f"Fewer than {policy.history_min_years} consecutive fiscal years of "
+            "revenue and operating income are reported, so the low and high "
+            "operating cases use the policy steps instead of company history."
+        )
+    return (
+        "The low and high operating cases use the weakest and strongest revenue "
+        "growth and operating margin reported in fiscal years "
+        f"{history.first_year.year} to {history.last_year.year}; past results do "
+        "not guarantee future ones."
+    )
 
 
 def _historical_base(prepared: PreparedThesisData) -> list[ThesisFinancialInput]:

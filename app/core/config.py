@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
     thesis_market_history_period: str = "5y"
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
-    thesis_dcf_policy_version: str = "thesis-dcf-v1"
+    thesis_dcf_policy_version: str = "thesis-dcf-v2"
     thesis_dcf_discount_rate: float = Field(default=0.09, gt=0, lt=1)
     thesis_dcf_terminal_growth_rate: float = Field(default=0.025, gt=-1, lt=1)
     thesis_dcf_sensitivity_rate_step: float = Field(default=0.01, gt=0)
@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     thesis_dcf_growth_floor: float = Field(default=-0.05, gt=-1)
     thesis_dcf_growth_cap: float = Field(default=0.25, lt=1)
     thesis_dcf_fallback_tax_rate: float = Field(default=0.21, ge=0, le=1)
+    thesis_dcf_history_min_years: int = Field(default=4, ge=3, le=8)
     thesis_dcf_scenario_growth_delta: float = Field(default=0.02, gt=0)
     thesis_dcf_scenario_margin_delta: float = Field(default=0.02, gt=0)
     thesis_dcf_scenario_tax_delta: float = Field(default=0.02, gt=0)

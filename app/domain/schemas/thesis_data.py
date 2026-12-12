@@ -55,6 +55,13 @@ class PreparedFinancials(BaseModel):
     annual: list[ThesisFinancialInput] = Field(
         description="Duration metrics for each complete fiscal year."
     )
+    history: list[ThesisFinancialInput] = Field(
+        default_factory=list,
+        description=(
+            "Revenue and operating income for up to eight complete fiscal years, "
+            "newest first; the source of the valuation's low/high operating cases."
+        ),
+    )
     balance_sheet: list[ThesisFinancialInput] = Field(
         description="Instants at each fiscal year end and the latest reported date."
     )

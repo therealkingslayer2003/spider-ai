@@ -498,6 +498,7 @@ def get_thesis_valuation_policy() -> ValuationPolicy:
         growth_floor=settings.thesis_dcf_growth_floor,
         growth_cap=settings.thesis_dcf_growth_cap,
         fallback_tax_rate=settings.thesis_dcf_fallback_tax_rate,
+        history_min_years=settings.thesis_dcf_history_min_years,
         scenario_deltas={
             "revenue_growth": settings.thesis_dcf_scenario_growth_delta,
             "operating_margin": settings.thesis_dcf_scenario_margin_delta,

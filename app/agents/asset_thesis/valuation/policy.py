@@ -15,6 +15,7 @@ class ValuationPolicy:
     growth_floor: float
     growth_cap: float
     fallback_tax_rate: float
+    history_min_years: int
     scenario_deltas: dict[ValuationAssumptionId, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -30,5 +31,7 @@ class ValuationPolicy:
             raise ValueError("Terminal growth must stay below the discount rate.")
         if self.discount_rate - self.sensitivity_rate_step <= 0:
             raise ValueError("The lowest sensitivity discount rate must be positive.")
+        if self.history_min_years < 3:
+            raise ValueError("Operating cases need at least three fiscal years.")
         if {"discount_rate", "terminal_growth_rate"} & self.scenario_deltas.keys():
             raise ValueError("Discount rate and terminal growth are policy-owned.")

@@ -124,7 +124,7 @@ That's the whole model. The real code (`run_dcf`) does exactly these steps.
 
 ## 6. Where each input comes from, and why
 
-Everything comes from SEC **Company Facts**: the numbers companies tag in their official filings. We use the latest three fiscal years. `valuation/assumptions.py` derives each input in code:
+Everything comes from SEC **Company Facts**: the numbers companies tag in their official filings. We use the latest three fiscal years for the base inputs, and up to eight for the low/high operating cases (section 7). `valuation/assumptions.py` derives each input in code:
 
 | Input | How it is set | Why |
 | --- | --- | --- |
@@ -142,12 +142,24 @@ The configured values live in `.env` (`THESIS_DCF_*`) under a **policy version**
 
 ## 7. From one number to a range, and the label
 
-One value per share would be false precision. The two inputs nobody can measure precisely are the discount rate and terminal growth. So `sensitivity_grid` recomputes the value for:
+One value per share would be false precision. Two kinds of uncertainty matter, and the range covers both.
+
+**1. How the business performs (operating cases).** `valuation/operating_cases.py` builds three versions of the forecast:
+
+- **low:** revenue growth starts at the company's *weakest* reported year-over-year growth, and the operating margin stays at its *lowest* reported annual margin;
+- **base:** the inputs from section 6 (with any scenario T2 chose);
+- **high:** the *strongest* reported growth and the *highest* reported margin.
+
+The extremes come from up to eight fiscal years of SEC Company Facts, so they are real, citable numbers, not guesses. Growth still fades to terminal growth and stays inside the policy floor/cap (−5% to 25%), so one acquisition year cannot produce an absurd case. The years must be consecutive, and at least `THESIS_DCF_HISTORY_MIN_YEARS` (4) are needed. With less history, low/high fall back to base ∓ the policy step, and `limitations` says so. This is the analyst habit of anchoring bull and bear cases in the company's own track record, the "football field" of value ranges.
+
+**2. The inputs nobody can measure precisely (sensitivity grid).** For each operating case, `sensitivity_grid` recomputes the value for:
 
 - discount rate 8%, 9%, 10%
 - terminal growth 2%, 2.5%, 3%
 
-That gives a 3 × 3 grid of nine values. The lowest and highest form the **model range**.
+That gives 3 cases × 9 grid points = 27 values. The lowest and highest form the **model range**. `operating_cases` in the output shows each case's growth, margin, source years and evidence; each sensitivity point names its case.
+
+**What the range does not claim.** It is not a probability band: past extremes don't bound the future, and the grid steps are a convention (common sensitivity-table steps), recorded under the policy version. What it does guarantee is that a strong label (`undervalued`/`overvalued`) only appears when the price is outside every combination of the company's own best/worst history and the standard discount-rate and terminal-growth band.
 
 The **valuation label** (`valuation/label.py`) is then a plain comparison of the price with that range:
 
@@ -187,11 +199,11 @@ Comparing against peers would need reliable peer data, which v1 doesn't have.
 
 **Where the language model is allowed in (scenarios).** T1 wrote a working hypothesis, for example "growth depends on cross-border volume recovering", and named the inputs it affects. For each of those inputs, T2 offers the model a fixed menu of three levels:
 
-- low = base − delta
+- low
 - base
-- high = base + delta
+- high
 
-The deltas are configured: 2 points for growth, margin and tax; 1 point for the ratios. The model picks one level and cites evidence for its choice. It cannot invent a number. A rationale containing an unsupported percentage is reverted to base. The discount rate and terminal growth are never on the menu.
+For revenue growth and operating margin, low and high are the history-based operating cases from section 7. For the other inputs (and for growth/margin when history is too short), low/high = base ∓ a configured delta: 2 points for tax, 1 point for the ratios. The model picks one level and cites evidence for its choice. It cannot invent a number. A rationale containing an unsupported percentage is reverted to base. The discount rate and terminal growth are never on the menu.
 
 **T3 catalysts and T4 risks.** Both receive the valuation inputs as background. Each catalyst records which assumption IDs it could change (`linked_assumptions`), and each risk records which it threatens (`affected_assumptions`). This is how "materiality is judged against the valuation" becomes concrete:
 
@@ -278,7 +290,7 @@ Lesson: run the pipeline live, not only on fixtures.
 ## 13. Known limitations
 
 - **One discount rate for all companies.** It ignores real differences in risk. Read the sensitivity range, not the midpoint.
-- **History drives the forecast.** A company at a turning point (new product, lost customer) is forecast as if the past continues. The hypothesis-driven scenarios adjust this only by one fixed step.
+- **History drives the forecast and the range.** A company at a turning point (new product, lost customer) is forecast as if the past continues; the low/high cases only span what it has already done. An acquisition year inflates the high growth case (the policy cap limits it).
 - **Latest balance sheet only.** The equity bridge uses the latest reported debt, cash and shares. Multiples history uses those latest values for every month, because Company Facts have no reliable monthly history.
 - **Reverse DCF varies growth only.** "The price implies X% growth" holds the margin and everything else fixed. A margin expansion story could justify the price differently.
 - **Not financial advice.** The output describes a model under stated assumptions.
@@ -289,6 +301,7 @@ Lesson: run the pipeline live, not only on fixtures.
 | --- | --- |
 | `valuation/assumptions.py` | Derives the base inputs from three fiscal years of Company Facts. |
 | `valuation/dcf.py` | `run_dcf`, `sensitivity_grid`, `implied_revenue_growth`: pure functions. |
+| `valuation/operating_cases.py` | Low/high operating cases from reported history; the scenario paths T2 offers and applies. |
 | `valuation/label.py` | Model range and valuation label. |
 | `valuation/multiples.py` | Own-history multiples. |
 | `valuation/policy.py` | `ValuationPolicy`: the configured inputs and their safety checks. |

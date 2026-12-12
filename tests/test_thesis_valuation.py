@@ -56,6 +56,7 @@ def _policy(**changes: Any) -> ValuationPolicy:
         "growth_floor": -0.05,
         "growth_cap": 0.25,
         "fallback_tax_rate": 0.21,
+        "history_min_years": 4,
         "scenario_deltas": DELTAS,
     }
     values.update(changes)
@@ -299,7 +300,16 @@ async def test_service_applies_chosen_scenarios_and_labels_in_code():
         valuation.scenario_choices[0].rationale.evidence_ids[0].startswith("sec-fact:")
     )
     assert any("ignored choice for tax_rate" in note for note in outcome.notes)
-    assert len(valuation.sensitivity) == 9
+    # Three operating cases x the 3x3 sensitivity grid; three fiscal years are
+    # too few for history cases, so low/high fall back to the policy steps.
+    assert len(valuation.sensitivity) == 27
+    assert [c.case for c in valuation.operating_cases] == ["low", "base", "high"]
+    assert [c.basis for c in valuation.operating_cases] == [
+        "policy_delta",
+        "selected_assumptions",
+        "policy_delta",
+    ]
+    assert any("policy steps" in c.text for c in valuation.limitations)
     per_share = valuation.calculated_results.intrinsic_value_per_share.value
     assert per_share is not None
     assert outcome.conclusion in {"undervalued", "fairly_valued", "overvalued"}

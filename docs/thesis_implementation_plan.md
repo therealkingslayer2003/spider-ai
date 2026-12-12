@@ -141,11 +141,12 @@ Implementation notes: WACC is one configured value (9%) with terminal growth 2.5
   - base assumptions from history (versioned policy);
   - FCFF DCF;
   - the EV → equity → per-share bridge;
-  - the WACC × terminal-growth sensitivity grid;
+  - low/high operating cases from up to eight reported fiscal years (weakest/strongest growth, lowest/highest margin; `operating_cases.py`, policy `thesis-dcf-v2`);
+  - the WACC × terminal-growth sensitivity grid, run for each operating case;
   - reverse DCF (bisection on the year 1–5 growth, other inputs held constant);
   - own-history multiples;
-  - the label rule: price below, within or above the sensitivity range; `uncertain` when the range is unavailable.
-- **LLM step (small).** Given the working hypothesis and supplied scenario IDs per affected assumption (for example `revenue_growth: low|base|high`), the LLM picks one per assumption, with a rationale claim. Code applies the deltas from config.
+  - the label rule: price below, within or above the model range (min–max over operating cases × grid); `uncertain` when the range is unavailable.
+- **LLM step (small).** Given the working hypothesis and supplied scenario IDs per affected assumption (for example `revenue_growth: low|base|high`), the LLM picks one per assumption, with a rationale claim. Code applies the history cases for growth and margin and the config deltas for the rest.
 - **Not eligible.** No LLM call: build the `not_applicable` valuation with nulls and reasons.
 - The parent `valuation` node calls a `ThesisValuationService` injected through the graph constructor.
 
@@ -192,6 +193,7 @@ Implementation notes (where the code differs from the text above):
 - **T6** (`assembly.py`) filters the merged evidence to cited IDs and raises `ServiceError` without retry when validation fails.
 - **Endpoint.** The 501 response is gone; `AssetThesisNotImplementedError` now only signals an unconfigured graph in tests. The request is synchronous and takes minutes.
 - **Live MA through the endpoint (2026-12-08):** HTTP 200 in 677 s, saved as one `thesis_research_artifact` row; label `overvalued` (price $677.22 vs model range $334.53–$531.40; implied growth 22.1% vs 14.3% historical); 5 catalysts, 6 risks, 69 cited sources; no T5 claim was replaced. Finding: T5 rendered net debt ÷ operating income (0.73) as "73.0%", because every `ratio` metric is formatted as a percentage; a leverage multiple needs its own display.
+- **Live MA with `thesis-dcf-v2` history cases (2026-12-12):** HTTP 200 in 735 s, saved from the graph's `persist_thesis` node. History covered FY2018–FY2025. Low case: growth −5% (2020's −9.4% clamped by the floor), margin 48.7%; high case: growth 23.4% (the 2021 rebound), margin 57.6%. The model range widened from $334.53–$531.40 to $170.40–$685.40, so the label moved from `overvalued` to `fairly_valued` at a $661.33 price. Finding: with extremes, one-off years (the 2020 shock, the 2021 rebound) set the range, and a range this wide says little. Whether to use extremes, less extreme years, or `uncertain` above a width threshold is for the valuation backtest to decide.
 
 ## Critical files
 

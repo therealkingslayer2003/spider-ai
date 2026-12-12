@@ -7,6 +7,9 @@ Policy (versioned by ``NORMALIZER_VERSION``):
 - for the same period, the most recently filed value wins (restatements);
 - annual facts are ~one-year durations from 10-K filings; quarterly facts are
   ~three-month durations;
+- revenue and operating income are also kept for up to ``HISTORY_YEARS``
+  complete fiscal years (newest first); the valuation sets its low/high
+  operating cases from them;
 - total debt is ``LongTermDebt`` (or its noncurrent + current parts) plus
   short-term borrowings and commercial paper reported at the same date.
 Missing facts become null values with a reason; absence is never zero.
@@ -26,7 +29,9 @@ from app.domain.schemas.asset_thesis import (
 from app.domain.schemas.thesis_data import PreparedFinancials
 from app.market_data.sec_edgar_provider import archive_base
 
-NORMALIZER_VERSION = "sec-company-facts-v3"
+NORMALIZER_VERSION = "sec-company-facts-v4"
+HISTORY_YEARS = 8
+_HISTORY_METRICS: tuple[FinancialMetric, ...] = ("revenue", "operating_income")
 
 _ANNUAL_DAYS = range(350, 381)
 _QUARTER_DAYS = range(80, 101)
@@ -132,8 +137,9 @@ def normalize_company_facts(
         for fact in builder.facts("us-gaap", concept, "USD")
         if fact.days in _ANNUAL_DAYS and fact.form.startswith("10-K")
     ]
-    fiscal_year_ends = sorted({fact.end for fact in annual_revenue}, reverse=True)
-    fiscal_year_ends = _distinct_periods(fiscal_year_ends)[:3]
+    all_year_ends = sorted({fact.end for fact in annual_revenue}, reverse=True)
+    history_year_ends = _distinct_periods(all_year_ends)[:HISTORY_YEARS]
+    fiscal_year_ends = history_year_ends[:3]
     if len(fiscal_year_ends) < 3:
         gaps.append(
             f"Company Facts cover {len(fiscal_year_ends)} complete fiscal years of "
@@ -144,6 +150,12 @@ def normalize_company_facts(
         builder.duration(metric, end, _ANNUAL_DAYS, annual_only=True)
         for end in fiscal_year_ends
         for metric in _DURATION_CONCEPTS
+    ]
+
+    history = [
+        builder.duration(metric, end, _ANNUAL_DAYS, annual_only=True)
+        for end in history_year_ends
+        for metric in _HISTORY_METRICS
     ]
 
     quarterly = builder.quarterly(gaps)
@@ -175,6 +187,7 @@ def normalize_company_facts(
         latest_periodic_accession=latest_periodic_accession,
         fiscal_year_ends=fiscal_year_ends,
         annual=annual,
+        history=history,
         balance_sheet=balance_sheet,
         quarterly=quarterly,
         evidence=builder.evidence(),

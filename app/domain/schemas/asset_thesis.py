@@ -334,7 +334,31 @@ class DcfResults(BaseModel):
     )
 
 
+ScenarioId = Literal["low", "base", "high"]
+
+
+class DcfOperatingCase(BaseModel):
+    """Revenue growth and operating margin of one operating case (year 1)."""
+
+    case: ScenarioId
+    basis: Literal["company_history", "policy_delta", "selected_assumptions"] = Field(
+        description=(
+            "company_history: weakest/strongest reported year; policy_delta: base "
+            "-/+ the configured step; selected_assumptions: the base DCF inputs."
+        )
+    )
+    first_year_revenue_growth: Rate = Field(gt=-1)
+    operating_margin: Rate
+    history_first_fiscal_year_end: date | None = None
+    history_last_fiscal_year_end: date | None = None
+    evidence_ids: EvidenceIds
+
+
 class DcfSensitivityPoint(BaseModel):
+    operating_case: ScenarioId = Field(
+        default="base",
+        description="Operating case whose growth and margin this point uses.",
+    )
     discount_rate: Rate = Field(gt=0)
     terminal_growth_rate: Rate = Field(gt=-1)
     intrinsic_value_per_share: FinancialValue = Field(
@@ -384,9 +408,6 @@ class HistoricalMultiple(BaseModel):
         return self
 
 
-ScenarioId = Literal["low", "base", "high"]
-
-
 class ScenarioChoice(BaseModel):
     """The scenario chosen for one assumption the working hypothesis affects."""
 
@@ -414,7 +435,16 @@ class ThesisValuation(BaseModel):
     )
     reference_price: ThesisReferencePrice
     calculated_results: DcfResults
-    sensitivity: list[DcfSensitivityPoint]
+    operating_cases: list[DcfOperatingCase] = Field(
+        default_factory=list,
+        description="Low/base/high operating cases the model range covers.",
+    )
+    sensitivity: list[DcfSensitivityPoint] = Field(
+        description=(
+            "Value per share for each operating case x discount rate x terminal "
+            "growth; its min-max is the model range."
+        )
+    )
     price_implied_view: PriceImpliedView | None
     price_implied_unavailable_reason: Text | None = None
     historical_multiples: list[HistoricalMultiple]

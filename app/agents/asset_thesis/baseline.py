@@ -84,10 +84,22 @@ def _valuation_lines(valuation: ThesisValuation, pct) -> list[str]:
         [point.intrinsic_value_per_share.value for point in valuation.sensitivity]
     )
     price = valuation.reference_price.value
+    for case in valuation.operating_cases:
+        source = {
+            "company_history": "weakest/strongest reported year",
+            "policy_delta": "base -/+ policy step",
+            "selected_assumptions": "the assumptions above",
+        }[case.basis]
+        lines.append(
+            f"- {case.case.capitalize()} operating case ({source}): year-1 revenue "
+            f"growth {pct(case.first_year_revenue_growth)}, operating margin "
+            f"{pct(case.operating_margin)}"
+        )
     if value_range is not None:
         lines.append(
             f"- Model range: ${value_range[0]:,.2f} to ${value_range[1]:,.2f} per "
-            "share under the stated assumptions"
+            "share across the operating cases, discount rates, and terminal growth "
+            "rates, under the stated assumptions"
         )
     if price is not None:
         lines.append(f"- Reference price: ${price:,.2f}")
