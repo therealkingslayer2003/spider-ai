@@ -25,6 +25,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 ```
 
 - Ruff: line length 88, rules `E,F,I,UP`; pre-commit runs ruff and ruff-format. pytest uses `asyncio_mode = "auto"`, and `tests/conftest.py` uses a temp SQLite DB with LangSmith disabled.
+- Valuation backtest (no LLM; `--fetch` freezes missing SEC/yfinance data under `data/backtest/`): `uv run python -m backtest.run --dataset smoke [--fetch]`.
 - Some `tests/rag/*_cli.py` files are also developer CLIs (`python -m tests.rag.<name> --fixture MA ...`); see `docs/thesis_rag_skeleton.md`.
 - Evals are never run by pytest and need judge models in `.env`: `python -m evals.asset_snapshot.run [--validate-only|--deterministic-only|--case ID]`, `python -m evals.thesis_rag.prepare`, then `python -m evals.thesis_rag.run_all --all [--mode retrieval|end_to_end]`. Only `approved` cases run by default.
 
@@ -45,6 +46,7 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 | `app/llm/`, `app/llm/prompts/` | Model-client abstraction/adapters; prompt templates, builders, and projections. |
 | `app/infrastructure/db/` | Async SQLAlchemy/SQLite, ORM models, focused DAOs, and numbered SQL migrations. |
 | `app/core/` | Settings, logging, and shared exceptions. |
+| `backtest/` | Valuation backtest: frozen past data, point-in-time cases, code-only valuation runs; production never imports it. |
 | `evals/` | Local eval harnesses; they import `app`, and production code never imports `evals` or branches on evaluation mode. |
 
 - Follow existing naming and constructor injection. Nodes depend on capabilities; vendor selection belongs in tools/providers. Avoid vendor clients or SQL in endpoints and graph nodes.

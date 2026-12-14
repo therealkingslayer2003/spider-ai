@@ -1,0 +1,6 @@
+{
+  "name": "smoke-v1",
+  "purpose": "B0 check: one company on four past dates, one before its 2014 10-for-1 split, reproduced by hand.",
+  "companies": [{"ticker": "MA", "cik": "0001141391"}],
+  "as_of_dates": ["2013-04-01", "2016-04-01", "2019-04-01", "2022-04-01"]
+}

@@ -247,6 +247,19 @@ class YFinanceMarketHistoryProvider:
             )
         return sorted(bars, key=lambda bar: bar.day)
 
+    async def split_history(self, asset: str) -> list[tuple[date, float]]:
+        """Stock splits as (US/Eastern day, ratio), oldest first; 10.0 = 10-for-1.
+
+        ``daily_history`` closes are already adjusted for these splits.
+        """
+        series = await self._call(asset, lambda ticker: ticker.splits)
+        splits: list[tuple[date, float]] = []
+        for index, ratio in getattr(series, "items", lambda: [])():
+            value = self._number(ratio)
+            if value is not None and value > 0:
+                splits.append((_eastern_day(index), value))
+        return sorted(splits)
+
     async def intraday_minutes(self, asset: str) -> list[tuple[datetime, float]]:
         frame = await self._call(
             asset,
