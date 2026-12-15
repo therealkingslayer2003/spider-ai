@@ -19,6 +19,7 @@ from app.domain.schemas.asset_thesis import (
     ThesisRisksAndInvalidation,
     ThesisValuation,
 )
+from app.domain.schemas.market_expectations import PreparedExpectations
 from app.domain.schemas.thesis_data import (
     PreparedFilingCorpus,
     PreparedFinancials,
@@ -51,6 +52,7 @@ class PreparedThesisData(BaseModel):
     filings_index: PreparedFilingCorpus | None
     financials: PreparedFinancials | None
     market_data: PreparedMarketData | None
+    expectations: PreparedExpectations | None = None
     coverage: ThesisDataCoverage
     data_gaps: list[ReferenceText] = Field(default_factory=list)
     valuation_eligibility: Literal["eligible", "not_eligible"] = Field(

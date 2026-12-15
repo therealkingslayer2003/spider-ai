@@ -78,12 +78,13 @@ class PromptEvidence:
         return {record.evidence_id: self._add("P", record) for record in records}
 
     def add_records(self, records: Iterable[ThesisEvidence]) -> dict[str, str]:
-        """Assign labels by kind (filing E, fact F, market P); ID → label."""
+        """Assign labels by kind (filing E, fact F, price P, expectations X)."""
         prefixes = {
             "filing": "E",
             "company_fact": "F",
             "market_price": "P",
             "market_calendar": "P",
+            "market_expectations": "X",
         }
         return {
             record.evidence_id: self._add(prefixes[record.kind], record)

@@ -177,7 +177,7 @@ async def test_database_initialization_creates_file_schema_and_pragmas(
         assert foreign_keys == 1
         assert str(journal_mode).lower() == "wal"
         assert busy_timeout == 5000
-        assert applied_migrations == 5
+        assert applied_migrations == 6
         assert filing_chunk_columns["text"] == 1
         assert filing_chunk_columns["token_count"] == 1
         assert "ix_research_artifact_asset_created_at" in indexes

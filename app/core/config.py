@@ -79,6 +79,14 @@ class Settings(BaseSettings):
     thesis_llm_infra_backoff_seconds: float = Field(default=1.0, ge=0)
     thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
     thesis_market_history_period: str = "5y"
+    thesis_expectations_max_age_minutes: int = Field(default=60, gt=0)
+    thesis_expectations_target_window_days: int = Field(default=365, gt=0)
+    thesis_expectations_split_min_firms: int = Field(default=8, ge=4)
+    thesis_expectations_max_option_spread: float = Field(default=0.25, gt=0, le=1)
+    thesis_expectations_earnings_moves: int = Field(default=8, gt=0)
+    thesis_expectations_revenue_base_tolerance: float = Field(
+        default=0.01, ge=0, lt=0.1
+    )
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
     thesis_dcf_policy_version: str = "thesis-dcf-v2"
     thesis_dcf_discount_rate: float = Field(default=0.09, gt=0, lt=1)

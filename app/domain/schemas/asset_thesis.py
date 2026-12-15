@@ -132,8 +132,29 @@ class MarketCalendarEvidence(ThesisEvidenceSource):
     )
 
 
+class MarketExpectationsEvidence(ThesisEvidenceSource):
+    """A snapshot of what analysts, options traders or short sellers expect."""
+
+    kind: Literal["market_expectations"] = "market_expectations"
+    provider: Text
+    view: Literal[
+        "analyst_targets",
+        "analyst_estimates",
+        "analyst_ratings",
+        "options_implied_move",
+        "short_interest",
+    ]
+    observed_at: AwareDatetime = Field(
+        description="When the snapshot was taken; most views have no history."
+    )
+
+
 ThesisEvidence = Annotated[
-    FilingEvidence | CompanyFactEvidence | MarketPriceEvidence | MarketCalendarEvidence,
+    FilingEvidence
+    | CompanyFactEvidence
+    | MarketPriceEvidence
+    | MarketCalendarEvidence
+    | MarketExpectationsEvidence,
     Field(discriminator="kind"),
 ]
 

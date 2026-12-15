@@ -14,8 +14,10 @@ from app.agents.asset_snapshot.tools import (
 )
 from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
+from app.agents.asset_thesis.data_preparation.expectations import ExpectationsPolicy
 from app.agents.asset_thesis.data_preparation.tools import (
     CompanyFactsTool,
+    ExpectationsTool,
     MarketDataTool,
 )
 from app.agents.asset_thesis.generation import GenerationPolicy
@@ -74,6 +76,7 @@ from app.llm.tokenization import (
 )
 from app.market_data.fmp_provider import FmpProvider
 from app.market_data.sec_edgar_provider import SecEdgarClient
+from app.market_data.yfinance_expectations import YFinanceExpectationsProvider
 from app.market_data.yfinance_provider import (
     YFinanceCompanyProfileProvider,
     YFinanceMarketHistoryProvider,
@@ -421,6 +424,25 @@ def get_thesis_market_data_tool() -> MarketDataTool:
 
 
 @cache
+def get_thesis_expectations_tool() -> ExpectationsTool:
+    settings = get_settings()
+    return ExpectationsTool(
+        YFinanceExpectationsProvider(),
+        get_source_data_repository(),
+        policy=ExpectationsPolicy(
+            target_window_days=settings.thesis_expectations_target_window_days,
+            split_min_firms=settings.thesis_expectations_split_min_firms,
+            max_option_spread=settings.thesis_expectations_max_option_spread,
+            earnings_moves=settings.thesis_expectations_earnings_moves,
+            revenue_base_tolerance=(
+                settings.thesis_expectations_revenue_base_tolerance
+            ),
+        ),
+        max_age=timedelta(minutes=settings.thesis_expectations_max_age_minutes),
+    )
+
+
+@cache
 def get_thesis_company_facts_tool() -> CompanyFactsTool:
     return CompanyFactsTool(get_sec_client(), get_source_data_repository())
 
@@ -432,6 +454,7 @@ def get_thesis_data_preparation_graph() -> ThesisDataPreparationGraph:
         SecFilingCorpusSelector(get_sec_client(), get_filing_ingestion_service()),
         get_thesis_company_facts_tool(),
         get_thesis_market_data_tool(),
+        get_thesis_expectations_tool(),
     )
 
 

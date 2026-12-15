@@ -10,7 +10,9 @@ from sqlalchemy import select
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.models import SourceDataRecordModel
 
-SourceDataKind = Literal["quote", "daily_history", "earnings_date", "company_facts"]
+SourceDataKind = Literal[
+    "quote", "daily_history", "earnings_date", "company_facts", "market_expectations"
+]
 
 
 @dataclass(frozen=True)

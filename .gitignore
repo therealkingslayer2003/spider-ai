@@ -66,3 +66,6 @@ evals/reports/
 # Python wheel metadata
 pip-wheel-metadata/
 docs/Spider_AI_Local_Research_Playbook_EN.md
+docs/thesis_v1_replan.md
+docs/valuation_backtest_design.md
+docs/valuation_backtest_explained.md

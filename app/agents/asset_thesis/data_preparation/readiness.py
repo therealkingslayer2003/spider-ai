@@ -10,6 +10,7 @@ and REITs) is excluded. Ineligible companies still get the rest of the thesis.
 from app.agents.asset_thesis.rag.corpus_selector import CorpusSelection
 from app.agents.asset_thesis.state import PreparedThesisData
 from app.domain.schemas.asset_thesis import CorpusCoverage, ThesisDataCoverage
+from app.domain.schemas.market_expectations import PreparedExpectations
 from app.domain.schemas.thesis_data import (
     PreparedFilingCorpus,
     PreparedFinancials,
@@ -28,6 +29,7 @@ def build_prepared_data(
     selection: CorpusSelection,
     financials: PreparedFinancials | None,
     market: PreparedMarketData | None,
+    expectations: PreparedExpectations | None = None,
 ) -> PreparedThesisData:
     corpus = _corpus_reference(entity, selection)
     eligibility_reason = ineligibility_reason(entity, financials)
@@ -35,12 +37,17 @@ def build_prepared_data(
         *selection.gaps,
         *(financials.gaps if financials else ["Company Facts are unavailable."]),
         *(market.gaps if market else ["Market data is unavailable."]),
+        *(
+            f"Expectations: {gap}"
+            for gap in (expectations.gaps if expectations else [])
+        ),
     ]
     return PreparedThesisData(
         entity=entity,
         filings_index=corpus,
         financials=financials,
         market_data=market,
+        expectations=expectations,
         coverage=_coverage(selection, financials, market, gaps),
         data_gaps=gaps,
         valuation_eligibility="eligible"

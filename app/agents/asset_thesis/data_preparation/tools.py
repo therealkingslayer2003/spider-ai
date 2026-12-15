@@ -9,6 +9,10 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from app.agents.asset_thesis.data_preparation.expectations import (
+    ExpectationsPolicy,
+    build_expectations,
+)
 from app.agents.asset_thesis.data_preparation.freshness import (
     EASTERN,
     company_facts_are_fresh,
@@ -21,6 +25,10 @@ from app.agents.asset_thesis.data_preparation.freshness import (
 from app.domain.schemas.asset_thesis import (
     MarketCalendarEvidence,
     MarketPriceEvidence,
+)
+from app.domain.schemas.market_expectations import (
+    ExpectationsSnapshot,
+    PreparedExpectations,
 )
 from app.domain.schemas.thesis_data import (
     MarketQuote,
@@ -38,10 +46,12 @@ from app.market_data.sec_company_facts import (
     normalize_company_facts,
 )
 from app.market_data.sec_edgar_provider import SecEdgarClient
+from app.market_data.yfinance_expectations import YFinanceExpectationsProvider
 
 logger = logging.getLogger(__name__)
 
 MARKET_PAYLOAD_VERSION = "market-history-v1"
+EXPECTATIONS_PAYLOAD_VERSION = "expectations-v4"
 _MINUTE = timedelta(minutes=1)
 
 
@@ -370,3 +380,86 @@ class CompanyFactsTool:
 
 def _optional_date(value: Any) -> date | None:
     return date.fromisoformat(value) if isinstance(value, str) else None
+
+
+class ExpectationsTool:
+    """Reuse a fresh expectations snapshot, otherwise fetch and append one."""
+
+    def __init__(
+        self,
+        provider: YFinanceExpectationsProvider,
+        repository: SourceDataRepository,
+        *,
+        policy: ExpectationsPolicy,
+        max_age: timedelta,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._provider = provider
+        self._repository = repository
+        self._policy = policy
+        self._max_age = max_age
+        self._clock = clock
+
+    async def prepare(
+        self,
+        *,
+        asset: str,
+        as_of: datetime,
+        filings: list[dict[str, Any]],
+        market: PreparedMarketData | None,
+        financials: PreparedFinancials | None,
+    ) -> PreparedExpectations:
+        snapshot = await self._snapshot(asset, as_of, market)
+        return build_expectations(
+            asset=asset,
+            as_of=as_of,
+            snapshot=snapshot,
+            filings=filings,
+            market=market,
+            financials=financials,
+            policy=self._policy,
+        )
+
+    async def _snapshot(
+        self, asset: str, as_of: datetime, market: PreparedMarketData | None
+    ) -> ExpectationsSnapshot | None:
+        stored = [
+            ExpectationsSnapshot.model_validate(record.payload)
+            for record in await self._repository.newest(
+                asset=asset,
+                kind="market_expectations",
+                source=self._provider.name,
+                payload_version=EXPECTATIONS_PAYLOAD_VERSION,
+            )
+        ]
+        for snapshot in stored:
+            if abs(as_of - snapshot.observed_at) <= self._max_age:
+                return snapshot
+        today = self._clock().astimezone(EASTERN).date()
+        if as_of.astimezone(EASTERN).date() != today and stored:
+            # A past as_of can still use target history from a later snapshot.
+            return stored[0]
+        next_earnings = market.next_earnings if market else None
+        try:
+            snapshot = await self._provider.snapshot(
+                asset,
+                earnings_after=next_earnings.event_date if next_earnings else None,
+                reference_price=market.quote.price if market and market.quote else None,
+            )
+        except Exception:
+            logger.exception("thesis.expectations.fetch_failed asset=%s", asset)
+            return None
+        await self._repository.append(
+            SourceDataRecord(
+                asset=asset,
+                issuer_cik=None,
+                source=self._provider.name,
+                kind="market_expectations",
+                observed_at=snapshot.observed_at,
+                retrieved_at=snapshot.observed_at,
+                payload_version=EXPECTATIONS_PAYLOAD_VERSION,
+                source_version=None,
+                payload=snapshot.model_dump(mode="json"),
+            )
+        )
+        return snapshot

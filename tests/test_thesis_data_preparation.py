@@ -518,6 +518,67 @@ async def test_data_preparation_graph_returns_prepared_data_and_evidence(reposit
     assert {r.evidence_id for r in prepared.financials.evidence} <= evidence_ids
 
 
+async def test_data_preparation_graph_adds_expectations_from_stored_records(
+    repository,
+):
+    from app.agents.asset_thesis.data_preparation.expectations import ExpectationsPolicy
+    from app.agents.asset_thesis.data_preparation.tools import ExpectationsTool
+    from app.domain.schemas.market_expectations import (
+        AnalystTargetAction,
+        ExpectationsSnapshot,
+    )
+
+    class _Expectations:
+        name = "fake"
+        calls = 0
+
+        async def snapshot(self, asset, *, earnings_after, reference_price):
+            self.calls += 1
+            return ExpectationsSnapshot(
+                provider="fake",
+                observed_at=CLOSED_AS_OF,
+                target_actions=[
+                    AnalystTargetAction(
+                        firm="A",
+                        announced_at=CLOSED_AS_OF - timedelta(days=3),
+                        price_target=120.0,
+                    )
+                ],
+            )
+
+    sec = _FakeSec({_url(K26, "k.htm"): b"<html>10-K</html>"})
+    provider = _Expectations()
+    tool = ExpectationsTool(
+        provider,  # type: ignore[arg-type]
+        repository,
+        policy=ExpectationsPolicy(
+            target_window_days=365,
+            split_min_firms=8,
+            max_option_spread=0.25,
+            earnings_moves=8,
+            revenue_base_tolerance=0.01,
+        ),
+        max_age=timedelta(minutes=60),
+        clock=lambda: CLOSED_AS_OF,
+    )
+    graph = ThesisDataPreparationGraph(
+        sec,  # type: ignore[arg-type]
+        SecFilingCorpusSelector(sec, _FakeIngestion()),  # type: ignore[arg-type]
+        CompanyFactsTool(sec, repository, clock=lambda: CLOSED_AS_OF),  # type: ignore[arg-type]
+        _market_tool(_FakeMarket(_bars(1, 2), earnings=None), repository, CLOSED_AS_OF),
+        tool,
+    )
+    state = {"asset": "EXM", "research_id": "r1", "as_of": CLOSED_AS_OF}
+    output = await graph.ainvoke(state)
+    expectations = output["prepared_data"].expectations
+    assert expectations is not None and expectations.targets.firms == 1
+    target_ids = {e.evidence_id for e in expectations.evidence}
+    assert target_ids and target_ids <= {r.evidence_id for r in output["evidence"]}
+
+    await graph.ainvoke(state)  # the stored snapshot is reused
+    assert provider.calls == 1
+
+
 async def test_yfinance_history_provider_normalizes_frames_to_eastern_days():
     import pandas as pd
 

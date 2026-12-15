@@ -179,19 +179,28 @@ Implemented in `app/agents/asset_thesis/data_preparation/`.
 ```mermaid
 flowchart LR
     START --> resolve_issuer
-    resolve_issuer --> prepare_filings --> validate_data_readiness
-    resolve_issuer --> prepare_financials --> validate_data_readiness
-    resolve_issuer --> prepare_market_data --> validate_data_readiness --> END
+    resolve_issuer --> prepare_filings --> prepare_expectations
+    resolve_issuer --> prepare_financials --> prepare_expectations
+    resolve_issuer --> prepare_market_data --> prepare_expectations
+    prepare_expectations --> validate_data_readiness --> END
 ```
 
 - **`resolve_issuer`** resolves the CIK and reads the SEC submissions feed once: issuer identity (name, SIC, fiscal year end) and the filings accepted by `as_of`. Both the filings and financials branches need that list.
 - **Filings**: `SecFilingCorpusSelector` selects the latest 10-K, the latest later 10-Q, and 8-Ks with HTML exhibits from the 90 days before `as_of`, fetches them, and indexes them through `ingest_documents`. The corpus ID is idempotent, so a repeated selection reuses the ready corpus.
 - **Financials**: `CompanyFactsTool` normalizes SEC Company Facts (`app/market_data/sec_company_facts.py`): ordered concept fallbacks, latest-filed values for restated periods, only facts from filings available by `as_of`, missing values as null with a reason.
 - **Market data**: `MarketDataTool` prepares the yfinance daily history (closes and dividends), a quote, and the next earnings date. The quote is the close of the last finished one-minute bar at or before `as_of` while the market is open, or the last session close when it is closed, so the price is never newer than `as_of`.
+- **Expectations** (`prepare_expectations`, after the three branches): `ExpectationsTool` stores one yfinance snapshot of what other market participants expect (`app/market_data/yfinance_expectations.py`). It covers analyst target changes, estimates and their revisions, rating counts, at-the-money straddles bracketing the next earnings date, short interest, and the dated split history. `app/agents/asset_thesis/data_preparation/expectations.py` turns the snapshot into `PreparedExpectations` in code:
+  - each firm's latest target from the last 365 days, with bear/median/bull quartiles only from 8 firms. Targets announced before a split are divided by its ratio, so they are in the same share units as the split-adjusted price feed;
+  - a **revenue path** on the issuer's SEC fiscal calendar: the last three reported years, then the consensus current and next year. Analysts' prior-year revenue must match a reported year within `THESIS_EXPECTATIONS_REVENUE_BASE_TOLERANCE`. Otherwise the path is marked `mismatch` (for example after a divestiture or restatement, or with a year not yet filed), and no growth is computed across the two sources;
+  - the options-implied earnings move, with ordinary volatility removed using the expiry before earnings;
+  - the mean absolute move after past 8-K Item 2.02 releases;
+  - the `readings` the Thesis is framed against: median upside, bull–bear spread, consensus vs reported revenue growth, two-year average revenue growth, growth acceleration (each with the fiscal years it compares), EPS revision balance, implied vs typical move, and short share of float.
+
+  Each reading has evidence IDs (prefix `X` for `market_expectations` records), or a reason when it is unavailable. Target changes and past moves work for any `as_of`. Estimates, ratings, options and short interest have no history, so they apply only on the snapshot's day. Options are a supporting view: claims that the Thesis can be checked on for past dates rely on the views with history.
 
 `validate_data_readiness` builds `PreparedThesisData`: issuer identity, the corpus reference, normalized financials, market data, coverage, explicit gaps, and **eligibility** (code rules: SIC 6000–6799 excluded, US-GAAP USD facts, three fiscal years, positive operating income and free cash flow). Ineligible companies continue without valuation instead of failing. The subgraph also returns the Company Facts and price evidence records.
 
-**Reuse.** Market data and normalized Company Facts are stored as immutable rows in `source_data_record` (migration `004`). A run reuses the newest row observed at or before its `as_of` that passes that kind's rule for that `as_of` (`freshness.py`):
+**Reuse.** Market data, expectation snapshots and normalized Company Facts are stored as immutable rows in `source_data_record` (migrations `004`, `006`). A run reuses the newest row observed at or before its `as_of` that passes that kind's rule for that `as_of` (`freshness.py`):
 
 | Kind | Fresh when |
 | --- | --- |
@@ -199,8 +208,9 @@ flowchart LR
 | Daily history | Includes the last completed session |
 | Earnings date | Retrieved the same ET day and not yet past (no historical view) |
 | Company Facts | No newer 10-K/10-Q or amendment is available by `as_of` |
+| Expectations | Observed within `THESIS_EXPECTATIONS_MAX_AGE_MINUTES` of `as_of`; a past `as_of` reuses the newest snapshot for its target history only |
 
-NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live.
+NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live, or `uv run python -m tests.rag.thesis_expectations_cli --asset MA` to print only the expectations baseline (no indexing, no model calls).
 
 ## Execution and recovery
 
