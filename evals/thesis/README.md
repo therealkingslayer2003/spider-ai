@@ -26,9 +26,11 @@ A run therefore cannot be repeated later unless its inputs are saved. The
 production data tools already store every fetched record (`source_data_record`)
 and reuse stored rows for a given `as_of`. Freezing means:
 
-1. Pick an `as_of` after the close (17:30 ET). After the close the price is the
-   day's close, so it does not change between fetches.
-2. Within the hour before it, run `freeze`. For each company it prepares the
+1. Pick an `as_of` after the close (16:30 ET, once the daily bar holds the
+   close). After the close the price is the day's close, so it does not change
+   between fetches.
+2. Within the hour around it, run `freeze` (expectations snapshots count when
+   observed within 60 minutes of `as_of`, either side). For each company it prepares the
    data twice at that `as_of`. The first pass fetches and stores; the second
    must reuse exactly the stored rows. Matching fingerprints (a hash of the
    prepared inputs) prove the inputs replay identically.
@@ -42,7 +44,7 @@ quote can then change between the two passes.
 
 ```bash
 # 1. Freeze (writes evals/datasets/thesis_v1_freeze_<date>.json)
-uv run python -m evals.thesis.freeze --as-of 2026-12-17T17:30:00-05:00
+uv run python -m evals.thesis.freeze --as-of 2026-12-17T16:30:00-05:00
 
 # 2. Run the graph on every case; resumable (saved cases are skipped)
 uv run python -m evals.thesis.run \
@@ -117,5 +119,8 @@ keep the one with the higher kappa and problem recall.
 
 - `run.json`: freeze file, `as_of`, model, prompt and method versions
 - `runs/<TICKER>.json`: one artifact per company
+- `traces/<TICKER>.txt`: every LLM call of that run in order, each with its
+  stage, the model's reasoning, its output and the full prompt. Start here when
+  a claim is wrong: find the stage that wrote it and read why.
 - `behaviour.json`, `behaviour.md`: E1
 - `judged.jsonl`, `faithfulness.json`, `faithfulness.md`: E2

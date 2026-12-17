@@ -52,6 +52,9 @@ class RunArtifact(BaseModel):
     seconds: float
     status: Literal["completed", "failed"]
     error: str | None = None
+    trace_file: str | None = Field(
+        default=None, description="Plain-text LLM trace: reasoning, output, prompt."
+    )
     inputs_fingerprint: str | None = None
     frozen_fingerprint: str | None = None
     thesis: StockAssetThesis | None = None

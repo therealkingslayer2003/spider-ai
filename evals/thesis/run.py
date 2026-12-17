@@ -35,6 +35,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.domain.schemas.asset_thesis import AssetThesisRequest, StockAssetThesis
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
+from app.llm.tracing import llm_trace
 from evals.thesis.behaviour import check_run, render_markdown, summarize
 from evals.thesis.freeze import fingerprint, load_cases
 from evals.thesis.models import REPORTS, FreezeManifest, RunArtifact
@@ -70,6 +71,7 @@ async def run_case(
     expect: str,
     frozen_print: str | None,
     as_of: datetime,
+    trace_path: Path | None = None,
 ) -> RunArtifact:
     research_id = uuid4().hex
     started_at, started = datetime.now(UTC), perf_counter()
@@ -83,15 +85,17 @@ async def run_case(
         method_version=THESIS_METHOD_VERSION,
         started_at=started_at,
         frozen_fingerprint=frozen_print,
+        trace_file=str(trace_path) if trace_path else None,
     )
     try:
-        state = await graph.ainvoke(
-            {
-                "request": AssetThesisRequest(asset=ticker, asset_type="stock"),
-                "research_id": research_id,
-                "as_of": as_of,
-            }
-        )
+        with llm_trace(trace_path):
+            state = await graph.ainvoke(
+                {
+                    "request": AssetThesisRequest(asset=ticker, asset_type="stock"),
+                    "research_id": research_id,
+                    "as_of": as_of,
+                }
+            )
     except Exception as exc:
         return RunArtifact(
             **common,
@@ -157,12 +161,16 @@ async def _main(args: argparse.Namespace) -> None:
         if path.exists() and not args.rerun:
             continue
         frozen_case = frozen.get(case.ticker)
+        # Every LLM call of the run, with the model's reasoning, as plain text.
+        trace = run_dir / "traces" / f"{case.ticker}.txt"
+        trace.unlink(missing_ok=True)  # traces append; a rerun starts afresh
         artifact = await run_case(
             graph,
             case.ticker,
             case.expect,
             frozen_case.fingerprint if frozen_case else None,
             manifest.as_of,
+            trace,
         )
         path.write_text(artifact.model_dump_json(indent=2) + "\n")
         print(

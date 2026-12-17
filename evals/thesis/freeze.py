@@ -9,7 +9,7 @@ reuse stored rows by as_of; the eval adds no evaluation-mode branch.
 Pick an as_of after the close and run this within an hour before it, so the
 expectations snapshot and the earnings calendar are observed on that day:
 
-    uv run python -m evals.thesis.freeze --as-of 2026-12-17T17:30:00-05:00
+    uv run python -m evals.thesis.freeze --as-of 2026-12-17T16:30:00-05:00
 """
 
 import argparse

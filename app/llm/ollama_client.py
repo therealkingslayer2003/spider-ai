@@ -1,11 +1,15 @@
 import logging
+import time
 from typing import cast, overload
 
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import BaseMessage
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
 from app.core.config import get_settings
 from app.llm.base import BaseChatModelClient
+from app.llm.tracing import record_llm_call, tracing_active
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +24,7 @@ class OllamaChatClient(BaseChatModelClient):
             base_url=self._settings.ollama_base_url,
             temperature=self._settings.ollama_temperature,
             num_ctx=self._settings.ollama_num_ctx,
+            reasoning=self._settings.ollama_chat_reasoning,
         )
 
     @overload
@@ -50,17 +55,31 @@ class OllamaChatClient(BaseChatModelClient):
                 self._preview(message),
             )
 
+        started = time.perf_counter()
+        raw: BaseMessage | None = None
         try:
             output: str | BaseModel
             if response_schema is not None:
-                structured_model = self._llm.with_structured_output(response_schema)
-                output = cast(BaseModel, await structured_model.ainvoke(message))
+                # include_raw keeps the reply message, which carries reasoning;
+                # parse failures are re-raised so callers see the same errors.
+                structured_model = self._llm.with_structured_output(
+                    response_schema, include_raw=True
+                )
+                result = await structured_model.ainvoke(message)
+                raw = result["raw"]
+                if result["parsing_error"] is not None:
+                    raise result["parsing_error"]
+                if result["parsed"] is None:
+                    raise OutputParserException("The model returned no output.")
+                output = cast(BaseModel, result["parsed"])
             else:
-                response = await self._llm.ainvoke(message)
-                output = str(response.content)
-        except Exception:
+                raw = await self._llm.ainvoke(message)
+                output = str(raw.content)
+        except Exception as exc:
             logger.exception("llm.generate.failed model=%s", self._model_name)
+            await self._trace(message, started, raw, None, error=repr(exc))
             raise
+        await self._trace(message, started, raw, output)
 
         if self._settings.app_log_flow_steps:
             logger.info(
@@ -80,6 +99,33 @@ class OllamaChatClient(BaseChatModelClient):
             )
 
         return output
+
+    async def _trace(
+        self,
+        prompt: str,
+        started: float,
+        raw: BaseMessage | None,
+        output: str | BaseModel | None,
+        *,
+        error: str | None = None,
+    ) -> None:
+        if not tracing_active():
+            return
+        if isinstance(output, BaseModel):
+            text: str | None = output.model_dump_json(indent=2)
+        elif output is None and raw is not None:
+            text = str(raw.content)
+        else:
+            text = output
+        reasoning = raw.additional_kwargs.get("reasoning_content") if raw else None
+        await record_llm_call(
+            model=self._model_name,
+            prompt=prompt,
+            seconds=time.perf_counter() - started,
+            reasoning=reasoning,
+            output=text,
+            error=error,
+        )
 
     @property
     def model_name(self) -> str:

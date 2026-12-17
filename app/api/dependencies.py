@@ -375,7 +375,9 @@ def get_filing_rag_pipeline() -> SecFilingRagPipeline:
 def get_asset_thesis_graph_runner(
     thesis_graph: AssetThesisGraph = Depends(get_asset_thesis_graph),
 ) -> AssetThesisGraphRunner:
-    return AssetThesisGraphRunner(thesis_graph=thesis_graph)
+    return AssetThesisGraphRunner(
+        thesis_graph=thesis_graph, trace_dir=get_settings().llm_trace_dir
+    )
 
 
 def get_asset_thesis_service(

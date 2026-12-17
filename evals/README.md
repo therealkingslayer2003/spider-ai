@@ -30,7 +30,7 @@ Thesis v1 (the full Thesis graph on 15 frozen companies; E1 behaviour and E2
 faithfulness) has its own flow in [`thesis/README.md`](thesis/README.md):
 
 ```bash
-.venv/bin/python -m evals.thesis.freeze --as-of 2026-12-17T17:30:00-05:00
+.venv/bin/python -m evals.thesis.freeze --as-of 2026-12-17T16:30:00-05:00
 .venv/bin/python -m evals.thesis.run \
   --freeze evals/datasets/thesis_v1_freeze_2026-12-17.json --run-id <id>
 .venv/bin/python -m evals.thesis.judge --run evals/reports/thesis_v1/<id>

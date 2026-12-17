@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     thesis_rag_generation_fallback_safety_margin_tokens: int = Field(default=512, ge=0)
     ollama_temperature: float = 0.2
     ollama_num_ctx: int = 16384
+    # True returns a thinking model's reasoning with its answer (needed for
+    # traces); None keeps the model default. Non-thinking models need None.
+    ollama_chat_reasoning: bool | None = None
+    # Plain-text LLM traces, one file per Thesis run; None writes none.
+    llm_trace_dir: Path | None = None
     fmp_enabled: bool = False
     fmp_api_key: str | None = None
     fmp_base_url: str = "https://financialmodelingprep.com/stable"
@@ -102,6 +107,11 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @field_validator("ollama_chat_reasoning", "llm_trace_dir", mode="before")
+    @classmethod
+    def empty_as_none(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def validate_thesis_rag_limits(self) -> "Settings":

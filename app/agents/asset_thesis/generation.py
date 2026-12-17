@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from app.agents.asset_thesis.evidence import PromptEvidence
 from app.core.exceptions import ServiceError
 from app.llm.base import BaseChatModelClient
+from app.llm.tracing import llm_stage
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,8 @@ async def _generate[T: BaseModel](
 ) -> T:
     for attempt in range(policy.infra_retries + 1):
         try:
-            return await llm.generate(prompt, response_schema=schema)
+            with llm_stage(stage):
+                return await llm.generate(prompt, response_schema=schema)
         except _INFRA_ERRORS as exc:
             if attempt == policy.infra_retries:
                 raise ServiceError(f"Thesis {stage} model call failed.") from exc
