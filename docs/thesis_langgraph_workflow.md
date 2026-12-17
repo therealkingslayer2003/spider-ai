@@ -214,11 +214,11 @@ flowchart LR
 | --- | --- |
 | Quote | Market open: at most `THESIS_MARKET_QUOTE_MAX_AGE_MINUTES` old. Closed: from the last close |
 | Daily history | Includes the last completed session |
-| Earnings date | Retrieved the same ET day and not yet past (no historical view) |
+| Earnings date | Retrieved the same ET day as `as_of`, by `as_of`, and not yet past (no historical view) |
 | Company Facts | No newer 10-K/10-Q or amendment is available by `as_of` |
-| Expectations | Observed within `THESIS_EXPECTATIONS_MAX_AGE_MINUTES` of `as_of`; a past `as_of` reuses the newest snapshot for its target history only |
+| Expectations | Observed within `THESIS_EXPECTATIONS_MAX_AGE_MINUTES` of `as_of`, found even behind later snapshots; otherwise a past `as_of` reuses the newest snapshot for its target history only |
 
-NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live, or `uv run python -m tests.rag.thesis_expectations_cli --asset MA` to print only the expectations baseline (no indexing, no model calls).
+NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Because a replay of the same `as_of` reuses exactly these rows, the Thesis v1 evals freeze their inputs this way (`evals/thesis/README.md`). Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live, or `uv run python -m tests.rag.thesis_expectations_cli --asset MA` to print only the expectations baseline (no indexing, no model calls).
 
 ## Execution and recovery
 

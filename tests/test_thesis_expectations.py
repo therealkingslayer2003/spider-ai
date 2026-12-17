@@ -28,6 +28,8 @@ from app.domain.schemas.market_expectations import (
     StraddleQuote,
 )
 from app.domain.schemas.thesis_data import MarketQuote, PreparedMarketData, PriceBar
+from app.infrastructure.db.database import Database
+from app.infrastructure.db.source_data_repository import SourceDataRepository
 from app.market_data.yfinance_expectations import YFinanceExpectationsProvider
 from tests.test_thesis_data_preparation import _rich_financials
 
@@ -417,6 +419,41 @@ async def test_tool_reuses_a_fresh_snapshot_and_appends_a_new_one_otherwise():
     # A past date reuses the stored snapshot for its target history.
     past = await tool.prepare(as_of=AS_OF - timedelta(days=60), **kwargs)
     assert provider.calls == 1 and past.estimates == []
+
+
+async def test_replay_finds_its_snapshot_behind_later_ones(tmp_path):
+    database = Database(tmp_path / "source.db")
+    repository = SourceDataRepository(database)
+
+    class _Daily(_Provider):
+        async def snapshot(self, asset, *, earnings_after, reference_price):
+            self.calls += 1
+            return _snapshot(observed_at=self.at)
+
+    provider = _Daily()
+    kwargs = dict(asset="EX", filings=FILINGS, market=_market(), financials=None)
+    # The frozen run, then a week of daily snapshots stored after it.
+    for days in range(8):
+        provider.at = AS_OF + timedelta(days=days)
+        await ExpectationsTool(
+            provider,  # type: ignore[arg-type]
+            repository,  # type: ignore[arg-type]
+            policy=POLICY,
+            max_age=timedelta(minutes=60),
+            clock=lambda at=provider.at: at,
+        ).prepare(as_of=provider.at, **kwargs)
+    assert provider.calls == 8
+
+    replay = await ExpectationsTool(
+        provider,  # type: ignore[arg-type]
+        repository,  # type: ignore[arg-type]
+        policy=POLICY,
+        max_age=timedelta(minutes=60),
+        clock=lambda: AS_OF + timedelta(days=30),
+    ).prepare(as_of=AS_OF, **kwargs)
+    assert provider.calls == 8
+    assert replay.observed_at == AS_OF and replay.estimates
+    await database.close()
 
 
 def test_targets_before_a_split_are_converted_to_current_share_units():

@@ -362,6 +362,24 @@ async def test_closed_market_uses_the_daily_close_and_reuses_stored_history(repo
     assert again.quote == market.quote
 
 
+async def test_replay_of_a_past_as_of_ignores_calendars_stored_later(repository):
+    provider = _FakeMarket(_bars(1, 2, 3), earnings=date(2026, 7, 30))
+    first = await _market_tool(provider, repository, CLOSED_AS_OF).prepare(
+        "EXM", CLOSED_AS_OF
+    )
+    # A later run stores a newer calendar row.
+    later = CLOSED_AS_OF + timedelta(days=3)
+    provider.earnings = date(2026, 10, 29)
+    await _market_tool(provider, repository, later).prepare("EXM", later)
+
+    provider.calls.clear()
+    replay = await _market_tool(
+        provider, repository, CLOSED_AS_OF + timedelta(days=5)
+    ).prepare("EXM", CLOSED_AS_OF)
+    assert replay.next_earnings == first.next_earnings
+    assert "earnings" not in provider.calls
+
+
 async def test_open_market_uses_the_last_finished_minute_bar(repository):
     minutes = [
         (OPEN_AS_OF - timedelta(minutes=3), 150.0),

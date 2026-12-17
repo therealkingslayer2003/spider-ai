@@ -236,11 +236,14 @@ class MarketDataTool:
     async def _next_earnings(
         self, asset: str, as_of: datetime, gaps: list[str]
     ) -> MarketCalendarEvidence | None:
+        # Only rows observed by as_of: a replay of a past as_of must not see a
+        # calendar fetched later, nor lose its own row behind later ones.
         for record in await self._repository.newest(
             asset=asset,
             kind="earnings_date",
             source=self._provider.name,
             payload_version=MARKET_PAYLOAD_VERSION,
+            observed_at_most=as_of,
             limit=1,
         ):
             stored = _optional_date(record.payload.get("next_earnings_date"))
@@ -434,6 +437,18 @@ class ExpectationsTool:
     async def _snapshot(
         self, asset: str, as_of: datetime, market: PreparedMarketData | None
     ) -> ExpectationsSnapshot | None:
+        # Snapshots near as_of first, so later snapshots cannot crowd out the
+        # one a replay of a past as_of was built from.
+        for record in await self._repository.newest(
+            asset=asset,
+            kind="market_expectations",
+            source=self._provider.name,
+            payload_version=EXPECTATIONS_PAYLOAD_VERSION,
+            observed_at_most=as_of + self._max_age,
+        ):
+            snapshot = ExpectationsSnapshot.model_validate(record.payload)
+            if abs(as_of - snapshot.observed_at) <= self._max_age:
+                return snapshot
         stored = [
             ExpectationsSnapshot.model_validate(record.payload)
             for record in await self._repository.newest(
@@ -441,11 +456,9 @@ class ExpectationsTool:
                 kind="market_expectations",
                 source=self._provider.name,
                 payload_version=EXPECTATIONS_PAYLOAD_VERSION,
+                limit=1,
             )
         ]
-        for snapshot in stored:
-            if abs(as_of - snapshot.observed_at) <= self._max_age:
-                return snapshot
         today = self._clock().astimezone(EASTERN).date()
         if as_of.astimezone(EASTERN).date() != today and stored:
             # A past as_of can still use target history from a later snapshot.

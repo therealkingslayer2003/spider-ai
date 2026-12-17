@@ -26,7 +26,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 
 - Ruff: line length 88, rules `E,F,I,UP`; pre-commit runs ruff and ruff-format. pytest uses `asyncio_mode = "auto"`, and `tests/conftest.py` uses a temp SQLite DB with LangSmith disabled.
 - Some `tests/rag/*_cli.py` files are also developer CLIs (`python -m tests.rag.<name> --fixture MA ...`); see `docs/thesis_rag_skeleton.md`.
-- Evals are never run by pytest and need judge models in `.env`: `python -m evals.asset_snapshot.run [--validate-only|--deterministic-only|--case ID]`, `python -m evals.thesis_rag.prepare`, then `python -m evals.thesis_rag.run_all --all [--mode retrieval|end_to_end]`. Only `approved` cases run by default.
+- Evals are never run by pytest and need judge models in `.env`: `python -m evals.asset_snapshot.run [--validate-only|--deterministic-only|--case ID]`, `python -m evals.thesis_rag.prepare`, then `python -m evals.thesis_rag.run_all --all [--mode retrieval|end_to_end]`. Only `approved` cases run by default. Thesis v1 evals (frozen inputs, E1 behaviour, E2 judge): `python -m evals.thesis.freeze|run|judge|calibrate`; see `evals/thesis/README.md`.
 
 ## Architecture
 

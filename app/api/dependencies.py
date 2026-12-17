@@ -223,19 +223,24 @@ def get_asset_thesis_graph() -> AssetThesisGraph:
     )
 
 
+def thesis_prompt_versions() -> dict[str, str]:
+    """One prompt version per Thesis LLM stage, saved with every run."""
+    return {
+        "overview": ThesisOverviewPromptBuilder.version,
+        "guidance": ThesisGuidancePromptBuilder.version,
+        "catalysts": ThesisCatalystsPromptBuilder.version,
+        "risks": ThesisRisksPromptBuilder.version,
+        "synthesis": ThesisSynthesisPromptBuilder.version,
+    }
+
+
 @cache
 def get_thesis_artifact_persistence_service() -> ThesisArtifactPersistenceService:
     settings = get_settings()
     return ThesisArtifactPersistenceService(
         database=get_database(),
         model=settings.ollama_chat_model,
-        prompt_versions={
-            "overview": ThesisOverviewPromptBuilder.version,
-            "guidance": ThesisGuidancePromptBuilder.version,
-            "catalysts": ThesisCatalystsPromptBuilder.version,
-            "risks": ThesisRisksPromptBuilder.version,
-            "synthesis": ThesisSynthesisPromptBuilder.version,
-        },
+        prompt_versions=thesis_prompt_versions(),
         # Legacy column name (migration 005): v1 records its method version.
         valuation_policy_version=THESIS_METHOD_VERSION,
     )

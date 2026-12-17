@@ -14,6 +14,10 @@ class EvalSettings(BaseSettings):
     eval_thesis_rag_num_ctx: int = Field(default=16384, gt=0)
     eval_thesis_rag_num_predict: int = Field(default=2048, gt=0)
     eval_thesis_rag_reasoning: bool = False
+    eval_thesis_judge_model: str | None = None
+    eval_thesis_judge_base_url: str | None = None
+    eval_thesis_judge_num_ctx: int = Field(default=16384, gt=0)
+    eval_thesis_judge_timeout_seconds: float = Field(default=180, gt=0)
     eval_rag_timeout_seconds: float = Field(default=90, gt=0)
     eval_rag_context_precision_per_chunk_timeout_seconds: float = Field(
         default=30, gt=0
@@ -35,6 +39,8 @@ class EvalSettings(BaseSettings):
         "eval_judge_base_url",
         "eval_thesis_rag_model",
         "eval_thesis_rag_base_url",
+        "eval_thesis_judge_model",
+        "eval_thesis_judge_base_url",
         mode="before",
     )
     @classmethod
