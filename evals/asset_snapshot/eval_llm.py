@@ -20,7 +20,7 @@ class EvalOllamaClient(BaseChatModelClient):
         temperature: float = 0.0,
         num_ctx: int | None = None,
         num_predict: int | None = None,
-        reasoning: bool | None = None,
+        reasoning: bool | str | None = None,
     ) -> None:
         if num_ctx is not None and num_ctx <= 0:
             raise ValueError("Judge context window must be positive")

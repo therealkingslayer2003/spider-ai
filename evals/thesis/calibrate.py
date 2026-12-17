@@ -29,6 +29,7 @@ from evals.thesis.judge import (
     code_verdict,
     judge_claim,
     judge_client,
+    judge_label,
     load_runs,
 )
 from evals.thesis.models import Claim
@@ -41,7 +42,11 @@ _NOTE = re.compile(r"^note:[ \t]*(?P<note>.*)$", re.MULTILINE)
 
 
 def sample_claims(claims: list[Claim], n: int, seed: int) -> list[Claim]:
-    """Round-robin over sections, then companies, so no group dominates."""
+    """Round-robin over sections; within one, the least-sampled company.
+
+    Every section and every company is represented before any repeats, so a
+    50-claim sheet covers the 7 sections and the 15 companies.
+    """
     rng = random.Random(seed)
     groups: dict[str, dict[str, list[Claim]]] = defaultdict(lambda: defaultdict(list))
     for claim in claims:
@@ -50,13 +55,16 @@ def sample_claims(claims: list[Claim], n: int, seed: int) -> list[Claim]:
         for items in by_ticker.values():
             rng.shuffle(items)
     picked: list[Claim] = []
+    per_ticker: Counter[str] = Counter()
     sections = sorted(groups)
     while len(picked) < n and any(groups[s] for s in sections):
         for section in sections:
             tickers = [t for t, items in groups[section].items() if items]
             if not tickers or len(picked) >= n:
                 continue
-            ticker = rng.choice(tickers)
+            least = min(per_ticker[t] for t in tickers)
+            ticker = rng.choice(sorted(t for t in tickers if per_ticker[t] == least))
+            per_ticker[ticker] += 1
             picked.append(groups[section][ticker].pop())
             if not groups[section][ticker]:
                 del groups[section][ticker]
@@ -164,7 +172,7 @@ async def _score(args: argparse.Namespace) -> None:
         )
         print(f"{claim.claim_id}: human={human} judge={rows[-1]['judge']}", flush=True)
     result = {
-        "judge_model": client.model_name,
+        "judge_model": judge_label(client),
         "judge_version": JUDGE_VERSION,
         **agreement([(r["human"], r["judge"]) for r in rows if r["judge"] != "error"]),
         "disagreements": [r for r in rows if r["human"] != r["judge"]],

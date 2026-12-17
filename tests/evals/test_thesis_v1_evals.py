@@ -1,5 +1,6 @@
 """Thesis v1 eval harness: claims, E1 behaviour, E2 judge and calibration."""
 
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,7 +12,7 @@ from evals.thesis.calibrate import agreement, read_sheet, render_sheet, sample_c
 from evals.thesis.claims import extract_claims
 from evals.thesis.judge import JudgeResponse, judge_claim, judge_prompt
 from evals.thesis.judge import summarize as summarize_judged
-from evals.thesis.models import RunArtifact
+from evals.thesis.models import Claim, RunArtifact
 from tests.test_asset_thesis import thesis_payload  # noqa: F401  (fixture)
 
 AS_OF = datetime(2026, 9, 27, 21, tzinfo=UTC)
@@ -240,6 +241,25 @@ def test_calibration_sheet_roundtrips_labels_and_stays_blind(
     path.write_text(sheet.replace("label:\n", "label: wrong\n", 1))
     with pytest.raises(SystemExit):
         read_sheet(path)
+
+
+def test_sampling_spreads_claims_over_companies():
+    claims = [
+        Claim(
+            claim_id=f"{t}:{section}[{i}]",
+            ticker=t,
+            section=section,
+            text="x",
+            evidence_ids=[],
+            evidence={},
+        )
+        for t in ("A", "B", "C")
+        for section in ("overview", "risks")
+        for i in range(5)
+    ]
+    picked = sample_claims(claims, 6, seed=3)
+    assert Counter(c.ticker for c in picked) == {"A": 2, "B": 2, "C": 2}
+    assert Counter(c.section for c in picked) == {"overview": 3, "risks": 3}
 
 
 def test_agreement_reports_kappa_and_problem_detection():

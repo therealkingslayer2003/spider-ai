@@ -98,13 +98,18 @@ broken down by section and company.
 The judge (`EVAL_THESIS_JUDGE_MODEL`) must differ from the generator
 (`OLLAMA_CHAT_MODEL`) and should fit in memory next to nothing else: on a 24 GiB
 machine `gpt-oss:20b` (13 GB, another model family than the `qwen3:14b`
-generator) works; a 35 GB model does not load. The rubric judges facts only:
+generator) works, at `EVAL_THESIS_JUDGE_REASONING=high`; a 35 GB model does
+not load. Reports name the model and the effort, since both change verdicts. The rubric judges facts only:
 clearly hedged inferences are judged by the facts they rest on, causes stated
 as fact need support, and "not disclosed" statements are `not_checkable`. Its scores are indicative
 until calibration reports its agreement with human labels: accuracy, Cohen's
 kappa (agreement beyond chance), a confusion matrix, and precision and recall
 for claims that are not fully supported. The calibration sheet hides the
-judge's verdicts, so labels stay blind.
+judge's verdicts, so labels stay blind. It samples only claims the model judges,
+round-robin over the 7 sections and, within each, the least-sampled company, so
+50 claims cover every section and company. To compare judges, score the same
+labelled sheet with each (change `EVAL_THESIS_JUDGE_MODEL`, `--output`) and
+keep the one with the higher kappa and problem recall.
 
 ## Outputs
 

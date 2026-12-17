@@ -92,7 +92,13 @@ def judge_client() -> EvalOllamaClient:
         model=settings.eval_thesis_judge_model,
         base_url=settings.eval_thesis_judge_base_url or get_settings().ollama_base_url,
         num_ctx=settings.eval_thesis_judge_num_ctx,
+        reasoning=settings.eval_thesis_judge_reasoning,
     )
+
+
+def judge_label(client: EvalOllamaClient) -> str:
+    """Model and reasoning effort: both change verdicts, so reports name both."""
+    return f"{client.model_name} (reasoning {client.reasoning or 'default'})"
 
 
 # Fields that state what is missing; with no citation there is nothing to check.
@@ -250,10 +256,10 @@ async def _main(args: argparse.Namespace) -> None:
             with out.open("w") as handle:
                 handle.writelines(c.model_dump_json() + "\n" for c in saved.values())
         print(f"{run.ticker}: {sum(c.ticker == run.ticker for c in judged)} claims")
-    summary = summarize(judged)
+    summary = {"judge": judge_label(client), **summarize(judged)}
     (run_dir / "faithfulness.json").write_text(json.dumps(summary, indent=2) + "\n")
     (run_dir / "faithfulness.md").write_text(
-        render_markdown(summary, judged, client.model_name)
+        render_markdown(summary, judged, judge_label(client))
     )
     print(json.dumps(summary["overall"]))
 

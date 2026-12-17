@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +18,7 @@ class EvalSettings(BaseSettings):
     eval_thesis_judge_base_url: str | None = None
     eval_thesis_judge_num_ctx: int = Field(default=16384, gt=0)
     eval_thesis_judge_timeout_seconds: float = Field(default=180, gt=0)
+    eval_thesis_judge_reasoning: Literal["low", "medium", "high"] | None = None
     eval_rag_timeout_seconds: float = Field(default=90, gt=0)
     eval_rag_context_precision_per_chunk_timeout_seconds: float = Field(
         default=30, gt=0
@@ -41,6 +42,7 @@ class EvalSettings(BaseSettings):
         "eval_thesis_rag_base_url",
         "eval_thesis_judge_model",
         "eval_thesis_judge_base_url",
+        "eval_thesis_judge_reasoning",
         mode="before",
     )
     @classmethod
