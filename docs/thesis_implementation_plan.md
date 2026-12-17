@@ -135,6 +135,11 @@ Implementation notes: retrieval is the shared `SectionRetriever` (interleaving b
 
 ## Phase 3: Valuation node (T2) and calculations
 
+> **Superseded (2026-12-16).** The DCF valuation below is parked on branch
+> `feature/v2-valuation`. T2 is now `market_expectations` (`consensus/`):
+> consensus figures in code, guidance extraction, and code-checked stances in T5.
+> See `docs/thesis_langgraph_workflow.md`. The notes below are kept as history.
+
 Implementation notes: WACC is one configured value (9%) with terminal growth 2.5%, as chosen on 2026-12-02. `ThesisValuation.scenario_choices` records each chosen scenario and its rationale; the parent state gains `valuation_conclusion`. Live MA verification found MA's cover-page share count last tagged in 2010 (pre-split), so the Company Facts normalizer (v3) now rejects share counts older than about a year, sums share classes from one filing, and falls back to the latest diluted weighted-average count. The bridge uses the latest *reported* debt, cash and shares. `tests/rag/thesis_valuation_cli.py` runs data prep, T1 and T2 live. MA on 2026-12-02: value $461/share (range $375–$597) vs $672 price → overvalued; the price implies 21.1% growth vs 14.3% historical; P/E 39.3 vs a 37.5 own-history median. A beginner explanation of the model and its design decisions is in `docs/thesis_valuation_explained.md`.
 
 - `app/agents/asset_thesis/valuation/` holds pure functions with exhaustive unit tests:

@@ -7,6 +7,7 @@ from datetime import datetime
 from app.agents.asset_thesis.data_preparation.freshness import EASTERN
 from app.domain.schemas.asset_thesis import (
     MarketCalendarEvidence,
+    MarketExpectationsEvidence,
     MarketPriceEvidence,
     ThesisCatalyst,
     ThesisEvidence,
@@ -33,7 +34,8 @@ def check_consistency(
     """Drop claims with invalid citations and merge duplicates within each section.
 
     A catalyst and a risk citing the same event both stay: they answer different
-    questions (what could change an input vs what would invalidate the thesis).
+    questions (what could move a consensus figure vs what would invalidate the
+    thesis).
     Catalysts merge only when the title also matches: distinct events often cite
     the same filing excerpts, and losing an event is worse than keeping a
     near-duplicate.
@@ -53,11 +55,9 @@ def check_consistency(
             kept_catalysts[key] = catalyst
             continue
         merged_links = list(
-            dict.fromkeys(existing.linked_assumptions + catalyst.linked_assumptions)
+            dict.fromkeys(existing.linked_items + catalyst.linked_items)
         )
-        kept_catalysts[key] = existing.model_copy(
-            update={"linked_assumptions": merged_links}
-        )
+        kept_catalysts[key] = existing.model_copy(update={"linked_items": merged_links})
         checker.dropped.append(
             f"catalyst '{catalyst.title}': duplicate of '{existing.title}'"
         )
@@ -124,8 +124,9 @@ def _normalized(text: str) -> str:
 def _published_after(source: ThesisEvidence, as_of: datetime) -> bool:
     if isinstance(source, MarketPriceEvidence):
         return source.price_as_of > as_of
-    if isinstance(source, MarketCalendarEvidence):
-        # Calendars have no history: a same-ET-day observation is the as_of view.
+    if isinstance(source, MarketCalendarEvidence | MarketExpectationsEvidence):
+        # Calendars and expectations have no history: a same-ET-day observation
+        # is the as_of view.
         return (
             source.observed_at.astimezone(EASTERN).date()
             > as_of.astimezone(EASTERN).date()

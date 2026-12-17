@@ -79,6 +79,13 @@ class Settings(BaseSettings):
     thesis_llm_infra_backoff_seconds: float = Field(default=1.0, ge=0)
     thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
     thesis_market_history_period: str = "5y"
+    thesis_market_benchmark: str = "SPY"
+    thesis_freshness_lookback_days: int = Field(default=30, gt=0)
+    thesis_freshness_min_reaction: float = Field(default=2.0, gt=0)
+    thesis_freshness_caught_up_share: float = Field(default=0.5, gt=0, le=1)
+    thesis_freshness_volatility_days: int = Field(default=60, ge=20)
+    thesis_stance_min_analysts: int = Field(default=3, ge=1)
+    thesis_stance_guidance_tolerance: float = Field(default=0.02, ge=0, lt=0.5)
     thesis_expectations_max_age_minutes: int = Field(default=60, gt=0)
     thesis_expectations_target_window_days: int = Field(default=365, gt=0)
     thesis_expectations_split_min_firms: int = Field(default=8, ge=4)
@@ -88,19 +95,6 @@ class Settings(BaseSettings):
         default=0.01, ge=0, lt=0.1
     )
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
-    thesis_dcf_policy_version: str = "thesis-dcf-v2"
-    thesis_dcf_discount_rate: float = Field(default=0.09, gt=0, lt=1)
-    thesis_dcf_terminal_growth_rate: float = Field(default=0.025, gt=-1, lt=1)
-    thesis_dcf_sensitivity_rate_step: float = Field(default=0.01, gt=0)
-    thesis_dcf_sensitivity_growth_step: float = Field(default=0.005, gt=0)
-    thesis_dcf_growth_floor: float = Field(default=-0.05, gt=-1)
-    thesis_dcf_growth_cap: float = Field(default=0.25, lt=1)
-    thesis_dcf_fallback_tax_rate: float = Field(default=0.21, ge=0, le=1)
-    thesis_dcf_history_min_years: int = Field(default=4, ge=3, le=8)
-    thesis_dcf_scenario_growth_delta: float = Field(default=0.02, gt=0)
-    thesis_dcf_scenario_margin_delta: float = Field(default=0.02, gt=0)
-    thesis_dcf_scenario_tax_delta: float = Field(default=0.02, gt=0)
-    thesis_dcf_scenario_ratio_delta: float = Field(default=0.01, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

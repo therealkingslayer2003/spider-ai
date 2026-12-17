@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.agents.asset_thesis.analysis import ExposureDraft
-from app.domain.schemas.asset_thesis import Text, ValuationAssumptionId
+from app.domain.schemas.asset_thesis import StanceItemId, Text
 
 
 class CatalystDraft(BaseModel):
@@ -20,7 +20,7 @@ class CatalystDraft(BaseModel):
     direction: Literal["positive", "negative", "mixed", "unclear"]
     potential_business_impact: Text
     exposure: ExposureDraft
-    linked_assumptions: list[ValuationAssumptionId]
+    linked_items: list[StanceItemId]
     horizon: Text
     evidence_ids: list[Text]
 

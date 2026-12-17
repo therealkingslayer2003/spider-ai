@@ -27,14 +27,17 @@ from app.domain.schemas.market_expectations import (
     ExpectationReading,
     ExpectationsSnapshot,
     PastEarningsMove,
-    PreparedExpectations,
     RevenuePath,
     RevenuePoint,
     StockSplit,
     StraddleQuote,
     TargetSummary,
 )
-from app.domain.schemas.thesis_data import PreparedFinancials, PreparedMarketData
+from app.domain.schemas.thesis_data import (
+    PreparedExpectations,
+    PreparedFinancials,
+    PreparedMarketData,
+)
 
 _PAGES = {
     "analyst_targets": "analysis",

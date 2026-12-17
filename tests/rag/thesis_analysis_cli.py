@@ -1,4 +1,4 @@
-"""Run data preparation, T1, T2, T3 ∥ T4, and the consistency check live.
+"""Run data preparation, T1, T2 expectations, T3 ∥ T4, and the check live.
 
 Prints the catalysts, risks, and the dropped-claim log. Needs SEC_USER_AGENT
 and local Ollama.
@@ -13,14 +13,15 @@ from datetime import UTC, datetime
 from time import perf_counter
 from uuid import uuid4
 
+from app.agents.asset_thesis.consensus.figures import consensus_figures
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.state import merge_evidence
 from app.api.dependencies import (
     get_thesis_catalysts_graph,
     get_thesis_data_preparation_graph,
+    get_thesis_guidance_service,
     get_thesis_overview_graph,
     get_thesis_risks_graph,
-    get_thesis_valuation_service,
 )
 from app.core.logging import configure_logging
 
@@ -49,15 +50,19 @@ async def _run(args: argparse.Namespace) -> None:
     timings["prep_and_overview"] = perf_counter() - started
 
     mark = perf_counter()
-    outcome = await get_thesis_valuation_service().value(prepared, overview)
-    timings["valuation"] = perf_counter() - mark
+    figures = consensus_figures(prepared)
+    outcome = await get_thesis_guidance_service().extract(
+        **base, prepared=prepared, figures=figures
+    )
+    timings["guidance"] = perf_counter() - mark
 
     mark = perf_counter()
     analysis_input = {
         **base,
         "prepared_data": prepared,
         "asset_overview": overview,
-        "valuation": outcome.valuation,
+        "consensus": figures,
+        "guidance": outcome.items,
     }
     # Logically parallel, as in the parent graph; one local Ollama serializes it.
     catalysts_output, risks_output = await asyncio.gather(
@@ -79,7 +84,8 @@ async def _run(args: argparse.Namespace) -> None:
         json.dumps(
             {
                 "seconds": {name: round(value, 1) for name, value in timings.items()},
-                "conclusion": outcome.conclusion,
+                "consensus": [figure.model_dump(mode="json") for figure in figures],
+                "guidance": [item.model_dump(mode="json") for item in outcome.items],
                 "hypothesis": overview.working_hypothesis.statement.text,
                 "catalysts": [
                     catalyst.model_dump(mode="json") for catalyst in checked.catalysts

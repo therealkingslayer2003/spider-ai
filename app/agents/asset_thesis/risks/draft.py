@@ -3,15 +3,16 @@
 from pydantic import BaseModel, Field
 
 from app.agents.asset_thesis.analysis import ExposureDraft
-from app.domain.schemas.asset_thesis import Text, ThesisClaim, ValuationAssumptionId
+from app.agents.asset_thesis.consensus.stances import SignalDraft
+from app.domain.schemas.asset_thesis import StanceItemId, Text, ThesisClaim
 
 
 class RiskDraft(BaseModel):
     observable_risk: Text
     open_question: Text
-    affected_assumptions: list[ValuationAssumptionId]
+    affected_items: list[StanceItemId]
     exposure: ExposureDraft
-    reassessment_signals: list[Text] = Field(max_length=4)
+    invalidation_signals: list[SignalDraft] = Field(max_length=4)
     evidence_ids: list[Text]
 
 

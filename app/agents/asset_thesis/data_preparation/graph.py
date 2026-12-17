@@ -20,8 +20,8 @@ from app.agents.asset_thesis.rag.corpus_selector import (
 from app.agents.asset_thesis.state import ThesisDataPreparationState, merge_evidence
 from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_thesis import ThesisEvidence
-from app.domain.schemas.market_expectations import PreparedExpectations
 from app.domain.schemas.thesis_data import (
+    PreparedExpectations,
     PreparedFinancials,
     PreparedMarketData,
     SecEntity,

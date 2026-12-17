@@ -1,4 +1,4 @@
-"""Phase 5: position metrics, T5 synthesis, T6 assembly, persistence, service."""
+"""Position metrics, T5 stances and synthesis, T6 assembly, persistence."""
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agents.asset_thesis.assembly import assemble_thesis
+from app.agents.asset_thesis.consensus.freshness import FreshnessPolicy
+from app.agents.asset_thesis.consensus.stances import StancePolicy
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.position import compute_position_metrics
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
@@ -19,7 +21,7 @@ from app.domain.schemas.asset_thesis import (
     MarketPriceEvidence,
     StockAssetThesis,
     ThesisFinancialInput,
-    ThesisValuation,
+    ThesisMarketExpectations,
 )
 from app.domain.schemas.thesis_data import (
     MarketQuote,
@@ -37,7 +39,6 @@ from app.services.thesis_artifact_persistence_service import (
 )
 from tests.test_asset_thesis import (  # noqa: F401  (pytest fixtures)
     analysis_mocks,
-    assumptions_payload,
     prepared_data,
     thesis_payload,
 )
@@ -129,27 +130,35 @@ def _market() -> PreparedMarketData:
     )
 
 
-def _valuation(thesis_payload) -> ThesisValuation:  # noqa: F811
-    payload = thesis_payload["valuation"] | {
-        "sensitivity": [
-            {
-                "discount_rate": rate,
-                "terminal_growth_rate": growth,
-                "intrinsic_value_per_share": {"value": value},
-            }
-            for rate, growth, value in [(0.08, 0.02, 12), (0.09, 0.025, 10)]
-            + [(0.10, 0.03, 8)]
-        ],
-        "price_implied_view": {
-            "implied_annual_revenue_growth": 0.12,
-            "forecast_years": 5,
-            "held_constant": ["operating_margin"],
-            "historical_revenue_growth": {"value": 0.06},
-            "evidence_ids": ["quote-example", "fact-2025-revenue"],
+def _market_expectations(thesis_payload, **changes) -> ThesisMarketExpectations:  # noqa: F811
+    payload = thesis_payload["market_expectations"] | {
+        "analyst_targets": {
+            "firms": 9,
+            "window_days": 365,
+            "low": 8,
+            "high": 15,
+            "median": 12,
+            "bear": 10,
+            "bull": 14,
+            "latest_by_firm": [],
         },
-        "price_implied_unavailable_reason": None,
+        "readings": [
+            {
+                "name": "consensus_revenue_growth_current_year",
+                "value": 0.05,
+                "unit": "ratio",
+                "period": "FY2026e vs FY2025",
+                "evidence_ids": ["estimates-example"],
+            },
+            {
+                "name": "options_implied_move",
+                "value": None,
+                "unit": "ratio",
+                "unavailable_reason": "No two-sided option quotes.",
+            },
+        ],
     }
-    return ThesisValuation.model_validate(payload)
+    return ThesisMarketExpectations.model_validate(payload | changes)
 
 
 def _by_name(metrics) -> dict[str, Any]:
@@ -160,7 +169,9 @@ def test_position_metrics_compute_each_reading(thesis_payload, prepared_data):  
     prepared = prepared_data.model_copy(
         update={"financials": _financials(), "market_data": _market()}
     )
-    metrics = compute_position_metrics(prepared, _valuation(thesis_payload), AS_OF)
+    metrics = compute_position_metrics(
+        prepared, _market_expectations(thesis_payload), AS_OF
+    )
 
     health = _by_name(metrics.business_health)
     assert health["revenue_growth_latest_fiscal_year"].value == pytest.approx(0.2)
@@ -178,16 +189,14 @@ def test_position_metrics_compute_each_reading(thesis_payload, prepared_data):  
         "fact-cash_and_cash_equivalents-2025-12-31",
     ]
 
-    valuation = _by_name(metrics.valuation)
-    assert (
-        valuation["model_range_low"].value,
-        valuation["model_range_high"].value,
-    ) == (
-        8,
-        12,
-    )
-    assert valuation["price_implied_revenue_growth"].value == 0.12
-    assert valuation["historical_revenue_growth"].value == 0.06
+    expectations = _by_name(metrics.expectations)
+    assert expectations["reference_price"].value == 10
+    assert expectations["analyst_median_target"].value == 12
+    growth = expectations["consensus_revenue_growth_current_year (FY2026e vs FY2025)"]
+    assert growth.value == 0.05 and growth.evidence_ids == ["estimates-example"]
+    implied = expectations["options_implied_move"]
+    assert implied.value is None
+    assert implied.unavailable_reason == "No two-sided option quotes."
 
     recent = _by_name(metrics.recent_changes)
     assert recent["quarter_revenue_growth_year_over_year"].value == pytest.approx(0.1)
@@ -203,27 +212,30 @@ def test_position_metrics_compute_each_reading(thesis_payload, prepared_data):  
     assert price["position_in_52_week_range"].value == pytest.approx(40 / 70)
     assert price["dividends_per_share_trailing_12_months"].value == 2
     assert price["dividend_yield_trailing_12_months"].value == pytest.approx(2 / 120)
-    assert 20.0 in {round(v, 1) for v in metrics.ratio_percentages()}
+    assert {20.0, 5.0} <= {round(v, 1) for v in metrics.ratio_percentages()}
 
 
 def test_position_metrics_explain_missing_inputs(thesis_payload, prepared_data):  # noqa: F811
-    valuation = ThesisValuation.model_validate(thesis_payload["valuation"])
-    metrics = compute_position_metrics(prepared_data, valuation, AS_OF)
+    market = ThesisMarketExpectations.model_validate(
+        thesis_payload["market_expectations"]
+    )
+    metrics = compute_position_metrics(prepared_data, market, AS_OF)
 
     for reading in ("business_health", "recent_changes", "price_context"):
         for metric in getattr(metrics, reading):
             assert metric.value is None and metric.unavailable_reason
             assert metric.evidence_ids == []
-    valuation_metrics = _by_name(metrics.valuation)
-    assert valuation_metrics["reference_price"].value == 10
-    assert valuation_metrics["model_range_low"].value is None
+    expectations = _by_name(metrics.expectations)
+    assert expectations["reference_price"].value == 10
+    target = expectations["analyst_median_target"]
+    assert target.value is None and "No analyst" in target.unavailable_reason
 
 
 def _synthesis_inputs(thesis, prepared, metrics):
     return render_inputs(
         prepared=prepared,
         overview=thesis.asset_overview,
-        valuation=thesis.valuation,
+        market=thesis.market_expectations,
         metrics=metrics,
         catalysts=thesis.current_catalysts,
         risks=thesis.thesis_risks_and_invalidation,
@@ -231,15 +243,49 @@ def _synthesis_inputs(thesis, prepared, metrics):
     )
 
 
-async def test_synthesis_copies_the_label_and_replaces_claims_failing_checks(
+def _service(model: _Model) -> ThesisSynthesisService:
+    return ThesisSynthesisService(
+        model,  # type: ignore[arg-type]
+        ThesisSynthesisPromptBuilder(),
+        policy=POLICY,
+        stance_policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
+    )
+
+
+def _eps_figure() -> dict[str, Any]:
+    return {
+        "item": "eps_next_year",
+        "fiscal_year": 2027,
+        "unit": "USD_per_share",
+        "average": 2.1,
+        "low": 1.9,
+        "high": 2.3,
+        "analysts": 2,
+        "growth": None,
+        "evidence_ids": ["estimates-example"],
+    }
+
+
+async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     thesis_payload,  # noqa: F811
     prepared_data,  # noqa: F811
 ):
     thesis = StockAssetThesis.model_validate(thesis_payload)
-    valuation = _valuation(thesis_payload)
-    thesis = thesis.model_copy(update={"valuation": valuation})
+    market = _market_expectations(
+        thesis_payload,
+        consensus=[
+            thesis_payload["market_expectations"]["consensus"][0],
+            _eps_figure(),
+        ],
+        freshness={
+            "label": "catching_up",
+            "explanation": "The price moved after a contract loss; 2 of 9 firms "
+            "updated their targets.",
+        },
+    )
+    thesis = thesis.model_copy(update={"market_expectations": market})
     prepared = prepared_data.model_copy(update={"financials": _financials()})
-    metrics = compute_position_metrics(prepared, valuation, AS_OF)
+    metrics = compute_position_metrics(prepared, market, AS_OF)
     labels = {
         record.evidence_id: label
         for label, record in _synthesis_inputs(
@@ -249,13 +295,35 @@ async def test_synthesis_copies_the_label_and_replaces_claims_failing_checks(
     filing = labels["filing-2025-business"]
     model = _Model(
         {
+            "stances": [
+                {
+                    "item": "revenue_next_year",
+                    "stance": "below",
+                    "reasoning": {
+                        "text": "Renewals are slowing while analysts expect 5.0% "
+                        "growth.",
+                        "evidence_ids": [filing, labels["estimates-example"]],
+                    },
+                    "would_change_if": {
+                        "signal": "Results show renewals recovering.",
+                        "direction_if_seen": "above",
+                        "form": "8-K",
+                        "item": "2.02",
+                    },
+                },
+                {
+                    "item": "eps_next_year",
+                    "stance": "above",
+                    "reasoning": {
+                        "text": "Costs are falling.",
+                        "evidence_ids": [filing],
+                    },
+                    "would_change_if": None,
+                },
+            ],
             "investment_thesis": {
-                "text": "Renewals may sustain growth.",
-                "evidence_ids": [filing],
-            },
-            "valuation_rationale": {
                 "text": "The stock looks undervalued.",
-                "evidence_ids": [],
+                "evidence_ids": [filing],
             },
             "principal_limitations": [
                 {"text": "Margins could reach 55%.", "evidence_ids": []},
@@ -265,8 +333,8 @@ async def test_synthesis_copies_the_label_and_replaces_claims_failing_checks(
                 "text": "Revenue grew 20.0% in the latest fiscal year.",
                 "evidence_ids": [],
             },
-            "valuation_summary": {
-                "text": "The price is compared with the model range.",
+            "expectations_summary": {
+                "text": "Analysts expect 5.0% growth.",
                 "evidence_ids": [],
             },
             "recent_changes_summary": {
@@ -279,19 +347,13 @@ async def test_synthesis_copies_the_label_and_replaces_claims_failing_checks(
             },
         }
     )
-    service = ThesisSynthesisService(
-        model,  # type: ignore[arg-type]
-        ThesisSynthesisPromptBuilder(),
-        policy=POLICY,
-    )
 
-    outcome = await service.synthesize(
+    outcome = await _service(model).synthesize(
         asset="EXAMPLE",
         as_of=AS_OF,
         prepared=prepared,
         overview=thesis.asset_overview,
-        valuation=valuation,
-        valuation_conclusion="overvalued",
+        market=market,
         metrics=metrics,
         catalysts=[],
         risks=thesis.thesis_risks_and_invalidation,
@@ -299,29 +361,120 @@ async def test_synthesis_copies_the_label_and_replaces_claims_failing_checks(
     )
 
     prompt = model.prompts[0]
-    assert "overvalued: the reference price is above the model range" in prompt
+    assert "- revenue_next_year (FY2027): $110, +5.0% vs FY2026; 5 analysts" in prompt
+    assert "## Consensus freshness (catching_up)" in prompt
     assert "- revenue_growth_latest_fiscal_year (period ending 2025-12-31): 20.0%" in (
         prompt
     )
-    assert prompt.index("## Data and model limitations") < prompt.index(
+    assert "watch: Disclosure of material contract losses (8-K item 1.02)" in prompt
+    assert prompt.index("## Data limitations") < prompt.index(
         "## Before you answer, check"
     )
+
     overview = outcome.short_thesis_overview
-    assert overview.valuation_conclusion == "overvalued"
-    assert overview.investment_thesis.evidence_ids == ["filing-2025-business"]
-    assert overview.valuation_rationale.text.startswith(
-        "Under the stated assumptions, the reference price is above the model range"
+    revenue, eps = overview.stances
+    assert (revenue.stance, revenue.check.status) == ("below", "kept")
+    assert revenue.reasoning.evidence_ids == [
+        "filing-2025-business",
+        "estimates-example",
+    ]
+    assert revenue.would_change_if.where.form == "8-K"
+    assert revenue.resolves_on == "revenue in the FY2027 10-K"
+    # A consensus still catching up adds a note but does not change the stance.
+    assert "may not yet reflect recent events" in revenue.check.notes[0]
+    assert (eps.stance, eps.check.status) == ("unclear", "downgraded")
+    assert "only 2 analysts cover it" in eps.check.notes[0]
+    assert eps.resolves_on == "EPS in the FY2027 10-K"
+
+    # The valuation word replaces the thesis with the working hypothesis.
+    assert (
+        overview.investment_thesis == thesis.asset_overview.working_hypothesis.statement
     )
-    assert "$8.00 to $12.00" in overview.valuation_rationale.text
     assert [c.text for c in overview.principal_limitations] == [
         "Only two fiscal years are covered."
     ]
     position = outcome.current_position
     assert position.business_health.summary.text.startswith("Revenue grew 20.0%")
+    assert position.expectations.summary.text == "Analysts expect 5.0% growth."
     assert position.recent_changes.summary.text.startswith("The computed figures")
     assert position.business_health.metrics == metrics.business_health
-    assert len(outcome.notes) == 3
-    assert any("calls the stock undervalued" in note for note in outcome.notes)
+    assert len(outcome.notes) == 4
+    assert any("valuation word 'undervalued'" in note for note in outcome.notes)
+    assert any("eps_next_year: above downgraded" in note for note in outcome.notes)
+
+
+async def test_synthesis_fills_missing_stances_and_checks_guidance(
+    thesis_payload,  # noqa: F811
+    prepared_data,  # noqa: F811
+):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    eps = _eps_figure() | {"analysts": 8}
+    market = _market_expectations(
+        thesis_payload,
+        consensus=[thesis_payload["market_expectations"]["consensus"][0], eps],
+        guidance=[
+            {
+                "metric": "revenue",
+                "statement": "Revenue of $118 for fiscal 2027.",
+                "period": "FY2027",
+                "fiscal_year": 2027,
+                "low": 118,
+                "high": 118,
+                "unit": "USD",
+                "vs_consensus": 0.073,
+                "evidence_ids": ["filing-2025-business"],
+            }
+        ],
+    )
+    claim = {"text": "Plain summary.", "evidence_ids": []}
+    labels = {
+        record.evidence_id: label
+        for label, record in _synthesis_inputs(
+            thesis.model_copy(update={"market_expectations": market}),
+            prepared_data,
+            compute_position_metrics(prepared_data, market, AS_OF),
+        ).registry._records.items()
+    }
+    model = _Model(
+        {
+            "stances": [
+                {
+                    "item": "revenue_next_year",
+                    "stance": "below",
+                    "reasoning": {
+                        "text": "Renewals are slowing.",
+                        "evidence_ids": [labels["filing-2025-business"]],
+                    },
+                    "would_change_if": None,
+                }
+            ],
+            "investment_thesis": claim,
+            "principal_limitations": [],
+            "business_health_summary": claim,
+            "expectations_summary": claim,
+            "recent_changes_summary": claim,
+            "price_context_summary": claim,
+        }
+    )
+    outcome = await _service(model).synthesize(
+        asset="EXAMPLE",
+        as_of=AS_OF,
+        prepared=prepared_data,
+        overview=thesis.asset_overview,
+        market=market,
+        metrics=compute_position_metrics(prepared_data, market, AS_OF),
+        catalysts=[],
+        risks=thesis.thesis_risks_and_invalidation,
+        evidence=thesis.sources_and_evidence,
+    )
+
+    assert "midpoint +7.3% vs consensus" in model.prompts[0]
+    revenue, eps_stance = outcome.short_thesis_overview.stances
+    assert revenue.stance == "unclear"
+    assert "contradicts 'below'" in revenue.check.notes[0]
+    # The model skipped the EPS item: code adds it as unclear, not as a guess.
+    assert eps_stance.item == "eps_next_year" and eps_stance.stance == "unclear"
+    assert eps_stance.check.status == "kept"
 
 
 def test_assembly_keeps_only_cited_sources_and_rejects_unknown_ids(
@@ -339,7 +492,7 @@ def test_assembly_keeps_only_cited_sources_and_rejects_unknown_ids(
         "current_position": thesis.current_position,
         "short_thesis_overview": thesis.short_thesis_overview,
         "asset_overview": thesis.asset_overview,
-        "valuation": thesis.valuation,
+        "market_expectations": thesis.market_expectations,
         "catalysts": [],
         "risks": thesis.thesis_risks_and_invalidation,
     }
@@ -354,6 +507,7 @@ def test_assembly_keeps_only_cited_sources_and_rejects_unknown_ids(
     assert [s.evidence_id for s in assembled.sources_and_evidence] == [
         "filing-2025-business",
         "fact-2025-revenue",
+        "estimates-example",
         "quote-example",
     ]
     with pytest.raises(ServiceError, match="assembly failed validation"):
@@ -376,32 +530,28 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     claim = {"text": "Plain summary.", "evidence_ids": []}
     model = _Model(
         {
+            "stances": [],
             "investment_thesis": claim,
-            "valuation_rationale": {
-                "text": "Under the stated assumptions the comparison is uncertain.",
-                "evidence_ids": [],
-            },
             "principal_limitations": [],
             "business_health_summary": claim,
-            "valuation_summary": claim,
+            "expectations_summary": claim,
             "recent_changes_summary": claim,
             "price_context_summary": claim,
         }
     )
 
-    class ValuedGraph(AssetThesisGraph):
-        async def valuation(self, state):
-            return {"valuation": thesis.valuation, "valuation_conclusion": "uncertain"}
+    class ExpectationsGraph(AssetThesisGraph):
+        async def market_expectations(self, state):
+            return {"consensus": thesis.market_expectations.consensus, "guidance": []}
 
-    graph = ValuedGraph(
+    graph = ExpectationsGraph(
         data_preparation=preparation,
         asset_overview=overview,
         catalysts=catalysts,
         risks=risks,
-        synthesis=ThesisSynthesisService(
-            model,  # type: ignore[arg-type]
-            ThesisSynthesisPromptBuilder(),
-            policy=POLICY,
+        synthesis=_service(model),
+        freshness_policy=FreshnessPolicy(
+            lookback_days=30, min_reaction=2.0, caught_up_share=0.5, volatility_days=60
         ),
     )
     result = await AssetThesisGraphRunner(graph).run_result(
@@ -409,7 +559,12 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     )
 
     final = result.thesis
-    assert final.short_thesis_overview.valuation_conclusion == "uncertain"
+    market = final.market_expectations
+    assert market.consensus == thesis.market_expectations.consensus
+    assert market.freshness.label == "no_recent_events"
+    assert "No market expectations data is available." in market.limitations
+    [stance] = final.short_thesis_overview.stances
+    assert stance.item == "revenue_next_year" and stance.stance == "unclear"
     assert final.current_position.business_health.summary.text == "Plain summary."
     assert final.current_position.business_health.metrics[0].unavailable_reason
     assert "filing-unused" not in {s.evidence_id for s in final.sources_and_evidence}

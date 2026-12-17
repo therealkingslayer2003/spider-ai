@@ -15,6 +15,11 @@ from pydantic import (
 )
 
 from app.domain.schemas.asset_snapshot import AssetType, StockAssetSnapshot
+from app.domain.schemas.market_expectations import (
+    ExpectationReading,
+    RevenuePath,
+    TargetSummary,
+)
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Rate = Annotated[
@@ -24,17 +29,14 @@ EvidenceIds = Annotated[
     list[Text],
     Field(description="Stable IDs resolving to sources_and_evidence in this response."),
 ]
-ValuationAssumptionId = Literal[
-    "revenue_growth",
-    "operating_margin",
-    "tax_rate",
-    "depreciation_and_amortization_to_revenue",
-    "capital_expenditures_to_revenue",
-    "change_in_working_capital_to_revenue",
-    "discount_rate",
-    "terminal_growth_rate",
+StanceItemId = Literal[
+    "revenue_current_year",
+    "revenue_next_year",
+    "eps_current_year",
+    "eps_next_year",
 ]
-"""Stable IDs of DCF inputs that hypotheses, catalysts, and risks link to."""
+"""The consensus figures the Thesis takes a stance on; catalysts and risks link
+to them. Years are the issuer's fiscal years as placed by the revenue path."""
 
 FinancialMetric = Literal[
     "revenue",
@@ -183,17 +185,69 @@ class ThesisDataCoverage(BaseModel):
     limitations: list[Text]
 
 
+class WatchLocation(BaseModel):
+    """Where a signal would first show up in SEC filings."""
+
+    form: Literal["8-K", "10-Q", "10-K"]
+    item: Text | None = Field(
+        default=None, description="8-K item number, e.g. 2.02 for results."
+    )
+    expected_by: date | None = Field(
+        default=None, description="Set by code from the earnings calendar."
+    )
+
+
+class InvalidationSignal(BaseModel):
+    """An observable development that would change a stance or the thesis."""
+
+    signal: Text
+    direction_if_seen: Literal["above", "below"] | None = Field(
+        default=None,
+        description="Which way the linked consensus items would move if seen.",
+    )
+    where: WatchLocation
+
+
+class ConsensusFigure(BaseModel):
+    """One analyst consensus figure, copied by code from the expectations data."""
+
+    item: StanceItemId
+    fiscal_year: int
+    unit: Literal["USD", "USD_per_share"]
+    average: FiniteFloat
+    low: FiniteFloat
+    high: FiniteFloat
+    analysts: int = Field(ge=1)
+    growth: Rate | None = Field(
+        description="Change from the prior fiscal year; null across bases."
+    )
+    evidence_ids: EvidenceIds
+
+
+class StanceCheck(BaseModel):
+    status: Literal["kept", "downgraded"]
+    notes: list[Text] = Field(default_factory=list)
+
+
+class ExpectationStance(BaseModel):
+    """Whether filing evidence points above, in line with, or below consensus."""
+
+    item: StanceItemId
+    consensus: ConsensusFigure
+    stance: Literal["above", "in_line", "below", "unclear"]
+    reasoning: ThesisClaim
+    would_change_if: InvalidationSignal | None
+    resolves_on: Text = Field(
+        description="The report that will grade the stance, e.g. 'FY2027 10-K'."
+    )
+    check: StanceCheck
+
+
 class ShortThesisOverview(BaseModel):
     investment_thesis: ThesisClaim
-    valuation_conclusion: Literal[
-        "undervalued", "fairly_valued", "overvalued", "uncertain", "not_applicable"
-    ] = Field(
-        description=(
-            "Code-assigned label vs the model range; uncertain is never an execution "
-            "status; not_applicable only when the valuation model does not apply."
-        )
+    stances: list[ExpectationStance] = Field(
+        description="One stance per consensus figure that exists; may be empty."
     )
-    valuation_rationale: ThesisClaim
     principal_limitations: list[ThesisClaim]
 
 
@@ -227,7 +281,7 @@ class WorkingHypothesis(BaseModel):
     """The one material change carried from the overview into valuation."""
 
     statement: ThesisClaim
-    affected_assumptions: list[ValuationAssumptionId] = Field(min_length=1)
+    affected_items: list[StanceItemId] = Field(min_length=1)
     strongest_alternative_explanation: ThesisClaim
     status: Literal["supported", "untested"] = Field(
         description="untested when the effect or its scale cannot yet be established."
@@ -276,47 +330,6 @@ class ThesisFinancialInput(FinancialValue):
         return self
 
 
-class DcfForecastAssumptions(BaseModel):
-    """Explicit yearly assumptions; all rates/ratios use decimals (0.10 = 10%)."""
-
-    year: int = Field(
-        ge=1, le=5, description="Forecast year offset from the historical base."
-    )
-    revenue_growth: Rate = Field(gt=-1)
-    operating_margin: Rate
-    tax_rate: Rate = Field(ge=0, le=1)
-    depreciation_and_amortization_to_revenue: Rate = Field(ge=0)
-    capital_expenditures_to_revenue: Rate = Field(ge=0)
-    change_in_working_capital_to_revenue: Rate = Field(
-        description="Change in operating working capital / revenue; positive uses cash."
-    )
-
-
-class DcfAssumptions(BaseModel):
-    """Five forecast years plus terminal growth; annual rates are decimals."""
-
-    discount_rate: Rate = Field(
-        gt=0, description="Explicit annual WACC; never auto-estimated."
-    )
-    terminal_growth_rate: Rate = Field(gt=-1)
-    forecast_years: list[DcfForecastAssumptions] = Field(min_length=5, max_length=5)
-
-    @model_validator(mode="after")
-    def validate_fixed_dcf(self) -> Self:
-        if [year.year for year in self.forecast_years] != [1, 2, 3, 4, 5]:
-            raise ValueError("Forecast assumptions must be ordered years 1 through 5.")
-        if self.terminal_growth_rate >= self.discount_rate:
-            raise ValueError("Terminal growth must be below the discount rate.")
-        return self
-
-
-class DcfAssumptionBasis(BaseModel):
-    config_version: Text = Field(
-        description="Policy version used to derive forecasts and select DCF parameters."
-    )
-    values: DcfAssumptions
-
-
 class ThesisReferencePrice(FinancialValue):
     as_of: AwareDatetime | None = Field(
         description="Quote time; null if no quote is available."
@@ -331,179 +344,6 @@ class ThesisReferencePrice(FinancialValue):
                 raise ValueError(
                     "An available price must be positive, dated, and sourced."
                 )
-        return self
-
-
-class DcfResults(BaseModel):
-    forecast_fcff: list[FinancialValue] = Field(
-        min_length=5,
-        max_length=5,
-        description="Calculated FCFF in USD, ordered forecast years 1 through 5.",
-    )
-    terminal_value: FinancialValue = Field(
-        description="Terminal enterprise value in USD at the end of forecast year 5."
-    )
-    enterprise_value: FinancialValue = Field(
-        description="Calculated enterprise value, USD."
-    )
-    equity_value: FinancialValue = Field(description="Calculated equity value, USD.")
-    intrinsic_value_per_share: FinancialValue = Field(
-        description="Calculated USD per share."
-    )
-    upside_downside: FinancialValue = Field(
-        description="Intrinsic value / reference price - 1; 0.10 means 10% upside."
-    )
-
-
-ScenarioId = Literal["low", "base", "high"]
-
-
-class DcfOperatingCase(BaseModel):
-    """Revenue growth and operating margin of one operating case (year 1)."""
-
-    case: ScenarioId
-    basis: Literal["company_history", "policy_delta", "selected_assumptions"] = Field(
-        description=(
-            "company_history: weakest/strongest reported year; policy_delta: base "
-            "-/+ the configured step; selected_assumptions: the base DCF inputs."
-        )
-    )
-    first_year_revenue_growth: Rate = Field(gt=-1)
-    operating_margin: Rate
-    history_first_fiscal_year_end: date | None = None
-    history_last_fiscal_year_end: date | None = None
-    evidence_ids: EvidenceIds
-
-
-class DcfSensitivityPoint(BaseModel):
-    operating_case: ScenarioId = Field(
-        default="base",
-        description="Operating case whose growth and margin this point uses.",
-    )
-    discount_rate: Rate = Field(gt=0)
-    terminal_growth_rate: Rate = Field(gt=-1)
-    intrinsic_value_per_share: FinancialValue = Field(
-        description="Calculated USD per share; explain null for invalid scenarios."
-    )
-
-    @model_validator(mode="after")
-    def reject_undefined_terminal_value(self) -> Self:
-        if (
-            self.terminal_growth_rate >= self.discount_rate
-            and self.intrinsic_value_per_share.value is not None
-        ):
-            raise ValueError("Sensitivity requires null when growth is not below WACC.")
-        return self
-
-
-class PriceImpliedView(BaseModel):
-    """Reverse DCF: growth the reference price implies, calculated in Python."""
-
-    implied_annual_revenue_growth: Rate = Field(gt=-1)
-    forecast_years: int = Field(ge=1, le=10)
-    held_constant: list[ValuationAssumptionId] = Field(
-        description="DCF inputs kept at the base assumptions while solving for growth."
-    )
-    historical_revenue_growth: FinancialValue = Field(
-        description="Annualized revenue growth over the covered fiscal years."
-    )
-    evidence_ids: EvidenceIds
-
-
-class HistoricalMultiple(BaseModel):
-    """Current multiple compared with the company's own history, not peers."""
-
-    metric: Literal["price_to_earnings", "ev_to_ebit", "ev_to_revenue"]
-    current: FinancialValue
-    historical_median: FinancialValue
-    history_start: date | None = None
-    history_end: date | None = None
-    evidence_ids: EvidenceIds
-
-    @model_validator(mode="after")
-    def validate_history(self) -> Self:
-        if self.historical_median.value is not None and (
-            self.history_start is None or self.history_end is None
-        ):
-            raise ValueError("A historical median requires its history window.")
-        return self
-
-
-class ScenarioChoice(BaseModel):
-    """The scenario chosen for one assumption the working hypothesis affects."""
-
-    assumption: ValuationAssumptionId
-    scenario: ScenarioId
-    rationale: ThesisClaim
-
-
-class ThesisValuation(BaseModel):
-    method: Literal["two_stage_fcff_dcf"] = "two_stage_fcff_dcf"
-    currency: Literal["USD"] = "USD"
-    forecast_years: Literal[5] = 5
-    applicability: Literal["applicable", "not_applicable"] = Field(
-        description="not_applicable for companies outside the v1 valuation scope."
-    )
-    not_applicable_reason: Text | None = None
-    historical_base: list[ThesisFinancialInput] = Field(
-        description="Sourced inputs: three fiscal years and balance-sheet bridge."
-    )
-    assumptions: DcfAssumptionBasis | None
-    assumptions_unavailable_reason: Text | None = None
-    scenario_choices: list[ScenarioChoice] = Field(
-        default_factory=list,
-        description="Policy scenarios applied to the base assumptions; empty = base.",
-    )
-    reference_price: ThesisReferencePrice
-    calculated_results: DcfResults
-    operating_cases: list[DcfOperatingCase] = Field(
-        default_factory=list,
-        description="Low/base/high operating cases the model range covers.",
-    )
-    sensitivity: list[DcfSensitivityPoint] = Field(
-        description=(
-            "Value per share for each operating case x discount rate x terminal "
-            "growth; its min-max is the model range."
-        )
-    )
-    price_implied_view: PriceImpliedView | None
-    price_implied_unavailable_reason: Text | None = None
-    historical_multiples: list[HistoricalMultiple]
-    limitations: list[ThesisClaim] = Field(
-        description="Explain incomplete history, omitted sensitivity, and model limits."
-    )
-
-    @model_validator(mode="after")
-    def explain_missing_assumptions(self) -> Self:
-        if (self.assumptions is None) != (
-            self.assumptions_unavailable_reason is not None
-        ):
-            raise ValueError(
-                "Explain missing assumptions exactly when assumptions is null."
-            )
-        if (self.price_implied_view is None) != (
-            self.price_implied_unavailable_reason is not None
-        ):
-            raise ValueError(
-                "Explain a missing price-implied view exactly when it is null."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def validate_applicability(self) -> Self:
-        if (self.applicability == "not_applicable") != (
-            self.not_applicable_reason is not None
-        ):
-            raise ValueError(
-                "Provide not_applicable_reason exactly when not applicable."
-            )
-        if self.applicability == "not_applicable" and (
-            self.assumptions is not None
-            or self.scenario_choices
-            or self.price_implied_view is not None
-            or self.calculated_results.intrinsic_value_per_share.value is not None
-        ):
-            raise ValueError("A not-applicable valuation must not report DCF values.")
         return self
 
 
@@ -546,8 +386,8 @@ class ThesisCatalyst(BaseModel):
         description="Economic effect only; never a predicted price reaction."
     )
     exposure: ThesisExposure
-    linked_assumptions: list[ValuationAssumptionId] = Field(
-        description="Assumptions the event changes or reveals; empty when none."
+    linked_items: list[StanceItemId] = Field(
+        description="Consensus items the event could move; empty when none."
     )
     horizon: Text
     evidence_ids: EvidenceIds = Field(min_length=1)
@@ -561,9 +401,9 @@ class ThesisRisk(BaseModel):
             "terms); missing amounts belong in exposure.undisclosed."
         )
     )
-    affected_assumptions: list[ValuationAssumptionId] = Field(min_length=1)
+    affected_items: list[StanceItemId] = Field(min_length=1)
     exposure: ThesisExposure
-    reassessment_signals: list[Text] = Field(
+    invalidation_signals: list[InvalidationSignal] = Field(
         min_length=1,
         description="Observable signals; numeric thresholds only when justified.",
     )
@@ -584,7 +424,15 @@ class PositionMetric(FinancialValue):
     """One code-computed figure behind a current-position reading."""
 
     metric: Text
-    unit: Literal["USD", "USD_per_share", "ratio", "shares"]
+    unit: Literal[
+        "USD",
+        "USD_per_share",
+        "ratio",
+        "shares",
+        "count",
+        "rate_difference",
+        "multiple",
+    ]
     period_end: date | None = None
     evidence_ids: EvidenceIds
 
@@ -604,9 +452,70 @@ class ThesisCurrentPosition(BaseModel):
     """Separate readings, mostly computed in code; never a buy/sell verdict."""
 
     business_health: PositionReading
-    valuation: PositionReading
+    expectations: PositionReading
     recent_changes: PositionReading
     price_context: PositionReading
+
+
+class GuidanceItem(BaseModel):
+    """Management's own outlook, extracted from an earnings release."""
+
+    metric: Literal["revenue", "eps", "operating_margin", "other"]
+    statement: Text = Field(description="The outlook as management states it.")
+    period: Text = Field(description="The period it covers, e.g. 'Q4 2026'.")
+    fiscal_year: int | None = None
+    low: FiniteFloat | None = None
+    high: FiniteFloat | None = None
+    unit: Literal["USD", "USD_per_share", "growth_rate", "margin"] | None = Field(
+        default=None, description="Unit of low/high; USD values are unscaled."
+    )
+    vs_consensus: FiniteFloat | None = Field(
+        default=None,
+        description="Code: guidance midpoint / consensus average - 1, same item.",
+    )
+    evidence_ids: EvidenceIds = Field(min_length=1)
+
+
+class ConsensusFreshness(BaseModel):
+    """Has the price, and the consensus, caught up with recent events?"""
+
+    label: Literal[
+        "no_recent_events",
+        "priced_in",
+        "catching_up",
+        "mixed",
+        "no_reaction",
+        "unknown",
+    ]
+    explanation: Text
+    window_start: date | None = None
+    events: list[Text] = Field(default_factory=list)
+    abnormal_move: FiniteFloat | None = Field(
+        default=None, description="Stock return minus benchmark return."
+    )
+    reaction: FiniteFloat | None = Field(
+        default=None, description="abnormal_move / (typical daily move x sqrt(days))."
+    )
+    firms_updated_share: FiniteFloat | None = Field(
+        default=None, description="Covering firms with a new target since the window."
+    )
+    evidence_ids: EvidenceIds = Field(default_factory=list)
+
+
+class ThesisMarketExpectations(BaseModel):
+    """What the price reflects, computed in code from the expectations data."""
+
+    reference_price: ThesisReferencePrice
+    analyst_targets: TargetSummary | None
+    revenue_path: RevenuePath | None
+    consensus: list[ConsensusFigure]
+    readings: list[ExpectationReading]
+    guidance: list[GuidanceItem]
+    freshness: ConsensusFreshness
+    evidence_ids: EvidenceIds = Field(
+        description="Sources of the analyst price targets."
+    )
+    limitations: list[Text]
 
 
 class StockAssetThesis(BaseModel):
@@ -619,21 +528,10 @@ class StockAssetThesis(BaseModel):
     current_position: ThesisCurrentPosition
     short_thesis_overview: ShortThesisOverview
     asset_overview: ThesisAssetOverview
-    valuation: ThesisValuation
+    market_expectations: ThesisMarketExpectations
     current_catalysts: list[ThesisCatalyst]
     thesis_risks_and_invalidation: ThesisRisksAndInvalidation
     sources_and_evidence: list[ThesisEvidence]
-
-    @model_validator(mode="after")
-    def validate_conclusion_matches_applicability(self) -> Self:
-        not_applicable = self.valuation.applicability == "not_applicable"
-        if not_applicable != (
-            self.short_thesis_overview.valuation_conclusion == "not_applicable"
-        ):
-            raise ValueError(
-                "valuation_conclusion is not_applicable exactly when valuation is."
-            )
-        return self
 
     @model_validator(mode="after")
     def validate_evidence_references(self) -> Self:

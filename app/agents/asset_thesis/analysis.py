@@ -21,10 +21,11 @@ from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_thesis import (
     BusinessLineExposure,
     CompanyFactEvidence,
+    ConsensusFigure,
+    GuidanceItem,
     Text,
     ThesisAssetOverview,
     ThesisExposure,
-    ThesisValuation,
 )
 from app.domain.schemas.thesis_rag import FilingEvidenceBundle, FilingPackedContext
 from app.llm.prompts.thesis_analysis_prompt import AnalysisPrompt
@@ -41,7 +42,7 @@ class ExposureDraft(BaseModel):
     )
     materiality: Literal["material", "immaterial", "undetermined"] = Field(
         description=(
-            "Judged against the valuation assumptions, not only current revenue; "
+            "Judged against the consensus figures, not only current revenue; "
             "undetermined when the filings do not establish the scale."
         )
     )
@@ -168,10 +169,19 @@ async def build_section_context(
     as_of: datetime,
     prepared: PreparedThesisData,
     overview: ThesisAssetOverview,
-    valuation: ThesisValuation,
+    consensus: list[ConsensusFigure],
+    guidance: list[GuidanceItem],
 ) -> SectionContext:
     facts = build_facts_block(prepared.financials)
-    baseline = build_baseline_block(overview, valuation)
+    expectations = prepared.expectations
+    market = prepared.market_data
+    baseline = build_baseline_block(
+        overview,
+        consensus,
+        guidance,
+        targets=expectations.targets if expectations else None,
+        price=market.quote.price if market and market.quote else None,
+    )
     prompt = prompts.prompt(
         asset=asset,
         company_name=prepared.entity.name if prepared.entity else asset,

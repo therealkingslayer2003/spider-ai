@@ -12,8 +12,20 @@ from pydantic import AwareDatetime, BaseModel, Field, FiniteFloat, StringConstra
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
     MarketCalendarEvidence,
+    MarketExpectationsEvidence,
     MarketPriceEvidence,
     ThesisFinancialInput,
+)
+from app.domain.schemas.market_expectations import (
+    AnalystEstimate,
+    EstimateRevisions,
+    ExpectationReading,
+    PastEarningsMove,
+    RatingCounts,
+    RevenuePath,
+    ShortInterest,
+    StraddleQuote,
+    TargetSummary,
 )
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -99,4 +111,36 @@ class PreparedMarketData(BaseModel):
     next_earnings: MarketCalendarEvidence | None = Field(
         default=None, description="Next scheduled earnings date on or after as_of."
     )
+    benchmark_symbol: Text | None = None
+    benchmark_history: list[PriceBar] = Field(
+        default_factory=list,
+        description="Benchmark daily closes up to as_of, for market-adjusted moves.",
+    )
+    gaps: list[Text] = Field(default_factory=list)
+
+
+class PreparedExpectations(BaseModel):
+    """The multi-view baseline for one research run."""
+
+    provider: Text
+    observed_at: AwareDatetime | None = Field(
+        description="Snapshot time; null when no snapshot exists for as_of."
+    )
+    reference_price: FiniteFloat | None
+    targets: TargetSummary | None
+    estimates: list[AnalystEstimate]
+    revisions: list[EstimateRevisions]
+    ratings: RatingCounts | None
+    revenue_path: RevenuePath | None
+    implied_move: FiniteFloat | None = Field(
+        description=(
+            "Expected absolute move on earnings day priced by options, with "
+            "ordinary volatility removed using the expiry before earnings."
+        )
+    )
+    straddles: list[StraddleQuote]
+    short_interest: ShortInterest | None
+    past_earnings_moves: list[PastEarningsMove]
+    readings: list[ExpectationReading]
+    evidence: list[MarketExpectationsEvidence]
     gaps: list[Text] = Field(default_factory=list)

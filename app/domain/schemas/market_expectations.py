@@ -10,8 +10,6 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, FiniteFloat, StringConstraints
 
-from app.domain.schemas.asset_thesis import MarketExpectationsEvidence
-
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 EstimatePeriod = Literal["current_quarter", "next_quarter", "current_year", "next_year"]
 
@@ -185,30 +183,3 @@ class ExpectationReading(BaseModel):
     )
     unavailable_reason: Text | None = None
     evidence_ids: list[Text] = Field(default_factory=list)
-
-
-class PreparedExpectations(BaseModel):
-    """The multi-view baseline for one research run."""
-
-    provider: Text
-    observed_at: AwareDatetime | None = Field(
-        description="Snapshot time; null when no snapshot exists for as_of."
-    )
-    reference_price: FiniteFloat | None
-    targets: TargetSummary | None
-    estimates: list[AnalystEstimate]
-    revisions: list[EstimateRevisions]
-    ratings: RatingCounts | None
-    revenue_path: RevenuePath | None
-    implied_move: FiniteFloat | None = Field(
-        description=(
-            "Expected absolute move on earnings day priced by options, with "
-            "ordinary volatility removed using the expiry before earnings."
-        )
-    )
-    straddles: list[StraddleQuote]
-    short_interest: ShortInterest | None
-    past_earnings_moves: list[PastEarningsMove]
-    readings: list[ExpectationReading]
-    evidence: list[MarketExpectationsEvidence]
-    gaps: list[Text] = Field(default_factory=list)

@@ -13,11 +13,13 @@ from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.domain.schemas.asset_thesis import (
     BusinessLineExposure,
+    ConsensusFigure,
+    GuidanceItem,
     MarketCalendarEvidence,
     ThesisAssetOverview,
     ThesisRisksAndInvalidation,
-    ThesisValuation,
 )
+from app.domain.schemas.market_expectations import TargetSummary
 from app.domain.schemas.thesis_data import PreparedMarketData
 from app.domain.schemas.thesis_rag import FilingEvidenceBundle, FilingRetrievalRequest
 from app.llm.prompts.thesis_catalysts_prompt_builder import (
@@ -37,7 +39,6 @@ from tests.test_thesis_overview import (
 from tests.test_thesis_plumbing import _packer
 
 FY25 = date(2025, 12, 31)
-MISSING = {"value": None, "unavailable_reason": "Not calculated in this fixture."}
 
 
 def _overview() -> ThesisAssetOverview:
@@ -65,7 +66,7 @@ def _overview() -> ThesisAssetOverview:
                 "text": "Cross-border volume lifts growth.",
                 "evidence_ids": [],
             },
-            "affected_assumptions": ["revenue_growth", "discount_rate"],
+            "affected_items": ["revenue_next_year", "eps_next_year"],
             "strongest_alternative_explanation": {
                 "text": "Pricing drove growth.",
                 "evidence_ids": [],
@@ -75,62 +76,38 @@ def _overview() -> ThesisAssetOverview:
     )
 
 
-def _valuation() -> ThesisValuation:
-    years = [
-        {
-            "year": year,
-            "revenue_growth": 0.03,
-            "operating_margin": 0.2,
-            "tax_rate": 0.21,
-            "depreciation_and_amortization_to_revenue": 0.04,
-            "capital_expenditures_to_revenue": 0.05,
-            "change_in_working_capital_to_revenue": 0.01,
-        }
-        for year in range(1, 6)
+def _consensus() -> list[ConsensusFigure]:
+    def figure(item: str, unit: str, average: float, growth: float | None):
+        return ConsensusFigure(
+            item=item,
+            fiscal_year=2026,
+            unit=unit,
+            average=average,
+            low=average * 0.9,
+            high=average * 1.1,
+            analysts=20,
+            growth=growth,
+            evidence_ids=["expectations:fake:EXM:analyst_estimates"],
+        )
+
+    return [
+        figure("revenue_current_year", "USD", 2.5e10, 0.12),
+        figure("eps_current_year", "USD_per_share", 15.2, -0.032),
     ]
-    return ThesisValuation.model_validate(
-        {
-            "applicability": "applicable",
-            "historical_base": [],
-            "assumptions": {
-                "config_version": "policy-v1",
-                "values": {
-                    "discount_rate": 0.1,
-                    "terminal_growth_rate": 0.02,
-                    "forecast_years": years,
-                },
-            },
-            "reference_price": {
-                "value": 10,
-                "as_of": CLOSED_AS_OF.isoformat(),
-                "evidence_ids": ["price:fake:EXM"],
-            },
-            "calculated_results": {
-                "forecast_fcff": [MISSING] * 5,
-                "terminal_value": MISSING,
-                "enterprise_value": MISSING,
-                "equity_value": MISSING,
-                "intrinsic_value_per_share": MISSING,
-                "upside_downside": MISSING,
-            },
-            "sensitivity": [
-                {
-                    "discount_rate": 0.09,
-                    "terminal_growth_rate": 0.02,
-                    "intrinsic_value_per_share": {"value": 12.0},
-                },
-                {
-                    "discount_rate": 0.11,
-                    "terminal_growth_rate": 0.02,
-                    "intrinsic_value_per_share": {"value": 8.0},
-                },
-            ],
-            "price_implied_view": None,
-            "price_implied_unavailable_reason": "Not calculated in this fixture.",
-            "historical_multiples": [],
-            "limitations": [],
-        }
-    )
+
+
+def _guidance() -> list[GuidanceItem]:
+    return [
+        GuidanceItem(
+            metric="revenue",
+            statement="Net revenue growth in the low teens.",
+            period="FY2026",
+            fiscal_year=2026,
+            unit="growth_rate",
+            vs_consensus=0.009,
+            evidence_ids=["sec-chunk:guidance"],
+        )
+    ]
 
 
 def _calendar(observed=CLOSED_AS_OF) -> MarketCalendarEvidence:
@@ -165,7 +142,8 @@ def _analysis_input(*, earnings: bool = False) -> dict[str, Any]:
         "as_of": CLOSED_AS_OF,
         "prepared_data": prepared,
         "asset_overview": _overview(),
-        "valuation": _valuation(),
+        "consensus": _consensus(),
+        "guidance": [],
     }
 
 
@@ -180,16 +158,43 @@ def _exposure(**changes: Any) -> dict[str, Any]:
     return values | changes
 
 
-def test_baseline_block_renders_exposure_assumptions_and_model_range():
-    block = build_baseline_block(_overview(), _valuation())
+def test_baseline_block_renders_exposure_consensus_and_guidance():
+    targets = TargetSummary(
+        firms=9,
+        window_days=365,
+        median=12.0,
+        bear=10.0,
+        bull=14.0,
+        high=15.0,
+        low=8.0,
+        latest_by_firm=[],
+    )
+    block = build_baseline_block(
+        _overview(), _consensus(), _guidance(), targets=targets, price=10.0
+    )
     assert "- Payment network: 75% of revenue (period ending 2025-12-31)" in block.text
     assert "- Services: share unavailable (Not separately disclosed.)" in block.text
     assert "Working hypothesis (untested): Cross-border volume" in block.text
-    assert "revenue_growth by year: 3%, 3%, 3%, 3%, 3%" in block.text
-    assert "discount_rate: 10%; terminal_growth_rate: 2%" in block.text
-    assert "Model range: $8.00 to $12.00 per share" in block.text
-    assert "Reference price: $10.00" in block.text
-    assert {75.0, 3.0, 20.0, 10.0, 2.0} <= block.computed_percentages
+    assert "Consensus items it affects: revenue_next_year, eps_next_year" in block.text
+    assert (
+        "- revenue_current_year (FY2026): $25.00 billion, +12% vs FY2025; 20 "
+        "analysts, range $22.50 billion to $27.50 billion" in block.text
+    )
+    assert "- eps_current_year (FY2026): $15.20 per share, -3.2% vs FY2025" in (
+        block.text
+    )
+    assert "midpoint +0.9% vs consensus" in block.text
+    assert "median $12.00, bear $10.00, bull $14.00; reference price $10.00" in (
+        block.text
+    )
+    # Magnitudes: a claim says "fell 3.2%", never "-3.2%".
+    assert {75.0, 12.0, 3.2, 0.9} <= block.computed_percentages
+
+
+def test_baseline_block_says_when_there_is_no_consensus():
+    block = build_baseline_block(_overview(), [], [])
+    assert "no consensus available; link no item" in block.text
+    assert "Analyst price targets" not in block.text
 
 
 def test_finalize_exposure_checks_the_line_and_the_judgment_evidence():
@@ -221,7 +226,7 @@ def _catalyst(**changes: Any) -> dict[str, Any]:
         "direction": "positive",
         "potential_business_impact": "Could add data services revenue.",
         "exposure": _exposure(),
-        "linked_assumptions": ["revenue_growth", "revenue_growth"],
+        "linked_items": ["revenue_next_year", "revenue_next_year"],
         "horizon": "After closing, expected next year.",
         "evidence_ids": ["E1", "F1"],
     }
@@ -262,7 +267,8 @@ async def test_catalysts_graph_checks_drafts_and_adds_the_earnings_date():
     assert prompt.index("## SEC filing excerpts") < prompt.index(
         "## Before you answer, check"
     )
-    assert "Link no input for financing events" in prompt
+    assert "financing event links only the EPS items" in prompt
+    assert "revenue_current_year (FY2026): $25.00 billion" in prompt
     assert "Payment network: 75% of revenue" in prompt
     assert "[E1]" in prompt and "[F1] revenue" in prompt
     assert "Cite only these labels" in model.prompts[1]
@@ -276,14 +282,14 @@ async def test_catalysts_graph_checks_drafts_and_adds_the_earnings_date():
     records = {record.evidence_id: record for record in output["evidence"]}
     assert deal.evidence_ids[0] == filing_evidence_id("chunk-1")
     assert deal.disclosed_on == max(records[ref].filed_on for ref in deal.evidence_ids)
-    assert deal.linked_assumptions == ["revenue_growth"]
+    assert deal.linked_items == ["revenue_next_year"]
     assert deal.exposure.affected_business_line == "Payment network"
     assert "sec-chunk:line-table" in deal.exposure.evidence_ids
 
     assert earnings.event_date == date(2026, 7, 30)
     assert earnings.exposure.materiality == "undetermined"
-    # A company's report does not reveal the discount rate.
-    assert earnings.linked_assumptions == ["revenue_growth", "operating_margin"]
+    # A results report updates every consensus figure that exists.
+    assert earnings.linked_items == ["revenue_current_year", "eps_current_year"]
     assert _calendar().evidence_id in records
 
     notes = output["dropped_claims"]
@@ -296,9 +302,22 @@ def _risk(**changes: Any) -> dict[str, Any]:
     values = {
         "observable_risk": "Regulators may cap interchange fees.",
         "open_question": "Timing and scope of any cap are unknown.",
-        "affected_assumptions": ["operating_margin"],
+        "affected_items": ["eps_next_year"],
         "exposure": _exposure(materiality="undetermined", evidence_ids=[]),
-        "reassessment_signals": ["A final rule on interchange fees."],
+        "invalidation_signals": [
+            {
+                "signal": "A final rule on interchange fees.",
+                "direction_if_seen": "below",
+                "form": "8-K",
+                "item": "8.01",
+            },
+            {
+                "signal": "Results miss on lower fee income.",
+                "direction_if_seen": "below",
+                "form": "8-K",
+                "item": "2.02",
+            },
+        ],
         "evidence_ids": ["E2"],
     }
     return values | changes
@@ -308,7 +327,7 @@ def _risks(request: str | None = None, **risk: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "risks": [
             _risk(**risk),
-            _risk(observable_risk="Generic", reassessment_signals=[]),
+            _risk(observable_risk="Generic", invalidation_signals=[]),
         ],
         "thesis_gaps": [
             {"text": "Segment margins are not disclosed.", "evidence_ids": []}
@@ -355,7 +374,7 @@ async def test_risks_graph_runs_one_evidence_request_round():
     assert result.thesis_gaps[0].evidence_ids == []
     notes = output["dropped_claims"]
     assert any("added 1 excerpts; regenerated once" in note for note in notes)
-    assert any("'Generic': no reassessment signals" in note for note in notes)
+    assert any("'Generic': no invalidation signals" in note for note in notes)
     assert {r.evidence_id for r in output["evidence"]} == {
         filing_evidence_id("chunk-6")
     }
@@ -393,7 +412,7 @@ async def test_risks_without_a_request_make_one_call():
 
 def test_calendar_evidence_is_valid_only_on_the_as_of_day():
     def catalysts(observed):
-        return [_earnings_catalyst(_calendar(observed), _overview())]
+        return [_earnings_catalyst(_calendar(observed), _consensus())]
 
     empty = ThesisRisksAndInvalidation(risks=[], thesis_gaps=[])
     same_day = check_consistency(

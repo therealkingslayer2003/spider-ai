@@ -29,7 +29,7 @@ from app.domain.schemas.market_expectations import (
 )
 from app.domain.schemas.thesis_data import MarketQuote, PreparedMarketData, PriceBar
 from app.market_data.yfinance_expectations import YFinanceExpectationsProvider
-from tests.test_thesis_valuation import _rich_financials
+from tests.test_thesis_data_preparation import _rich_financials
 
 AS_OF = datetime(2026, 12, 14, 22, 0, tzinfo=UTC)  # 17:00 ET, after the close
 POLICY = ExpectationsPolicy(

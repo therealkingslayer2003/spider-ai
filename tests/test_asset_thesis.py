@@ -1,4 +1,4 @@
-"""Synthetic contract examples only; no research, pricing, or valuation execution."""
+"""Synthetic contract examples only; no research or pricing execution."""
 
 import asyncio
 import subprocess
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
+from app.agents.asset_thesis.consensus.guidance import ThesisGuidanceService
 from app.agents.asset_thesis.consistency import check_consistency
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.graph import AssetThesisGraph
@@ -23,7 +24,6 @@ from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner, AssetThesisRunResult
 from app.agents.asset_thesis.state import PreparedThesisData, merge_evidence
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
-from app.agents.asset_thesis.valuation import ThesisValuationService
 from app.api import dependencies
 from app.api.dependencies import (
     get_asset_thesis_graph_runner,
@@ -33,11 +33,8 @@ from app.core.exceptions import AssetThesisNotImplementedError, ServiceError
 from app.domain.schemas.asset_snapshot import AssetSnapshotRequest
 from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
-    DcfAssumptionBasis,
-    DcfAssumptions,
-    DcfSensitivityPoint,
+    ConsensusFigure,
     FinancialValue,
-    HistoricalMultiple,
     StockAssetThesis,
     ThesisCatalyst,
     ThesisClaim,
@@ -46,6 +43,18 @@ from app.domain.schemas.asset_thesis import (
 )
 from app.main import create_app
 from app.services.asset_thesis_service import AssetThesisService
+
+CONSENSUS = {
+    "item": "revenue_next_year",
+    "fiscal_year": 2027,
+    "unit": "USD",
+    "average": 110,
+    "low": 104,
+    "high": 115,
+    "analysts": 5,
+    "growth": 0.05,
+    "evidence_ids": ["estimates-example"],
+}
 
 
 @pytest.fixture
@@ -69,8 +78,7 @@ def assumptions_payload():
 
 
 @pytest.fixture
-def thesis_payload(assumptions_payload):
-    missing = {"value": None, "unavailable_reason": "Incomplete financial history."}
+def thesis_payload():
     limitation = {
         "text": "Only one annual revenue fact is available.",
         "evidence_ids": [],
@@ -124,7 +132,7 @@ def thesis_payload(assumptions_payload):
         },
         "current_position": {
             "business_health": reading,
-            "valuation": reading,
+            "expectations": reading,
             "recent_changes": reading,
             "price_context": reading,
         },
@@ -133,8 +141,21 @@ def thesis_payload(assumptions_payload):
                 "text": "Recurring contracts may support stable cash flows.",
                 "evidence_ids": ["filing-2025-business"],
             },
-            "valuation_conclusion": "uncertain",
-            "valuation_rationale": limitation,
+            "stances": [
+                {
+                    "item": "revenue_next_year",
+                    "consensus": deepcopy(CONSENSUS),
+                    "stance": "unclear",
+                    "reasoning": limitation,
+                    "would_change_if": {
+                        "signal": "Renewal rates are disclosed.",
+                        "direction_if_seen": None,
+                        "where": {"form": "10-K"},
+                    },
+                    "resolves_on": "revenue in the FY2027 10-K",
+                    "check": {"status": "kept", "notes": []},
+                }
+            ],
             "principal_limitations": [limitation],
         },
         "asset_overview": {
@@ -167,45 +188,28 @@ def thesis_payload(assumptions_payload):
                     "text": "Renewals may sustain revenue growth.",
                     "evidence_ids": ["filing-2025-business"],
                 },
-                "affected_assumptions": ["revenue_growth"],
+                "affected_items": ["revenue_next_year"],
                 "strongest_alternative_explanation": limitation,
                 "status": "untested",
             },
         },
-        "valuation": {
-            "applicability": "applicable",
-            "historical_base": [
-                {
-                    "metric": "revenue",
-                    "value": 100,
-                    "unit": "USD",
-                    "period_start": "2025-01-01",
-                    "period_end": "2025-12-31",
-                    "evidence_ids": ["fact-2025-revenue"],
-                }
-            ],
-            "assumptions": {
-                "config_version": "synthetic-policy-v1",
-                "values": assumptions_payload,
-            },
+        "market_expectations": {
             "reference_price": {
                 "value": 10,
                 "as_of": "2026-09-25T20:00:00Z",
                 "evidence_ids": ["quote-example"],
             },
-            "calculated_results": {
-                "forecast_fcff": [missing] * 5,
-                "terminal_value": missing,
-                "enterprise_value": missing,
-                "equity_value": missing,
-                "intrinsic_value_per_share": missing,
-                "upside_downside": missing,
+            "analyst_targets": None,
+            "revenue_path": None,
+            "consensus": [deepcopy(CONSENSUS)],
+            "readings": [],
+            "guidance": [],
+            "freshness": {
+                "label": "no_recent_events",
+                "explanation": "No material events in the last 30 days.",
             },
-            "sensitivity": [],
-            "price_implied_view": None,
-            "price_implied_unavailable_reason": "Incomplete financial history.",
-            "historical_multiples": [],
-            "limitations": [limitation],
+            "evidence_ids": ["estimates-example"],
+            "limitations": ["Only five analysts cover the company."],
         },
         "current_catalysts": [],
         "thesis_risks_and_invalidation": {
@@ -213,7 +217,7 @@ def thesis_payload(assumptions_payload):
                 {
                     "observable_risk": "Customer renewals may weaken.",
                     "open_question": "Renewal rates are not disclosed.",
-                    "affected_assumptions": ["revenue_growth"],
+                    "affected_items": ["revenue_next_year"],
                     "exposure": {
                         "affected_business_line": "Contract services",
                         "materiality": "undetermined",
@@ -221,7 +225,13 @@ def thesis_payload(assumptions_payload):
                         "undisclosed": ["Renewal rates"],
                         "evidence_ids": [],
                     },
-                    "reassessment_signals": ["Disclosure of material contract losses"],
+                    "invalidation_signals": [
+                        {
+                            "signal": "Disclosure of material contract losses",
+                            "direction_if_seen": "below",
+                            "where": {"form": "8-K", "item": "1.02"},
+                        }
+                    ],
                     "evidence_ids": ["filing-2025-business"],
                 }
             ],
@@ -251,6 +261,15 @@ def thesis_payload(assumptions_payload):
                 "period_start": "2025-01-01",
                 "period_end": "2025-12-31",
                 "value": 100,
+            },
+            {
+                "kind": "market_expectations",
+                "evidence_id": "estimates-example",
+                "url": "https://example.test/estimates",
+                "retrieved_at": "2026-09-27T09:00:00Z",
+                "provider": "Synthetic estimates fixture",
+                "view": "analyst_estimates",
+                "observed_at": "2026-09-27T09:00:00Z",
             },
             {
                 "kind": "market_price",
@@ -331,7 +350,7 @@ def test_optional_snapshot_is_same_asset_context():
         )
 
 
-def test_request_rejects_caller_supplied_dcf_assumptions(assumptions_payload):
+def test_request_rejects_caller_supplied_assumptions(assumptions_payload):
     with pytest.raises(ValidationError, match="assumptions"):
         AssetThesisRequest.model_validate(
             {
@@ -342,20 +361,18 @@ def test_request_rejects_caller_supplied_dcf_assumptions(assumptions_payload):
         )
 
 
-@pytest.mark.parametrize(
-    "conclusion", ["undervalued", "fairly_valued", "overvalued", "uncertain"]
-)
-def test_response_roundtrips_all_research_conclusions(thesis_payload, conclusion):
-    thesis_payload["short_thesis_overview"]["valuation_conclusion"] = conclusion
+@pytest.mark.parametrize("stance", ["above", "in_line", "below", "unclear"])
+def test_response_roundtrips_every_stance(thesis_payload, stance):
+    thesis_payload["short_thesis_overview"]["stances"][0]["stance"] = stance
     thesis = StockAssetThesis.model_validate(thesis_payload)
     assert StockAssetThesis.model_validate_json(thesis.model_dump_json()) == thesis
     assert thesis.current_catalysts == []
-    assert thesis.valuation.calculated_results.equity_value.value is None
+    assert thesis.market_expectations.consensus[0].analysts == 5
     assert "snapshot_context" not in thesis.model_dump()
 
 
 @pytest.mark.parametrize(
-    "kind", ["duplicate", "claim", "financial_input", "coverage", "price", "risk"]
+    "kind", ["duplicate", "claim", "consensus", "coverage", "price", "risk"]
 )
 def test_response_rejects_invalid_evidence_references(thesis_payload, kind):
     if kind == "duplicate":
@@ -366,9 +383,9 @@ def test_response_rejects_invalid_evidence_references(thesis_payload, kind):
     else:
         locations = {
             "claim": thesis_payload["asset_overview"]["business_description"],
-            "financial_input": thesis_payload["valuation"]["historical_base"][0],
+            "consensus": thesis_payload["market_expectations"]["consensus"][0],
             "coverage": thesis_payload["data_coverage"]["latest_10k"],
-            "price": thesis_payload["valuation"]["reference_price"],
+            "price": thesis_payload["market_expectations"]["reference_price"],
             "risk": thesis_payload["thesis_risks_and_invalidation"]["risks"][0],
         }
         locations[kind]["evidence_ids"] = ["missing"]
@@ -397,50 +414,15 @@ def test_zero_and_unavailable_values_remain_distinct():
     assert FinancialValue(value=None, unavailable_reason="No quote.").value is None
 
 
-def test_missing_assumptions_require_an_explanation(thesis_payload):
-    thesis_payload["valuation"]["assumptions"] = None
-    with pytest.raises(ValidationError, match="missing assumptions"):
-        StockAssetThesis.model_validate(thesis_payload)
-    thesis_payload["valuation"]["assumptions_unavailable_reason"] = (
-        "No approved assumptions."
-    )
-    assert StockAssetThesis.model_validate(thesis_payload).valuation.assumptions is None
-
-
-def test_fixed_dcf_and_versioned_assumptions(assumptions_payload):
-    with pytest.raises(ValidationError, match="config_version"):
-        DcfAssumptionBasis.model_validate({"values": assumptions_payload})
-    basis = DcfAssumptionBasis(config_version="test-v1", values=assumptions_payload)
-    assert basis.config_version == "test-v1"
-    assumptions_payload["terminal_growth_rate"] = 0.10
-    with pytest.raises(ValidationError, match="below"):
-        DcfAssumptions.model_validate(assumptions_payload)
-    assumptions_payload["terminal_growth_rate"] = 0.02
-    assumptions_payload["forecast_years"][4]["year"] = 4
-    with pytest.raises(ValidationError, match="years 1 through 5"):
-        DcfAssumptions.model_validate(assumptions_payload)
-
-
-def test_invalid_sensitivity_can_only_be_reported_as_unavailable():
-    payload = {
-        "discount_rate": 0.02,
-        "terminal_growth_rate": 0.02,
-        "intrinsic_value_per_share": {"value": 10},
+def test_financial_inputs_need_evidence_and_correct_units():
+    financial_input = {
+        "metric": "revenue",
+        "value": 100,
+        "unit": "USD",
+        "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+        "evidence_ids": ["fact-2025-revenue"],
     }
-    with pytest.raises(ValidationError, match="requires null"):
-        DcfSensitivityPoint.model_validate(payload)
-    payload["intrinsic_value_per_share"] = {
-        "value": None,
-        "unavailable_reason": "Growth equals WACC.",
-    }
-    assert (
-        DcfSensitivityPoint.model_validate(payload).intrinsic_value_per_share.value
-        is None
-    )
-
-
-def test_financial_inputs_need_evidence_and_correct_units(thesis_payload):
-    financial_input = thesis_payload["valuation"]["historical_base"][0]
     financial_input["evidence_ids"] = []
     with pytest.raises(ValidationError, match="require evidence"):
         ThesisFinancialInput.model_validate(financial_input)
@@ -460,7 +442,7 @@ def test_financial_inputs_need_evidence_and_correct_units(thesis_payload):
     ],
 )
 def test_available_price_requires_timestamp_and_source(thesis_payload, changes):
-    price = thesis_payload["valuation"]["reference_price"] | changes
+    price = thesis_payload["market_expectations"]["reference_price"] | changes
     with pytest.raises(ValidationError):
         ThesisReferencePrice.model_validate(price)
 
@@ -482,7 +464,7 @@ def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
         "get_thesis_overview_graph": AsyncMock(spec=ThesisAssetOverviewGraph),
         "get_thesis_catalysts_graph": AsyncMock(spec=ThesisCatalystsGraph),
         "get_thesis_risks_graph": AsyncMock(spec=ThesisRisksGraph),
-        "get_thesis_valuation_service": AsyncMock(spec=ThesisValuationService),
+        "get_thesis_guidance_service": AsyncMock(spec=ThesisGuidanceService),
         "get_thesis_synthesis_service": AsyncMock(spec=ThesisSynthesisService),
     }
     persistence = dependencies.get_thesis_artifact_persistence_service.__wrapped__()
@@ -498,14 +480,15 @@ def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
     assert graph._asset_overview is stages["get_thesis_overview_graph"]
     assert graph._catalysts is stages["get_thesis_catalysts_graph"]
     assert graph._risks is stages["get_thesis_risks_graph"]
-    assert graph._valuation is stages["get_thesis_valuation_service"]
+    assert graph._guidance is stages["get_thesis_guidance_service"]
+    assert graph._freshness_policy is not None
     assert graph._synthesis is stages["get_thesis_synthesis_service"]
     assert runner._thesis_graph is graph
     assert service.graph_runner is runner
     assert graph._persistence is persistence
     assert set(persistence._prompt_versions) == {
         "overview",
-        "valuation",
+        "guidance",
         "catalysts",
         "risks",
         "synthesis",
@@ -702,14 +685,15 @@ async def test_subgraph_wrappers_project_only_required_inputs_and_selected_outpu
     }
 
     state.update(overview_update)
-    state["valuation"] = thesis.valuation
+    state["consensus"] = thesis.market_expectations.consensus
     expected_analysis_input = {
         "asset": "EXAMPLE",
         "research_id": state["research_id"],
         "as_of": state["as_of"],
         "prepared_data": prepared_data,
         "asset_overview": thesis.asset_overview,
-        "valuation": thesis.valuation,
+        "consensus": thesis.market_expectations.consensus,
+        "guidance": [],
     }
     catalyst_update = await graph.run_current_catalysts(state)
     catalysts.ainvoke.assert_awaited_once_with(expected_analysis_input)
@@ -755,7 +739,7 @@ async def test_subgraph_wrappers_reject_missing_results(
         "as_of": datetime(2026, 10, 1, tzinfo=UTC),
         "prepared_data": prepared_data,
         "asset_overview": thesis.asset_overview,
-        "valuation": thesis.valuation,
+        "consensus": thesis.market_expectations.consensus,
     }
     node = {
         "preparation": graph.prepare_data,
@@ -781,14 +765,14 @@ async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
     release_branches = asyncio.Event()
 
     async def delayed_catalysts(state):
-        assert state["valuation"] is thesis.valuation
+        assert state["consensus"] is thesis.market_expectations.consensus
         order.append("catalysts")
         catalyst_started.set()
         await release_branches.wait()
         return {"result": []}
 
     async def delayed_risks(state):
-        assert state["valuation"] is thesis.valuation
+        assert state["consensus"] is thesis.market_expectations.consensus
         order.append("risks")
         risks_started.set()
         await release_branches.wait()
@@ -801,10 +785,10 @@ async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
     risks.ainvoke.side_effect = delayed_risks
 
     class CompletedGraph(AssetThesisGraph):
-        async def valuation(self, state):
+        async def market_expectations(self, state):
             assert state["asset_overview"] is thesis.asset_overview
-            order.append("valuation")
-            return {"valuation": thesis.valuation}
+            order.append("market_expectations")
+            return {"consensus": thesis.market_expectations.consensus}
 
         async def consistency_check(self, state):
             order.append("consistency_check")
@@ -846,7 +830,7 @@ async def test_parent_graph_orders_baseline_then_parallel_branches_then_check(
         release_branches.set()
     final_state = await asyncio.wait_for(execution, timeout=5)
 
-    assert order[0] == "valuation"
+    assert order[0] == "market_expectations"
     assert set(order[1:3]) == {"catalysts", "risks"}
     assert order[3:] == ["consistency_check", "current_position"]
     assert final_state["final_response"] is thesis
@@ -879,7 +863,7 @@ def catalyst(thesis_payload, title="Contract award", evidence_ids=None, links=No
                 "undisclosed": [],
                 "evidence_ids": ["filing-2025-business"],
             },
-            "linked_assumptions": links or [],
+            "linked_items": links or [],
             "horizon": "Next four quarters.",
             "evidence_ids": evidence_ids or ["filing-2025-business"],
         }
@@ -900,10 +884,8 @@ def test_consistency_check_merges_duplicates_and_drops_invalid_citations(
 
     result = check_consistency(
         catalysts=[
-            catalyst(thesis_payload, links=["revenue_growth"]),
-            catalyst(
-                thesis_payload, title=" contract  AWARD", links=["operating_margin"]
-            ),
+            catalyst(thesis_payload, links=["revenue_next_year"]),
+            catalyst(thesis_payload, title=" contract  AWARD", links=["eps_next_year"]),
             catalyst(thesis_payload, title="Litigation settlement"),
             catalyst(thesis_payload, title="Invented", evidence_ids=["made-up"]),
             catalyst(thesis_payload, title="Late", evidence_ids=["filing-late"]),
@@ -924,9 +906,9 @@ def test_consistency_check_merges_duplicates_and_drops_invalid_citations(
         "Contract award",
         "Litigation settlement",
     ]
-    assert result.catalysts[0].linked_assumptions == [
-        "revenue_growth",
-        "operating_margin",
+    assert result.catalysts[0].linked_items == [
+        "revenue_next_year",
+        "eps_next_year",
     ]
     assert result.risks.risks == [risks.risks[0]]
     assert result.risks.thesis_gaps == risks.thesis_gaps
@@ -948,25 +930,6 @@ def test_consistency_check_keeps_catalyst_and_risk_for_same_event(thesis_payload
     assert result.dropped_claims == []
 
 
-def test_not_applicable_valuation_requires_reason_and_matching_conclusion(
-    thesis_payload,
-):
-    valuation = thesis_payload["valuation"]
-    valuation["applicability"] = "not_applicable"
-    with pytest.raises(ValidationError, match="not_applicable_reason"):
-        StockAssetThesis.model_validate(thesis_payload)
-    valuation["not_applicable_reason"] = "Banks are outside the v1 DCF scope."
-    with pytest.raises(ValidationError, match="must not report DCF values"):
-        StockAssetThesis.model_validate(thesis_payload)
-    valuation["assumptions"] = None
-    valuation["assumptions_unavailable_reason"] = "Valuation model not applicable."
-    with pytest.raises(ValidationError, match="exactly when valuation is"):
-        StockAssetThesis.model_validate(thesis_payload)
-    thesis_payload["short_thesis_overview"]["valuation_conclusion"] = "not_applicable"
-    thesis = StockAssetThesis.model_validate(thesis_payload)
-    assert thesis.valuation.applicability == "not_applicable"
-
-
 def test_exposure_judgment_requires_evidence(thesis_payload):
     exposure = thesis_payload["thesis_risks_and_invalidation"]["risks"][0]["exposure"]
     exposure["materiality"] = "immaterial"
@@ -980,12 +943,12 @@ def test_exposure_judgment_requires_evidence(thesis_payload):
     "location",
     ["risk", "hypothesis"],
 )
-def test_assumption_links_use_valuation_input_ids(thesis_payload, location):
+def test_item_links_use_consensus_item_ids(thesis_payload, location):
     target = {
         "risk": thesis_payload["thesis_risks_and_invalidation"]["risks"][0],
         "hypothesis": thesis_payload["asset_overview"]["working_hypothesis"],
     }[location]
-    target["affected_assumptions"] = ["Forecast revenue growth"]
+    target["affected_items"] = ["Forecast revenue growth"]
     with pytest.raises(ValidationError):
         StockAssetThesis.model_validate(thesis_payload)
 
@@ -1004,25 +967,30 @@ def test_exposure_map_shares_need_period_and_evidence(thesis_payload, changes, m
         StockAssetThesis.model_validate(thesis_payload)
 
 
-def test_position_metrics_and_multiples_need_sources(thesis_payload):
-    metric = thesis_payload["current_position"]["valuation"]["metrics"][0]
+def test_position_metrics_need_sources(thesis_payload):
+    metric = thesis_payload["current_position"]["expectations"]["metrics"][0]
     metric["evidence_ids"] = []
     with pytest.raises(ValidationError, match="position metric requires evidence"):
         StockAssetThesis.model_validate(thesis_payload)
-    with pytest.raises(ValidationError, match="history window"):
-        HistoricalMultiple.model_validate(
-            {
-                "metric": "price_to_earnings",
-                "current": {"value": 20},
-                "historical_median": {"value": 18},
-                "evidence_ids": ["quote-example"],
-            }
-        )
 
 
-def test_price_implied_view_requires_explanation_when_missing(thesis_payload):
-    thesis_payload["valuation"]["price_implied_unavailable_reason"] = None
-    with pytest.raises(ValidationError, match="price-implied view"):
+def test_consensus_figures_need_analysts_and_a_known_item():
+    with pytest.raises(ValidationError):
+        ConsensusFigure.model_validate(CONSENSUS | {"analysts": 0})
+    with pytest.raises(ValidationError):
+        ConsensusFigure.model_validate(CONSENSUS | {"item": "revenue_growth"})
+
+
+@pytest.mark.parametrize("form", ["8-K", "10-Q", "10-K"])
+def test_invalidation_signals_say_where_they_show_up(thesis_payload, form):
+    risk = thesis_payload["thesis_risks_and_invalidation"]["risks"][0]
+    risk["invalidation_signals"][0]["where"] = {"form": form}
+    assert StockAssetThesis.model_validate(thesis_payload)
+    risk["invalidation_signals"][0]["where"] = {"form": "press release"}
+    with pytest.raises(ValidationError):
+        StockAssetThesis.model_validate(thesis_payload)
+    risk["invalidation_signals"] = []
+    with pytest.raises(ValidationError):
         StockAssetThesis.model_validate(thesis_payload)
 
 
@@ -1064,7 +1032,7 @@ with ExitStack() as stack:
     assert schema["$ref"].endswith("/StockAssetThesis")
     assert "502" in operation["responses"]
     assert "501" not in operation["responses"]
-    assert StockAssetThesis.model_json_schema()["properties"]["valuation"]
+    assert StockAssetThesis.model_json_schema()["properties"]["market_expectations"]
 """
     result = subprocess.run(
         [sys.executable, "-c", script],

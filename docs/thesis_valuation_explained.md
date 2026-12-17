@@ -1,5 +1,9 @@
 # Thesis valuation, explained from zero
 
+> **Parked for v2.** Thesis v1 no longer runs this DCF: it compares filing evidence
+> with the analyst consensus instead (see `docs/thesis_langgraph_workflow.md`).
+> The code described here lives on branch `feature/v2-valuation`.
+
 This guide explains how Spider-AI values a stock in Thesis mode (stage T2), why it works that way, and how the rest of the thesis reuses the result. It assumes no finance background. Every term is defined when it first appears, and the [glossary](#glossary) at the end collects them.
 
 Code: `app/agents/asset_thesis/valuation/`. Phase notes: `docs/thesis_implementation_plan.md` (Phase 3).

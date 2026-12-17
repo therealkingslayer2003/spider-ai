@@ -15,6 +15,7 @@ from app.agents.asset_thesis.analysis import (
     unsupported_in,
 )
 from app.agents.asset_thesis.catalysts.draft import CatalystDraft, CatalystsDraft
+from app.agents.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from app.agents.asset_thesis.data_preparation.freshness import EASTERN
 from app.agents.asset_thesis.evidence import PromptEvidence
 from app.agents.asset_thesis.generation import GenerationPolicy, generate_section
@@ -22,13 +23,13 @@ from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.state import PreparedThesisData, ThesisCatalystsState
 from app.domain.schemas.asset_thesis import (
+    ConsensusFigure,
+    GuidanceItem,
     MarketCalendarEvidence,
     ThesisAssetOverview,
     ThesisCatalyst,
     ThesisEvidence,
     ThesisExposure,
-    ThesisValuation,
-    ValuationAssumptionId,
     referenced_evidence_ids,
 )
 from app.llm.base import BaseChatModelClient
@@ -38,15 +39,6 @@ from app.llm.prompts.thesis_catalysts_prompt_builder import (
 
 logger = logging.getLogger(__name__)
 _STAGE = "catalysts"
-# Scheduled results reveal the operating assumptions whatever the hypothesis.
-_EARNINGS_ASSUMPTIONS: tuple[ValuationAssumptionId, ...] = (
-    "revenue_growth",
-    "operating_margin",
-)
-# Market-level inputs that a company's own report does not reveal.
-_NOT_REPORTED: frozenset[ValuationAssumptionId] = frozenset(
-    {"discount_rate", "terminal_growth_rate"}
-)
 
 
 class _CatalystsState(TypedDict, total=False):
@@ -55,7 +47,8 @@ class _CatalystsState(TypedDict, total=False):
     as_of: datetime
     prepared_data: PreparedThesisData
     asset_overview: ThesisAssetOverview
-    valuation: ThesisValuation
+    consensus: list[ConsensusFigure]
+    guidance: list[GuidanceItem]
     context: SectionContext
     draft: CatalystsDraft
     result: list[ThesisCatalyst]
@@ -106,7 +99,8 @@ class ThesisCatalystsGraph:
             as_of=state["as_of"],
             prepared=state["prepared_data"],
             overview=state["asset_overview"],
-            valuation=state["valuation"],
+            consensus=state.get("consensus", []),
+            guidance=state.get("guidance", []),
         )
         logger.info(
             "thesis.catalysts.retrieved asset=%s excerpts=%d",
@@ -177,7 +171,7 @@ class ThesisCatalystsGraph:
                         direction=item.direction,
                         potential_business_impact=item.potential_business_impact,
                         exposure=exposure,
-                        linked_assumptions=list(dict.fromkeys(item.linked_assumptions)),
+                        linked_items=list(dict.fromkeys(item.linked_items)),
                         horizon=item.horizon,
                         evidence_ids=item.evidence_ids,
                     )
@@ -192,7 +186,7 @@ class ThesisCatalystsGraph:
         market = state["prepared_data"].market_data
         if market is not None and market.next_earnings is not None:
             catalysts.append(
-                _earnings_catalyst(market.next_earnings, state["asset_overview"])
+                _earnings_catalyst(market.next_earnings, state.get("consensus", []))
             )
             evidence.append(market.next_earnings)
         logger.info(
@@ -223,24 +217,16 @@ def _disclosed_on(evidence_ids: list[str], records: dict[str, ThesisEvidence]) -
 
 
 def _earnings_catalyst(
-    calendar: MarketCalendarEvidence, overview: ThesisAssetOverview
+    calendar: MarketCalendarEvidence, consensus: list[ConsensusFigure]
 ) -> ThesisCatalyst:
-    """Built in code: the date is scheduled, its results are unknown."""
-    hypothesis = overview.working_hypothesis
-    linked = list(
-        dict.fromkeys(
-            [
-                *_EARNINGS_ASSUMPTIONS,
-                *(
-                    assumption
-                    for assumption in hypothesis.affected_assumptions
-                    if assumption not in _NOT_REPORTED
-                ),
-            ]
-        )
-    )
+    """Built in code: the date is scheduled, its results are unknown.
+
+    A report updates the current year's figures and usually the outlook, so it
+    links every consensus item that exists.
+    """
+    linked = [figure.item for figure in consensus]
     return ThesisCatalyst(
-        title="Next scheduled earnings report",
+        title=SCHEDULED_EARNINGS_TITLE,
         disclosed_event=(
             f"The {calendar.provider} market calendar lists the next earnings "
             f"report for {calendar.event_date}; companies confirm dates closer "
@@ -251,8 +237,8 @@ def _earnings_catalyst(
         status="guided",
         direction="unclear",
         potential_business_impact=(
-            "Reported results and any guidance will confirm or revise the "
-            "assumptions the working hypothesis depends on."
+            "Reported results and any guidance will show whether results are "
+            "tracking above, in line with, or below the analyst consensus."
         ),
         exposure=ThesisExposure(
             affected_business_line=None,
@@ -261,7 +247,7 @@ def _earnings_catalyst(
             undisclosed=["Results and guidance for the reported quarter."],
             evidence_ids=[calendar.evidence_id],
         ),
-        linked_assumptions=linked,
+        linked_items=linked,
         horizon=f"Scheduled for {calendar.event_date}",
         evidence_ids=[calendar.evidence_id],
     )

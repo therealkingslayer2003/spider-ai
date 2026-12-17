@@ -31,12 +31,13 @@ from app.agents.asset_thesis.risks.draft import (
 from app.agents.asset_thesis.section_retrieval import SectionRetriever, merge_bundles
 from app.agents.asset_thesis.state import PreparedThesisData, ThesisRisksState
 from app.domain.schemas.asset_thesis import (
+    ConsensusFigure,
+    GuidanceItem,
     ThesisAssetOverview,
     ThesisClaim,
     ThesisEvidence,
     ThesisRisk,
     ThesisRisksAndInvalidation,
-    ThesisValuation,
     referenced_evidence_ids,
 )
 from app.llm.base import BaseChatModelClient
@@ -52,7 +53,8 @@ class _RisksState(TypedDict, total=False):
     as_of: datetime
     prepared_data: PreparedThesisData
     asset_overview: ThesisAssetOverview
-    valuation: ThesisValuation
+    consensus: list[ConsensusFigure]
+    guidance: list[GuidanceItem]
     context: SectionContext
     requested_context: SectionContext | None
     draft: RisksDraft
@@ -116,7 +118,8 @@ class ThesisRisksGraph:
             as_of=state["as_of"],
             prepared=state["prepared_data"],
             overview=state["asset_overview"],
-            valuation=state["valuation"],
+            consensus=state.get("consensus", []),
+            guidance=state.get("guidance", []),
         )
         logger.info(
             "thesis.risks.retrieved asset=%s excerpts=%d",
@@ -216,7 +219,7 @@ class ThesisRisksGraph:
                     item.open_question,
                     item.exposure.basis,
                     *item.exposure.undisclosed,
-                    *item.reassessment_signals,
+                    *(signal.signal for signal in item.invalidation_signals),
                 ],
                 allowed,
             )
@@ -243,6 +246,12 @@ class ThesisRisksGraph:
         )
         notes.extend(resolve_notes)
         exposure_map = state["asset_overview"].exposure_map
+        market = state["prepared_data"].market_data
+        next_earnings = (
+            market.next_earnings.event_date
+            if market is not None and market.next_earnings is not None
+            else None
+        )
         risks: list[ThesisRisk] = []
         for item in resolved.risks:
             label = f"risk '{item.observable_risk[:80]}'"
@@ -250,8 +259,8 @@ class ThesisRisksGraph:
                 name
                 for name, value in (
                     ("supplied evidence", item.evidence_ids),
-                    ("affected assumptions", item.affected_assumptions),
-                    ("reassessment signals", item.reassessment_signals),
+                    ("affected items", item.affected_items),
+                    ("invalidation signals", item.invalidation_signals),
                 )
                 if not value
             ]
@@ -264,9 +273,12 @@ class ThesisRisksGraph:
                 ThesisRisk(
                     observable_risk=item.observable_risk,
                     open_question=item.open_question,
-                    affected_assumptions=list(dict.fromkeys(item.affected_assumptions)),
+                    affected_items=list(dict.fromkeys(item.affected_items)),
                     exposure=exposure,
-                    reassessment_signals=item.reassessment_signals,
+                    invalidation_signals=[
+                        signal.finalize(next_earnings)
+                        for signal in item.invalidation_signals
+                    ],
                     evidence_ids=item.evidence_ids,
                 )
             )

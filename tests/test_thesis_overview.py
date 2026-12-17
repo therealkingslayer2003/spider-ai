@@ -207,7 +207,7 @@ def _draft(*, extra_label: str | None = None) -> dict[str, Any]:
                 "text": "Cross-border volume lifts growth.",
                 "evidence_ids": ["E3"],
             },
-            "affected_assumptions": ["revenue_growth"],
+            "affected_items": ["revenue_next_year"],
             "strongest_alternative_explanation": {
                 "text": "Pricing, not volume, drove the change.",
                 "evidence_ids": [],
@@ -298,7 +298,7 @@ async def test_overview_graph_cites_stable_ids_and_computes_exposure():
     assert overview.main_economic_drivers[1].evidence_ids == []
     line = overview.exposure_map[0]
     assert line.revenue_share == pytest.approx(0.75)
-    assert overview.working_hypothesis.affected_assumptions == ["revenue_growth"]
+    assert overview.working_hypothesis.affected_items == ["revenue_next_year"]
 
     evidence_ids = {record.evidence_id for record in output["evidence"]}
     cited = {

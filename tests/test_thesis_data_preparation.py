@@ -661,3 +661,25 @@ def test_share_classes_reported_in_one_filing_are_summed():
     )
     assert shares.value == 49.0
     assert len(shares.evidence_ids) == 2
+
+
+def _rich_financials():
+    """Three fiscal years with tax, pre-tax income and cash: FY2025 revenue 120."""
+    payload = _company_facts()
+    gaap = payload["facts"]["us-gaap"]
+    gaap["NetIncomeLoss"] = _usd(
+        _row("2025-01-01", "2025-12-31", 30.0, K26, "2026-02-01", "10-K"),
+        _row("2024-01-01", "2024-12-31", 25.0, K26, "2026-02-01", "10-K"),
+        _row("2023-01-01", "2023-12-31", 24.0, K26, "2026-02-01", "10-K"),
+    )
+    gaap["IncomeTaxExpenseBenefit"] = _usd(
+        _row("2025-01-01", "2025-12-31", 8.0, K26, "2026-02-01", "10-K")
+    )
+    gaap[
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+    ] = _usd(_row("2025-01-01", "2025-12-31", 40.0, K26, "2026-02-01", "10-K"))
+    gaap["CashAndCashEquivalentsAtCarryingValue"] = _usd(
+        _row(None, "2025-12-31", 10.0, K26, "2026-02-01", "10-K"),
+        _row(None, "2026-03-31", 12.0, "q-26", "2026-05-01", "10-Q"),
+    )
+    return _normalize(payload=payload)

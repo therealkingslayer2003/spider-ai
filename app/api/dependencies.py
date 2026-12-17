@@ -13,6 +13,10 @@ from app.agents.asset_snapshot.tools import (
     CompanyProfileTool,
 )
 from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
+from app.agents.asset_thesis.consensus import THESIS_METHOD_VERSION
+from app.agents.asset_thesis.consensus.freshness import FreshnessPolicy
+from app.agents.asset_thesis.consensus.guidance import ThesisGuidanceService
+from app.agents.asset_thesis.consensus.stances import StancePolicy
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.data_preparation.expectations import ExpectationsPolicy
 from app.agents.asset_thesis.data_preparation.tools import (
@@ -48,7 +52,6 @@ from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
-from app.agents.asset_thesis.valuation import ThesisValuationService, ValuationPolicy
 from app.core.config import get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
@@ -59,13 +62,13 @@ from app.llm.prompts.thesis_catalysts_prompt_builder import (
     ThesisCatalystsPromptBuilder,
 )
 from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
+from app.llm.prompts.thesis_guidance_prompt_builder import (
+    ThesisGuidancePromptBuilder,
+)
 from app.llm.prompts.thesis_overview_prompt_builder import ThesisOverviewPromptBuilder
 from app.llm.prompts.thesis_risks_prompt_builder import ThesisRisksPromptBuilder
 from app.llm.prompts.thesis_synthesis_prompt_builder import (
     ThesisSynthesisPromptBuilder,
-)
-from app.llm.prompts.thesis_valuation_prompt_builder import (
-    ThesisValuationPromptBuilder,
 )
 from app.llm.tokenization import (
     ChatTokenCounter,
@@ -213,9 +216,10 @@ def get_asset_thesis_graph() -> AssetThesisGraph:
         asset_overview=get_thesis_overview_graph(),
         catalysts=get_thesis_catalysts_graph(),
         risks=get_thesis_risks_graph(),
-        valuation=get_thesis_valuation_service(),
+        guidance=get_thesis_guidance_service(),
         synthesis=get_thesis_synthesis_service(),
         persistence=get_thesis_artifact_persistence_service(),
+        freshness_policy=get_thesis_freshness_policy(),
     )
 
 
@@ -227,12 +231,13 @@ def get_thesis_artifact_persistence_service() -> ThesisArtifactPersistenceServic
         model=settings.ollama_chat_model,
         prompt_versions={
             "overview": ThesisOverviewPromptBuilder.version,
-            "valuation": ThesisValuationPromptBuilder.version,
+            "guidance": ThesisGuidancePromptBuilder.version,
             "catalysts": ThesisCatalystsPromptBuilder.version,
             "risks": ThesisRisksPromptBuilder.version,
             "synthesis": ThesisSynthesisPromptBuilder.version,
         },
-        valuation_policy_version=settings.thesis_dcf_policy_version,
+        # Legacy column name (migration 005): v1 records its method version.
+        valuation_policy_version=THESIS_METHOD_VERSION,
     )
 
 
@@ -419,6 +424,7 @@ def get_thesis_market_data_tool() -> MarketDataTool:
         YFinanceMarketHistoryProvider(),
         get_source_data_repository(),
         history_period=settings.thesis_market_history_period,
+        benchmark=settings.thesis_market_benchmark,
         quote_max_age=timedelta(minutes=settings.thesis_market_quote_max_age_minutes),
     )
 
@@ -510,47 +516,35 @@ def get_thesis_section_retriever() -> SectionRetriever:
 
 
 @cache
-def get_thesis_valuation_policy() -> ValuationPolicy:
-    settings = get_settings()
-    return ValuationPolicy(
-        version=settings.thesis_dcf_policy_version,
-        discount_rate=settings.thesis_dcf_discount_rate,
-        terminal_growth_rate=settings.thesis_dcf_terminal_growth_rate,
-        sensitivity_rate_step=settings.thesis_dcf_sensitivity_rate_step,
-        sensitivity_growth_step=settings.thesis_dcf_sensitivity_growth_step,
-        growth_floor=settings.thesis_dcf_growth_floor,
-        growth_cap=settings.thesis_dcf_growth_cap,
-        fallback_tax_rate=settings.thesis_dcf_fallback_tax_rate,
-        history_min_years=settings.thesis_dcf_history_min_years,
-        scenario_deltas={
-            "revenue_growth": settings.thesis_dcf_scenario_growth_delta,
-            "operating_margin": settings.thesis_dcf_scenario_margin_delta,
-            "tax_rate": settings.thesis_dcf_scenario_tax_delta,
-            "depreciation_and_amortization_to_revenue": (
-                settings.thesis_dcf_scenario_ratio_delta
-            ),
-            "capital_expenditures_to_revenue": settings.thesis_dcf_scenario_ratio_delta,
-            "change_in_working_capital_to_revenue": (
-                settings.thesis_dcf_scenario_ratio_delta
-            ),
-        },
-    )
-
-
-@cache
 def get_thesis_synthesis_service() -> ThesisSynthesisService:
     return ThesisSynthesisService(
         OllamaChatClient(),
         ThesisSynthesisPromptBuilder(),
         policy=get_thesis_generation_policy(),
+        stance_policy=StancePolicy(
+            min_analysts=get_settings().thesis_stance_min_analysts,
+            guidance_tolerance=get_settings().thesis_stance_guidance_tolerance,
+        ),
     )
 
 
 @cache
-def get_thesis_valuation_service() -> ThesisValuationService:
-    return ThesisValuationService(
+def get_thesis_guidance_service() -> ThesisGuidanceService:
+    return ThesisGuidanceService(
+        get_thesis_section_retriever(),
+        get_filing_context_builder(),
+        ThesisGuidancePromptBuilder(),
         OllamaChatClient(),
-        ThesisValuationPromptBuilder(),
-        get_thesis_valuation_policy(),
-        generation=get_thesis_generation_policy(),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_thesis_freshness_policy() -> FreshnessPolicy:
+    settings = get_settings()
+    return FreshnessPolicy(
+        lookback_days=settings.thesis_freshness_lookback_days,
+        min_reaction=settings.thesis_freshness_min_reaction,
+        caught_up_share=settings.thesis_freshness_caught_up_share,
+        volatility_days=settings.thesis_freshness_volatility_days,
     )

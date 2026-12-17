@@ -1,4 +1,4 @@
-"""T3 Current Catalysts prompt: dated events that could change a valuation input."""
+"""T3 Current Catalysts prompt: dated events that could move a consensus figure."""
 
 from datetime import datetime
 
@@ -21,7 +21,7 @@ CATALYST_QUESTIONS: tuple[str, ...] = (
 _TASK = """\
 List the current catalysts for a retail investor research thesis.
 A catalyst is a dated event, positive or negative, that the filings disclose
-and that could change or reveal one of the valuation inputs.
+and that could push results above or below the analyst consensus.
 - Count an event only if it happened or was announced in the 12 months before
   as_of, or is still pending. A charge, deal, or ruling from an earlier year
   is history: skip it unless an excerpt says it continues.
@@ -39,8 +39,8 @@ Fields per catalyst:
 - direction: positive, negative, mixed, or unclear for the business.
 - potential_business_impact: the effect on revenue, margins, cash flow, or
   capital; say "could" when it is uncertain.
-- linked_assumptions: the input IDs the event changes or reveals; an empty
-  list when it changes none (always empty for financing events).
+- linked_items: the consensus item IDs the event could move; an empty list
+  when it moves none.
 - horizon: when the effect would show, for example "next two quarters".
 - evidence_ids: the labels of the excerpts that disclose the event."""
 
@@ -52,14 +52,14 @@ announced it will close one plant and move its production to another site.",
 closure charges.", "exposure": {"affected_business_line": "Industrial products",
 "materiality": "undetermined", "basis": "The filing names closure charges but
 gives no amount.", "undisclosed": ["total closure cost", "expected savings"],
-"evidence_ids": ["E4"]}, "linked_assumptions": ["operating_margin"], "horizon":
+"evidence_ids": ["E4"]}, "linked_items": ["eps_next_year"], "horizon":
 "Next four quarters.", "evidence_ids": ["E4"]}]}"""
 
 _CHECKLIST = """\
 1. Every catalyst cites at least one E label that discloses it.
 2. Every catalyst is recent or still pending; older history is left out.
-3. Financing events link no input; discount_rate and terminal_growth_rate are
-   never linked.
+3. Items are linked only when the event could move that figure; financing
+   events link only EPS items, and only through interest or share count.
 4. affected_business_line is copied exactly from the exposure map, or null.
 5. Every percentage is copied from the inputs, not calculated."""
 
@@ -67,7 +67,7 @@ _CHECKLIST = """\
 class ThesisCatalystsPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-catalysts-v2"
+    version = "thesis-catalysts-v3"
     questions = CATALYST_QUESTIONS
 
     def prompt(

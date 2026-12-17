@@ -28,10 +28,10 @@ from app.domain.schemas.asset_thesis import (
 )
 from app.domain.schemas.market_expectations import (
     ExpectationsSnapshot,
-    PreparedExpectations,
 )
 from app.domain.schemas.thesis_data import (
     MarketQuote,
+    PreparedExpectations,
     PreparedFinancials,
     PreparedMarketData,
     PriceBar,
@@ -67,10 +67,12 @@ class MarketDataTool:
         *,
         history_period: str,
         quote_max_age: timedelta,
+        benchmark: str | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._provider = provider
         self._repository = repository
+        self._benchmark = benchmark
         self._history_period = history_period
         self._quote_max_age = quote_max_age
         self._clock = clock
@@ -85,12 +87,21 @@ class MarketDataTool:
         )
         quote = await self._quote(asset, as_of, bars, history_record, gaps)
         next_earnings = await self._next_earnings(asset, as_of, gaps)
+        benchmark: list[PriceBar] = []
+        if self._benchmark is not None:
+            benchmark_gaps: list[str] = []
+            benchmark, _ = await self._daily_history(
+                self._benchmark, as_of, benchmark_gaps
+            )
+            gaps.extend(f"Benchmark {self._benchmark}: {g}" for g in benchmark_gaps)
         return PreparedMarketData(
             provider=self._provider.name,
             quote=quote,
             daily_history=bars,
             history_evidence=history_evidence,
             next_earnings=next_earnings,
+            benchmark_symbol=self._benchmark,
+            benchmark_history=benchmark,
             gaps=gaps,
         )
 

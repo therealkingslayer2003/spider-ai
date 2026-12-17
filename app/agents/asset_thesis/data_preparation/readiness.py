@@ -10,8 +10,8 @@ and REITs) is excluded. Ineligible companies still get the rest of the thesis.
 from app.agents.asset_thesis.rag.corpus_selector import CorpusSelection
 from app.agents.asset_thesis.state import PreparedThesisData
 from app.domain.schemas.asset_thesis import CorpusCoverage, ThesisDataCoverage
-from app.domain.schemas.market_expectations import PreparedExpectations
 from app.domain.schemas.thesis_data import (
+    PreparedExpectations,
     PreparedFilingCorpus,
     PreparedFinancials,
     PreparedMarketData,

@@ -2,13 +2,13 @@
 
 ## Product and scope
 
-Spider-AI is a local-first asset market research copilot. Snapshot explains business structure, peers, drivers, and risks; Thesis adds valuation, catalysts, and invalidation. Users provide asset name/type; research assumptions belong to the workflow.
+Spider-AI is a local-first asset market research copilot. Snapshot explains business structure, peers, drivers, and risks; Thesis compares the company with what the market expects (stances against analyst consensus), with catalysts, risks, and invalidation signals. Users provide asset name/type; research assumptions belong to the workflow.
 
 Current status:
 
 - **Asset Snapshot**: implemented for `stock` only; other asset types must raise the explicit unsupported-type error.
 - **Chat**: `ChatService` calls the LLM directly, no graph.
-- **Thesis**: `POST /api/v1/asset/thesis` runs the full `AssetThesisGraph` (stock only) and returns a validated `StockAssetThesis`; a run takes minutes on local Ollama. Stages: data preparation (`app/agents/asset_thesis/data_preparation/`, including the multi-view expectations baseline in `expectations.py`, not yet used by later stages), T1 overview (`overview/`), T2 valuation (`valuation/`), T3 catalysts ∥ T4 risks (`catalysts/`, `risks/`), the code consistency check, code position metrics (`position.py`), T5 synthesis (`synthesis/`), and T6 assembly (`assembly.py`). The graph's `persist_thesis` node saves each validated thesis (`thesis_research_artifact`, migration 005). No checkpointer yet. Build order and notes: `docs/thesis_implementation_plan.md`.
+- **Thesis**: `POST /api/v1/asset/thesis` runs the full `AssetThesisGraph` (stock only) and returns a validated `StockAssetThesis`; a run takes minutes on local Ollama. Stages: data preparation (`app/agents/asset_thesis/data_preparation/`, including the multi-view expectations baseline in `expectations.py`), T1 overview (`overview/`), T2 market expectations (`consensus/`: consensus figures in code, guidance extraction), T3 catalysts ∥ T4 risks (`catalysts/`, `risks/`), the code consistency check, code consensus freshness and position metrics (`consensus/freshness.py`, `position.py`), T5 stances and synthesis with code stance checks (`synthesis/`, `consensus/stances.py`), and T6 assembly (`assembly.py`). The graph's `persist_thesis` node saves each validated thesis (`thesis_research_artifact`, migration 005). No checkpointer yet. Build order and notes: `docs/thesis_implementation_plan.md`.
 - **Thesis SEC-filing RAG** (`app/agents/asset_thesis/rag/`): storage, explicit-document ingestion, retrieval, context packing, generation, and the isolated `SecFilingRagGraph` work and are tested, but are not wired into routes or the analysis subgraphs. `SecFilingCorpusSelector` selects a run's filings and indexes them through `ingest_documents`.
 
 ## Commands
@@ -63,7 +63,7 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 
 ## Working rules
 
-Read `docs/architecture.md` for boundaries and `docs/product definition.md` for product intent. Feature docs: `docs/peer_landscape.md`, `docs/thesis_mode_v1.md`, `docs/thesis_langgraph_workflow.md` (Thesis graph), `docs/thesis_implementation_plan.md` (phased Thesis build plan), `docs/thesis_valuation_explained.md` (beginner guide to the T2 valuation), `docs/thesis_v1_replan.md` (local only, gitignored; current v1 direction: multi-view expectations and evals; supersedes the DCF for v1; the DCF backtest is parked on branch `feature/v2-valuation`), `docs/thesis_rag_skeleton.md` (RAG implementation and CLIs), `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
+Read `docs/architecture.md` for boundaries and `docs/product definition.md` for product intent. Feature docs: `docs/peer_landscape.md`, `docs/thesis_mode_v1.md`, `docs/thesis_langgraph_workflow.md` (Thesis graph), `docs/thesis_implementation_plan.md` (phased Thesis build plan), `docs/thesis_valuation_explained.md` (beginner guide to the parked v2 DCF valuation), `docs/thesis_v1_replan.md` (local only, gitignored; current v1 direction: multi-view expectations and evals; supersedes the DCF for v1; the DCF backtest is parked on branch `feature/v2-valuation`), `docs/thesis_rag_skeleton.md` (RAG implementation and CLIs), `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
 
 Complete the requested scope; reuse existing paths before introducing abstractions. Update affected docs/contracts and report changes, checks actually run, and remaining gaps. Keep this file focused on repository-wide rules; detailed feature plans belong in their own documents.
 After an implementation finished provide a clear design overview to a user so it's easy to understand what was done and why.

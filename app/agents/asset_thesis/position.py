@@ -3,7 +3,7 @@
 Four separate readings, never one verdict:
 
 - business health: latest fiscal year growth, margins, free cash flow, leverage;
-- valuation: price against the model range, and the price-implied growth;
+- expectations: price against analyst targets and the consensus readings;
 - recent changes: latest quarter against the same quarter a year earlier;
 - price context: 52-week closing range, drawdown, trailing dividends.
 
@@ -14,11 +14,10 @@ A figure that cannot be computed is returned with ``unavailable_reason``.
 from datetime import date, datetime, timedelta
 
 from app.agents.asset_thesis.state import PositionMetrics, PreparedThesisData
-from app.agents.asset_thesis.valuation.label import model_range
 from app.domain.schemas.asset_thesis import (
     PositionMetric,
     ThesisFinancialInput,
-    ThesisValuation,
+    ThesisMarketExpectations,
 )
 
 _YEAR = timedelta(days=365)
@@ -26,11 +25,13 @@ _MIN_HISTORY = timedelta(days=330)
 
 
 def compute_position_metrics(
-    prepared: PreparedThesisData, valuation: ThesisValuation, as_of: datetime
+    prepared: PreparedThesisData,
+    market: ThesisMarketExpectations,
+    as_of: datetime,
 ) -> PositionMetrics:
     return PositionMetrics(
         business_health=_business_health(prepared),
-        valuation=_valuation(valuation),
+        expectations=_expectations(market),
         recent_changes=_recent_changes(prepared),
         price_context=_price_context(prepared, as_of),
     )
@@ -280,89 +281,37 @@ def _dilution() -> PositionMetric:
     )
 
 
-def _valuation(valuation: ThesisValuation) -> list[PositionMetric]:
-    price = valuation.reference_price
-    price_metric = _metric(
-        "reference_price",
-        price.value,
-        "USD_per_share",
-        evidence_ids=price.evidence_ids,
-        reason=price.unavailable_reason or "",
-    )
-    if valuation.applicability == "not_applicable":
-        reason = valuation.not_applicable_reason or "The model does not apply."
-        return [
-            price_metric,
-            _metric("model_range_low", None, "USD_per_share", reason=reason),
-            _metric("model_range_high", None, "USD_per_share", reason=reason),
-        ]
-
-    implied = valuation.price_implied_view
-    model_evidence = (
-        implied.evidence_ids
-        if implied is not None
-        else [e for item in valuation.historical_base for e in item.evidence_ids]
-    )
-    values = [p.intrinsic_value_per_share.value for p in valuation.sensitivity]
-    value_range = model_range(values)
-    range_reason = valuation.assumptions_unavailable_reason or (
-        "No sensitivity point produced a positive value per share."
-    )
-    results = valuation.calculated_results
+def _expectations(market: ThesisMarketExpectations) -> list[PositionMetric]:
+    """Price, the median analyst target, and the code-computed readings."""
+    price = market.reference_price
+    targets = market.analyst_targets
     metrics = [
-        price_metric,
         _metric(
-            "model_range_low",
-            value_range[0] if value_range else None,
+            "reference_price",
+            price.value,
             "USD_per_share",
-            evidence_ids=model_evidence,
-            reason=range_reason,
+            evidence_ids=price.evidence_ids,
+            reason=price.unavailable_reason or "",
         ),
         _metric(
-            "model_range_high",
-            value_range[1] if value_range else None,
+            "analyst_median_target",
+            targets.median if targets else None,
             "USD_per_share",
-            evidence_ids=model_evidence,
-            reason=range_reason,
-        ),
-        _metric(
-            "model_value_per_share_base",
-            results.intrinsic_value_per_share.value,
-            "USD_per_share",
-            evidence_ids=model_evidence,
-            reason=results.intrinsic_value_per_share.unavailable_reason or "",
-        ),
-        _metric(
-            "base_value_vs_price",
-            results.upside_downside.value,
-            "ratio",
-            evidence_ids=[*model_evidence, *price.evidence_ids],
-            reason=results.upside_downside.unavailable_reason or "",
+            evidence_ids=market.evidence_ids,
+            reason="No analyst published a price target in the window.",
         ),
     ]
-    if implied is None:
-        reason = valuation.price_implied_unavailable_reason or ""
-        metrics += [
-            _metric("price_implied_revenue_growth", None, "ratio", reason=reason),
-            _metric("historical_revenue_growth", None, "ratio", reason=reason),
-        ]
-    else:
-        history = implied.historical_revenue_growth
-        metrics += [
+    for reading in market.readings:
+        name = f"{reading.name} ({reading.period})" if reading.period else reading.name
+        metrics.append(
             _metric(
-                "price_implied_revenue_growth",
-                implied.implied_annual_revenue_growth,
-                "ratio",
-                evidence_ids=implied.evidence_ids,
-            ),
-            _metric(
-                "historical_revenue_growth",
-                history.value,
-                "ratio",
-                evidence_ids=implied.evidence_ids,
-                reason=history.unavailable_reason or "",
-            ),
-        ]
+                name,
+                reading.value,
+                reading.unit,
+                evidence_ids=reading.evidence_ids,
+                reason=reading.unavailable_reason or "",
+            )
+        )
     return metrics
 
 

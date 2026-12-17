@@ -15,18 +15,17 @@ OVERVIEW_QUESTIONS: tuple[str, ...] = (
     "year earlier, according to MD&A?",
 )
 
-ASSUMPTION_GUIDE = (
-    "revenue_growth (sales growth), operating_margin (operating income / "
-    "revenue), tax_rate, depreciation_and_amortization_to_revenue, "
-    "capital_expenditures_to_revenue, change_in_working_capital_to_revenue, "
-    "discount_rate, terminal_growth_rate"
+ITEM_GUIDE = (
+    "revenue_current_year and revenue_next_year (sales this fiscal year and "
+    "next), eps_current_year and eps_next_year (earnings per share this fiscal "
+    "year and next)"
 )
 
 
 class ThesisOverviewPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-overview-v3"
+    version = "thesis-overview-v4"
     questions = OVERVIEW_QUESTIONS
 
     def prompt(
@@ -91,9 +90,10 @@ class OverviewPrompt:
             "(units, thousands, millions, billions), its period_end, and "
             "period_months (3, 6, 9 or 12). Copy the number; do not convert it. "
             "Use null amount and a note when a line has no disclosed amount.\n"
-            "- working_hypothesis: the one material change most likely to move "
-            "the valuation. affected_assumptions uses only these IDs: "
-            f"{ASSUMPTION_GUIDE}. Give the strongest alternative explanation. "
+            "- working_hypothesis: the one material change most likely to make "
+            "results differ from what analysts expect. affected_items uses only "
+            f"these IDs: {ITEM_GUIDE}. Give the strongest alternative "
+            "explanation. "
             "status is supported when the evidence establishes the change and "
             "its scale, otherwise untested.\n"
             "Never predict the share price or market reaction.\n"

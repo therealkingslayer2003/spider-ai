@@ -54,7 +54,7 @@ class PromptEvidence:
 
     def __init__(self) -> None:
         self._records: dict[str, ThesisEvidence] = {}
-        self._counters = {"E": 0, "F": 0, "P": 0}
+        self._counters = {"E": 0, "F": 0, "P": 0, "X": 0}
 
     @classmethod
     def from_packed_context(

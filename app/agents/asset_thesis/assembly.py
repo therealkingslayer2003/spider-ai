@@ -19,8 +19,8 @@ from app.domain.schemas.asset_thesis import (
     ThesisCatalyst,
     ThesisCurrentPosition,
     ThesisEvidence,
+    ThesisMarketExpectations,
     ThesisRisksAndInvalidation,
-    ThesisValuation,
     referenced_evidence_ids,
 )
 
@@ -35,7 +35,7 @@ def assemble_thesis(
     current_position: ThesisCurrentPosition,
     short_thesis_overview: ShortThesisOverview,
     asset_overview: ThesisAssetOverview,
-    valuation: ThesisValuation,
+    market_expectations: ThesisMarketExpectations,
     catalysts: list[ThesisCatalyst],
     risks: ThesisRisksAndInvalidation,
     evidence: list[ThesisEvidence],
@@ -45,7 +45,7 @@ def assemble_thesis(
         "current_position": current_position,
         "short_thesis_overview": short_thesis_overview,
         "asset_overview": asset_overview,
-        "valuation": valuation,
+        "market_expectations": market_expectations,
         "current_catalysts": catalysts,
         "thesis_risks_and_invalidation": risks,
     }
