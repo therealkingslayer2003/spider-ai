@@ -14,12 +14,12 @@ import asyncio
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Protocol
 
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.llm.base import BaseChatModelClient
 from evals.asset_snapshot.config import get_eval_settings
 from evals.asset_snapshot.eval_llm import EvalOllamaClient
 from evals.thesis.claims import extract_claims
@@ -118,8 +118,19 @@ def code_verdict(claim: Claim) -> JudgedClaim | None:
     return None
 
 
+class ReasoningJudge(Protocol):
+    async def generate_with_reasoning[T: BaseModel](
+        self, message: str, *, response_schema: type[T]
+    ) -> tuple[T, str | None]: ...
+
+
 async def judge_claim(
-    client: BaseChatModelClient, claim: Claim, *, timeout: float, retries: int = 1
+    client: ReasoningJudge,
+    claim: Claim,
+    *,
+    timeout: float,
+    retries: int = 1,
+    judge: str | None = None,
 ) -> JudgedClaim:
     decided = code_verdict(claim)
     if decided is not None:
@@ -127,20 +138,50 @@ async def judge_claim(
     error = None
     for _ in range(retries + 1):
         try:
-            response = await asyncio.wait_for(
-                client.generate(judge_prompt(claim), response_schema=JudgeResponse),
+            parsed, reasoning = await asyncio.wait_for(
+                client.generate_with_reasoning(
+                    judge_prompt(claim), response_schema=JudgeResponse
+                ),
                 timeout=timeout,
             )
-            parsed = JudgeResponse.model_validate(response)
             reason = parsed.reason
             if parsed.unsupported_parts:
                 reason += " Unsupported: " + "; ".join(parsed.unsupported_parts)
             return JudgedClaim(
-                **claim.model_dump(), verdict=parsed.verdict, reason=reason
+                **claim.model_dump(),
+                verdict=parsed.verdict,
+                reason=reason,
+                judge=judge,
+                judge_version=JUDGE_VERSION,
+                judge_reasoning=reasoning,
             )
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-    return JudgedClaim(**claim.model_dump(), error=error)
+    return JudgedClaim(
+        **claim.model_dump(), error=error, judge=judge, judge_version=JUDGE_VERSION
+    )
+
+
+def saved_verdicts(path: Path, judge: str) -> dict[str, JudgedClaim]:
+    """Verdicts already saved by this judge (model, effort) and rubric version."""
+    if not path.exists():
+        return {}
+    items = (JudgedClaim.model_validate_json(line) for line in path.open())
+    return {
+        item.claim_id: item
+        for item in items
+        if item.verdict is not None
+        and (item.decided_by == "code" or item.judge == judge)
+        and (item.decided_by == "code" or item.judge_version == JUDGE_VERSION)
+    }
+
+
+def reusable(saved: dict[str, JudgedClaim], claim: Claim) -> JudgedClaim | None:
+    """A saved verdict counts only for the identical claim and sources."""
+    item = saved.get(claim.claim_id)
+    if item is None or item.text != claim.text or item.evidence != claim.evidence:
+        return None
+    return item
 
 
 def summarize(judged: list[JudgedClaim]) -> dict:
@@ -234,20 +275,16 @@ async def _main(args: argparse.Namespace) -> None:
     configure_logging()
     run_dir = Path(args.run)
     out = run_dir / "judged.jsonl"
-    done = {}
-    if out.exists() and not args.rerun:
-        for line in out.read_text().splitlines():
-            item = JudgedClaim.model_validate_json(line)
-            if item.verdict is not None:
-                done[item.claim_id] = item
     client = judge_client()
+    label = judge_label(client)
+    done = {} if args.rerun else saved_verdicts(out, label)
     timeout = get_eval_settings().eval_thesis_judge_timeout_seconds
     saved = dict(done)  # other companies' verdicts survive a --ticker run
     judged: list[JudgedClaim] = []
     for run in load_runs(run_dir, args.ticker):
         for claim in extract_claims(run):
-            item = done.get(claim.claim_id) or await judge_claim(
-                client, claim, timeout=timeout
+            item = reusable(done, claim) or await judge_claim(
+                client, claim, timeout=timeout, judge=label
             )
             judged.append(item)
             saved[item.claim_id] = item

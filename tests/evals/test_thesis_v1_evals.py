@@ -10,9 +10,16 @@ from app.domain.schemas.asset_thesis import StockAssetThesis
 from evals.thesis.behaviour import categorize, check_run, render_markdown, summarize
 from evals.thesis.calibrate import agreement, read_sheet, render_sheet, sample_claims
 from evals.thesis.claims import extract_claims
-from evals.thesis.judge import JudgeResponse, judge_claim, judge_prompt
+from evals.thesis.judge import (
+    JUDGE_VERSION,
+    JudgeResponse,
+    judge_claim,
+    judge_prompt,
+    reusable,
+    saved_verdicts,
+)
 from evals.thesis.judge import summarize as summarize_judged
-from evals.thesis.models import Claim, RunArtifact
+from evals.thesis.models import Claim, JudgedClaim, RunArtifact
 from tests.test_asset_thesis import thesis_payload  # noqa: F401  (fixture)
 
 AS_OF = datetime(2026, 9, 27, 21, tzinfo=UTC)
@@ -181,12 +188,14 @@ class _Judge:
         self.responses = list(responses)
         self.prompts: list[str] = []
 
-    async def generate(self, message: str, *, response_schema: Any) -> Any:
+    async def generate_with_reasoning(
+        self, message: str, *, response_schema: Any
+    ) -> tuple[Any, str | None]:
         self.prompts.append(message)
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
-        return response
+        return response, "The 10-K states the services; no period is given."
 
 
 async def test_judge_sees_one_claim_with_its_sources_and_retries_once(
@@ -201,9 +210,11 @@ async def test_judge_sees_one_claim_with_its_sources_and_retries_once(
             unsupported_parts=["2025"],
         ),
     )
-    judged = await judge_claim(judge, claim, timeout=5)  # type: ignore[arg-type]
+    judged = await judge_claim(judge, claim, timeout=5, judge="gpt-oss:20b (high)")
 
     assert judged.verdict == "partially_supported"
+    assert judged.judge_reasoning == "The 10-K states the services; no period is given."
+    assert judged.judge == "gpt-oss:20b (high)"
     assert judged.reason == "The period is missing. Unsupported: 2025"
     assert "Example provides contract services." in judge.prompts[0]
     assert "(the claim cites no source)" in judge_prompt(
@@ -289,3 +300,25 @@ async def test_uncited_absence_statements_are_decided_by_code(
     judged = await judge_claim(judge, gap, timeout=5)  # type: ignore[arg-type]
     assert (judged.verdict, judged.decided_by) == ("not_checkable", "code")
     assert judge.prompts == []
+
+
+def test_saved_verdicts_are_reused_only_for_the_same_judge_and_claim(
+    thesis_payload,  # noqa: F811
+    tmp_path,
+):
+    claim = extract_claims(_run(thesis_payload))[0]
+    verdict = JudgedClaim(
+        **claim.model_dump(),
+        verdict="supported",
+        judge="gpt-oss:20b (reasoning high)",
+        judge_version=JUDGE_VERSION,
+    )
+    path = tmp_path / "judged.jsonl"
+    path.write_text(verdict.model_dump_json() + "\n")
+
+    saved = saved_verdicts(path, "gpt-oss:20b (reasoning high)")
+    assert reusable(saved, claim) == verdict
+    # Another judge or effort, or a changed claim, means judging again.
+    assert saved_verdicts(path, "gemma4:26b (reasoning default)") == {}
+    changed = claim.model_copy(update={"text": "Something else."})
+    assert reusable(saved, changed) is None

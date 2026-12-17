@@ -106,7 +106,11 @@ clearly hedged inferences are judged by the facts they rest on, causes stated
 as fact need support, and "not disclosed" statements are `not_checkable`. Its scores are indicative
 until calibration reports its agreement with human labels: accuracy, Cohen's
 kappa (agreement beyond chance), a confusion matrix, and precision and recall
-for claims that are not fully supported. The calibration sheet hides the
+for claims that are not fully supported. Calibration involves no extra model
+work beyond the judge's own verdicts: `score` takes the verdicts the full run
+already saved for the sampled claims (asking the judge only when none match
+the current judge and rubric), sets them beside your labels one to one, and
+computes every metric in code. The calibration sheet hides the
 judge's verdicts, so labels stay blind. It samples only claims the model judges,
 round-robin over the 7 sections and, within each, the least-sampled company, so
 50 claims cover every section and company. To compare judges, score the same
@@ -123,4 +127,8 @@ keep the one with the higher kappa and problem recall.
   stage, the model's reasoning, its output and the full prompt. Start here when
   a claim is wrong: find the stage that wrote it and read why.
 - `behaviour.json`, `behaviour.md`: E1
-- `judged.jsonl`, `faithfulness.json`, `faithfulness.md`: E2
+- `judged.jsonl`, `faithfulness.json`, `faithfulness.md`: E2. Each judged
+  claim keeps the judge's verdict, its one-line reason, and its full reasoning
+  (`judge_reasoning`), plus which judge (model and effort) and rubric version
+  gave it. A rerun reuses a saved verdict only for the same judge, rubric and
+  claim text.

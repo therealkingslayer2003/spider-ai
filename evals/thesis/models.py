@@ -80,5 +80,10 @@ class Claim(BaseModel):
 class JudgedClaim(Claim):
     verdict: Verdict | None = None
     decided_by: Literal["judge", "code"] = "judge"
+    judge: str | None = Field(default=None, description="Model and reasoning effort.")
+    judge_version: str | None = None
+    judge_reasoning: str | None = Field(
+        default=None, description="The judge model's reasoning, when it returns any."
+    )
     reason: str | None = None
     error: str | None = None

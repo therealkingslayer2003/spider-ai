@@ -2,6 +2,7 @@ import logging
 import time
 from typing import cast, overload
 
+from langchain_core.exceptions import OutputParserException
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
@@ -99,6 +100,23 @@ class EvalOllamaClient(BaseChatModelClient):
                 self._preview(preview_text),
             )
         return output
+
+    async def generate_with_reasoning[T: BaseModel](
+        self, message: str, *, response_schema: type[T]
+    ) -> tuple[T, str | None]:
+        """Structured output plus the model's reasoning, when it returns any.
+
+        ``include_raw`` keeps the reply message, where a thinking model puts its
+        reasoning; parse failures are re-raised like ``generate`` raises them.
+        """
+        structured = self._llm.with_structured_output(response_schema, include_raw=True)
+        result = await structured.ainvoke(message)
+        if result["parsing_error"] is not None:
+            raise result["parsing_error"]
+        if result["parsed"] is None:
+            raise OutputParserException("The judge returned no output.")
+        reasoning = result["raw"].additional_kwargs.get("reasoning_content")
+        return response_schema.model_validate(result["parsed"]), reasoning
 
     @property
     def model_name(self) -> str:

@@ -31,6 +31,8 @@ from evals.thesis.judge import (
     judge_client,
     judge_label,
     load_runs,
+    reusable,
+    saved_verdicts,
 )
 from evals.thesis.models import Claim
 
@@ -108,6 +110,12 @@ def render_sheet(claims: list[Claim], source: str) -> str:
     return "\n".join(lines)
 
 
+def sheet_source(path: Path) -> Path | None:
+    """The run folder a sheet was sampled from, as its header records it."""
+    match = re.search(r"Claims sampled from `([^`]+)`", path.read_text())
+    return Path(match[1]) if match else None
+
+
 def read_sheet(path: Path) -> list[tuple[Claim, str, str]]:
     labelled = []
     for part in path.read_text().split("\n---\n")[1:]:
@@ -155,24 +163,36 @@ def agreement(pairs: list[tuple[str, str]]) -> dict:
 
 
 async def _score(args: argparse.Namespace) -> None:
-    labelled = read_sheet(Path(args.sheet))
+    sheet = Path(args.sheet)
+    labelled = read_sheet(sheet)
     client = judge_client()
+    label = judge_label(client)
     timeout = get_eval_settings().eval_thesis_judge_timeout_seconds
+    # The judge already labelled these claims in the full run; reuse those
+    # verdicts when the same judge and rubric produced them, else ask it now.
+    source = sheet_source(sheet)
+    saved = saved_verdicts(source / "judged.jsonl", label) if source else {}
     rows = []
     for claim, human, note in labelled:
-        judged = await judge_claim(client, claim, timeout=timeout)
+        reused = reusable(saved, claim)
+        judged = reused or await judge_claim(
+            client, claim, timeout=timeout, judge=label
+        )
         rows.append(
             {
                 "claim_id": claim.claim_id,
                 "human": human,
                 "judge": judged.verdict or "error",
                 "judge_reason": judged.reason or judged.error,
+                "judge_reasoning": judged.judge_reasoning,
+                "reused_from_run": reused is not None,
                 "note": note,
             }
         )
         print(f"{claim.claim_id}: human={human} judge={rows[-1]['judge']}", flush=True)
     result = {
-        "judge_model": judge_label(client),
+        "judge_model": label,
+        "verdicts_reused": sum(r["reused_from_run"] for r in rows),
         "judge_version": JUDGE_VERSION,
         **agreement([(r["human"], r["judge"]) for r in rows if r["judge"] != "error"]),
         "disagreements": [r for r in rows if r["human"] != r["judge"]],
