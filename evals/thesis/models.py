@@ -85,5 +85,8 @@ class JudgedClaim(Claim):
     judge_reasoning: str | None = Field(
         default=None, description="The judge model's reasoning, when it returns any."
     )
+    judge_raw_output: str | None = Field(
+        default=None, description="A failed call's reply text, to see why it failed."
+    )
     reason: str | None = None
     error: str | None = None

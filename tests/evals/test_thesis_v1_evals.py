@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from app.domain.schemas.asset_thesis import StockAssetThesis
+from evals.asset_snapshot.eval_llm import JudgeOutputError
 from evals.thesis.behaviour import (
     _ANALYST_REASONS,
     categorize,
@@ -233,6 +234,14 @@ async def test_judge_sees_one_claim_with_its_sources_and_retries_once(
         timeout=5,
     )
     assert failed.verdict is None and failed.error == "ValueError: bad"
+    unparsed = JudgeOutputError("Invalid json", reasoning="Checking.", raw_output="{")
+    kept = await judge_claim(
+        _Judge(unparsed, unparsed),  # type: ignore[arg-type]
+        claim,
+        timeout=5,
+    )
+    assert kept.error.startswith("JudgeOutputError: Invalid json")  # type: ignore[union-attr]
+    assert (kept.judge_reasoning, kept.judge_raw_output) == ("Checking.", "{")
     summary = summarize_judged([judged, failed])
     assert summary["overall"]["supported_rate"] == 0.0
     assert summary["overall"]["error"] == 1

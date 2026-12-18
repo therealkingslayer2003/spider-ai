@@ -12,6 +12,15 @@ from app.llm.base import BaseChatModelClient
 logger = logging.getLogger(__name__)
 
 
+class JudgeOutputError(OutputParserException):
+    """A reply that did not parse, with the reasoning and text it did contain."""
+
+    def __init__(self, message: str, *, reasoning: str | None, raw_output: str):
+        super().__init__(message)
+        self.reasoning = reasoning
+        self.raw_output = raw_output
+
+
 class EvalOllamaClient(BaseChatModelClient):
     def __init__(
         self,
@@ -111,11 +120,15 @@ class EvalOllamaClient(BaseChatModelClient):
         """
         structured = self._llm.with_structured_output(response_schema, include_raw=True)
         result = await structured.ainvoke(message)
-        if result["parsing_error"] is not None:
-            raise result["parsing_error"]
-        if result["parsed"] is None:
-            raise OutputParserException("The judge returned no output.")
-        reasoning = result["raw"].additional_kwargs.get("reasoning_content")
+        raw = result["raw"]
+        reasoning = raw.additional_kwargs.get("reasoning_content")
+        if result["parsing_error"] is not None or result["parsed"] is None:
+            # Keep what the model did produce, so a failed call can be read.
+            raise JudgeOutputError(
+                str(result["parsing_error"] or "The judge returned no output."),
+                reasoning=reasoning,
+                raw_output=str(raw.content),
+            )
         return response_schema.model_validate(result["parsed"]), reasoning
 
     @property

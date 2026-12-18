@@ -136,6 +136,7 @@ async def judge_claim(
     if decided is not None:
         return decided
     error = None
+    failed_reasoning = failed_output = None
     for _ in range(retries + 1):
         try:
             parsed, reasoning = await asyncio.wait_for(
@@ -157,8 +158,16 @@ async def judge_claim(
             )
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+            # The last attempt's reasoning and reply show why it failed.
+            failed_reasoning = getattr(exc, "reasoning", None)
+            failed_output = getattr(exc, "raw_output", None)
     return JudgedClaim(
-        **claim.model_dump(), error=error, judge=judge, judge_version=JUDGE_VERSION
+        **claim.model_dump(),
+        error=error,
+        judge=judge,
+        judge_version=JUDGE_VERSION,
+        judge_reasoning=failed_reasoning,
+        judge_raw_output=failed_output,
     )
 
 
