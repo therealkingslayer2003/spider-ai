@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     thesis_rag_generation_fallback_safety_margin_tokens: int = Field(default=512, ge=0)
     ollama_temperature: float = 0.2
     ollama_num_ctx: int = 16384
+    # Most tokens one chat call may generate, reasoning included; a thinking
+    # model that loops past the context window loses its prompt otherwise.
+    ollama_num_predict: int = Field(default=8192, gt=0)
     # True returns a thinking model's reasoning with its answer (needed for
     # traces); None keeps the model default. Non-thinking models need None.
     ollama_chat_reasoning: bool | None = None
@@ -137,6 +140,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Thesis RAG overlap must be less than half the chunk limit"
             )
+        if self.ollama_num_predict >= self.ollama_num_ctx:
+            raise ValueError("Chat output limit must be below the context window")
         return self
 
 

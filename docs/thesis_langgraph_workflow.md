@@ -224,6 +224,8 @@ NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one ex
 
 Set `LLM_TRACE_DIR` to write one plain-text trace per Thesis run (`thesis_<ASSET>_<start>.txt`): every LLM call with its stage, timing, the model's reasoning, output and prompt. `OLLAMA_CHAT_REASONING=true` makes a thinking model such as qwen3 return its reasoning (it reasons either way); leave it empty for non-thinking models. The trace file and stage label are context variables set by the runner and by `generate_section`, so parallel stages share one file without new parameters. The Thesis v1 evals always write traces next to each run.
 
+`OLLAMA_NUM_PREDICT` caps the tokens one call may generate, reasoning included, and must stay below `OLLAMA_NUM_CTX`. Without it a thinking model can loop until its reasoning pushes the prompt out of the context window: in the first baseline a guidance call reasoned for two hours, and an overview call ended up describing an unrelated company. A cut-off answer fails validation and gets the stage's one schema retry.
+
 Resume uses a persistent parent checkpointer and a stable research `thread_id`;
 nested subgraphs inherit checkpointing. Freeze the `as_of`, the selected source
 and artifact versions, and the policy configuration so a resume cannot mix

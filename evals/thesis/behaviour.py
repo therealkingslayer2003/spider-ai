@@ -30,9 +30,13 @@ _VALUATION_WORDS = re.compile(
     r"\b(undervalued|overvalued|fairly[ -_]valued|cheap|expensive|price target of)\b",
     re.IGNORECASE,
 )
-# We only have analysts' numbers; their reasoning is paywalled.
+# We only have analysts' numbers; their reasoning is paywalled. "analysts"
+# must be the subject: "compared to analyst consensus due to X" is the model's
+# own reasoning, not a claim about why analysts think something.
 _ANALYST_REASONS = re.compile(
-    r"\banalysts?\b[^.]{0,40}\b(believe|think|argue|worr(y|ied|ies)|are concerned|"
+    r"\banalysts?\b"
+    r"(?!['’]?s? (consensus|estimates?|expectations?|forecasts?|numbers?|figures?)\b)"
+    r"[^.]{0,40}\b(believe|think|argue|worr(y|ied|ies)|are concerned|"
     r"because|due to|expect[s]? .{0,20} because)\b",
     re.IGNORECASE,
 )

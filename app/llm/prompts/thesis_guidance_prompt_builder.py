@@ -34,7 +34,8 @@ Fields per item:
 - period_type: quarter or fiscal_year.
 - fiscal_year: the fiscal year the period belongs to, or null if unclear.
 - low, high: the numbers exactly as printed (for "$9.9 to $10.1 billion" low
-  is 9.9 and high is 10.1; for a single number, low and high are equal); null
+  is 9.9 and high is 10.1; for a single number, low and high are equal, also
+  when it is approximate, so "approximately $5 billion" gives 5 and 5); null
   when the outlook has no number (for example "low teens").
 - scale: units, thousands, millions, or billions, as printed; null for
   per-share amounts and percentages.
@@ -62,7 +63,7 @@ _CHECKLIST = """\
 class ThesisGuidancePromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-guidance-v1"
+    version = "thesis-guidance-v2"
     questions = GUIDANCE_QUESTIONS
 
     def prompt(

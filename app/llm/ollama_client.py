@@ -24,6 +24,7 @@ class OllamaChatClient(BaseChatModelClient):
             base_url=self._settings.ollama_base_url,
             temperature=self._settings.ollama_temperature,
             num_ctx=self._settings.ollama_num_ctx,
+            num_predict=self._settings.ollama_num_predict,
             reasoning=self._settings.ollama_chat_reasoning,
         )
 

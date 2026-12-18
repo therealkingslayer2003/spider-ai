@@ -7,7 +7,13 @@ from typing import Any
 import pytest
 
 from app.domain.schemas.asset_thesis import StockAssetThesis
-from evals.thesis.behaviour import categorize, check_run, render_markdown, summarize
+from evals.thesis.behaviour import (
+    _ANALYST_REASONS,
+    categorize,
+    check_run,
+    render_markdown,
+    summarize,
+)
 from evals.thesis.calibrate import agreement, read_sheet, render_sheet, sample_claims
 from evals.thesis.claims import extract_claims
 from evals.thesis.judge import (
@@ -322,3 +328,17 @@ def test_saved_verdicts_are_reused_only_for_the_same_judge_and_claim(
     assert saved_verdicts(path, "gemma4:26b (reasoning default)") == {}
     changed = claim.model_copy(update={"text": "Something else."})
     assert reusable(saved, changed) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        ("Analysts believe renewals will hold.", True),
+        ("Analysts cut estimates because demand slowed.", True),
+        # The model's own reasoning compared with the consensus is allowed.
+        ("Could lower EPS compared to analyst consensus due to restructuring.", False),
+        ("Revenue beat analysts' estimates because of pricing.", False),
+    ],
+)
+def test_analyst_reasons_need_analysts_as_the_subject(text: str, flagged: bool):
+    assert bool(_ANALYST_REASONS.search(text)) is flagged

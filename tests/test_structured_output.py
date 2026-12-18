@@ -58,6 +58,15 @@ def test_eval_judge_limits_are_passed_to_ollama() -> None:
     assert judge._llm.reasoning is False
 
 
+def test_chat_output_limit_is_passed_to_ollama_and_below_the_window() -> None:
+    from app.core.config import Settings, get_settings
+
+    settings = get_settings()
+    assert OllamaChatClient()._llm.num_predict == settings.ollama_num_predict
+    with pytest.raises(ValueError, match="below the context window"):
+        Settings(ollama_num_ctx=4096, ollama_num_predict=4096)
+
+
 @pytest.mark.asyncio
 async def test_plain_generation_remains_unstructured(client, model_call):
     model_call.return_value = model_result("An ordinary chat answer.")
