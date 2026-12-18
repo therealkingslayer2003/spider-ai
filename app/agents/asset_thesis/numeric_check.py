@@ -73,6 +73,36 @@ _QUARTER = re.compile(
 _SENTENCE = re.compile(r"(?<=[.;!?])\s+")
 
 
+_DOLLARS = re.compile(
+    r"\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(trillion|billion|million|[TBM])\b)?"
+)
+_DOLLAR_SCALE = {"trillion": 1e12, "T": 1e12, **_SCALE}
+
+
+def unsupported_dollars(text: str, inputs: str) -> list[str]:
+    """Dollar figures the inputs do not print, allowing for rounding and units.
+
+    "$2.0-$3.0 billion" leaves its first number without a unit, so a number
+    without one is compared as printed.
+    """
+    known = _DOLLARS.findall(inputs)
+    printed = [float(number.replace(",", "")) for number, _ in known]
+    scaled = [
+        value * _DOLLAR_SCALE.get(unit, 1)
+        for value, (_, unit) in zip(printed, known, strict=True)
+    ]
+    found = []
+    for match in _DOLLARS.finditer(text):
+        number, unit = match.groups()
+        value = float(number.replace(",", ""))
+        scale = _DOLLAR_SCALE.get(unit, 1)
+        rounding = 0.501 * 10 ** -len(number.partition(".")[2]) * scale
+        candidates = scaled if unit else [*scaled, *printed]
+        if not any(abs(value * scale - known) <= rounding for known in candidates):
+            found.append(match[0])
+    return found
+
+
 def quarters_called_years(text: str, quarter_amounts: Iterable[float]) -> list[str]:
     """Amounts of one quarter in a sentence that speaks only of a fiscal year."""
     known = [abs(amount) for amount in quarter_amounts if amount]

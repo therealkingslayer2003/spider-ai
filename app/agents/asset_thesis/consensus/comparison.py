@@ -283,11 +283,11 @@ def _months(item: ThesisFinancialInput) -> int:
 
 
 _PACE_WORDS = {
-    "ahead": "faster than even the highest estimate needs, so analysts, who know "
-    "these results, expect a slowdown",
+    "ahead": "faster than even the highest estimate needs: only a slowdown brings "
+    "the result down to the consensus, and without one it comes in above",
     "on_pace": "within the range the estimates need",
-    "behind": "slower than even the lowest estimate needs, so analysts, who know "
-    "these results, expect a speed-up",
+    "behind": "slower than even the lowest estimate needs: only a speed-up brings "
+    "the result up to the consensus, and without one it comes in below",
 }
 
 
@@ -305,12 +305,6 @@ _ONE_OFF = re.compile(
 def is_one_off(text: str) -> bool:
     """A recorded one-off item, which adjusted EPS leaves out."""
     return _ONE_OFF.search(text) is not None
-
-
-_NEXT_YEAR = (
-    "Next year has no results to compare yet, as always. Judge it from the trend, "
-    "guidance, catalysts and risks."
-)
 
 
 def describe(
@@ -341,7 +335,7 @@ def describe(
                 f"{_change(comparison.gaap_eps_growth)}."
             )
     elif figure is not None and figure.item.endswith("next_year"):
-        lines.append(_NEXT_YEAR)
+        pass  # Never reported yet; how to judge it is in the prompt's rules.
     elif comparison.pace_unavailable_reason:
         so_far = (
             f"First {comparison.months_reported} months: "

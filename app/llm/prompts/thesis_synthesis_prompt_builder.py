@@ -26,7 +26,8 @@ _RULES = """\
    rest of the year needs. When that differs from the growth so far, the question
    is whether the findings justify the slowdown or speed-up. What analysts
    expect is not evidence that they are right, and growth they expect is not
-   growth that happened.
+   growth that happened. Next-year items have no results yet: judge them from the
+   recent trend, guidance, catalysts and risks.
 4. Copy a percentage or dollar figure only as it is written in the inputs, with
    its period. Do not calculate new numbers.
 5. Never recommend buying, selling, or holding, never call the stock cheap,

@@ -397,7 +397,7 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     assert "- revenue_next_year (FY2027): $110, +5.0% vs FY2026; 5 analysts" in prompt
     assert "## Consensus freshness (catching_up)" in prompt
     assert "- Revenue growth in FY2025 (year ended 2025-12-31): 20.0%" in prompt
-    assert "Next year has no results to compare yet" in prompt
+    assert "Next-year items have no results yet" in prompt
     assert "watch: Disclosure of material contract losses (8-K item 1.02)" in prompt
 
     overview = outcome.short_thesis_overview
@@ -573,7 +573,7 @@ def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_dat
     assert "First 6 months: +5.0% growth" in line
     assert "the remaining 6 months must show +15.0% growth" in line
 
-    assert "expect a speed-up" in line
+    assert "only a speed-up brings" in line
 
     # Far outside the range: likelier another measure than another pace.
     sold = compare(75)

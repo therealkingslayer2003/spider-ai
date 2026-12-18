@@ -425,6 +425,16 @@ def test_numeric_guard_flags_only_unsupported_percentages():
     assert unsupported_percentages("Net income rose 18.5%.", allowed) == [18.5]
 
 
+def test_a_dollar_figure_the_inputs_do_not_print_is_found():
+    from app.agents.asset_thesis.numeric_check import unsupported_dollars
+
+    inputs = "Repurchases of $2.5-$3.0 billion; revenue $37.37B; price $645.77."
+    assert unsupported_dollars("between $2.0-$3.0 billion", inputs) == ["$2.0"]
+    assert unsupported_dollars("$2.5-$3.0 billion, $37.4 billion", inputs) == []
+    assert unsupported_dollars("$37,370 million at $646 a share", inputs) == []
+    assert unsupported_dollars("$645.77 billion", inputs) == ["$645.77 billion"]
+
+
 def test_a_move_stated_the_wrong_way_round_is_found():
     from app.agents.asset_thesis.numeric_check import reversed_moves
 

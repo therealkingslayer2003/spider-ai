@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from app.agents.asset_thesis.baseline import money
-from app.agents.asset_thesis.consensus.comparison import describe
+from app.agents.asset_thesis.consensus.comparison import ADJUSTED_EPS, describe
 from app.agents.asset_thesis.evidence import PromptEvidence
 from app.agents.asset_thesis.state import PositionMetrics
 from app.agents.asset_thesis.synthesis.metric_text import describe_metric
@@ -77,7 +77,11 @@ def render_inputs(
         comparison = comparisons.get(figure.item)
         if comparison is not None:
             lines += [
-                f"  - {line}{cite(comparison.evidence_ids)}"
+                # A note on how to read the item gets no labels: a cited line is
+                # copied as a fact.
+                f"  - Note: {line}"
+                if line == ADJUSTED_EPS
+                else f"  - {line}{cite(comparison.evidence_ids)}"
                 for line in describe(comparison, figure)
             ]
     if not market.consensus:

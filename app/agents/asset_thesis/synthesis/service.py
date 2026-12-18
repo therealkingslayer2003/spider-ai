@@ -31,6 +31,7 @@ from app.agents.asset_thesis.numeric_check import (
     allowed_percentages,
     quarters_called_years,
     reversed_moves,
+    unsupported_dollars,
     unsupported_percentages,
 )
 from app.agents.asset_thesis.overview.facts import quarter_amounts
@@ -178,6 +179,7 @@ class ThesisSynthesisService:
                 ],
                 [inputs.text],
             ),
+            inputs=inputs.text,
             quarter_amounts=quarter_amounts(prepared.financials),
             notes=notes,
         )
@@ -268,6 +270,7 @@ class ThesisSynthesisService:
 @dataclass
 class _ClaimCheck:
     allowed: set[float]
+    inputs: str
     quarter_amounts: list[float]
     notes: list[str]
 
@@ -275,6 +278,8 @@ class _ClaimCheck:
         bad = unsupported_percentages(claim.text, self.allowed)
         if bad:
             return "states unsupported " + ", ".join(f"{v:g}%" for v in bad)
+        if dollars := unsupported_dollars(claim.text, self.inputs):
+            return "states unsupported " + ", ".join(dollars)
         text = claim.text.casefold()
         mislabelled = quarters_called_years(claim.text, self.quarter_amounts)
         if mislabelled:
