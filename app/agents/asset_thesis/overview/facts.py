@@ -136,6 +136,13 @@ class _Computed:
         if not (ta and tb) or b.value <= 0:
             # Growth from a zero or negative base is not meaningful.
             return
+        if a.value < 0:
+            # "-1210%" is arithmetic, not information.
+            self.lines.append(
+                f"- {metric}, {period}: turned from a profit to a loss "
+                f"(from {ta}, {tb})"
+            )
+            return
         self._add(f"{metric} growth, {period}", a.value / b.value - 1, ta, tb)
 
     def margins(self, table, end, period: str) -> None:

@@ -52,14 +52,15 @@ item on its own facts. Fill the fields of an entry in this order:
     analysts too, so weigh the event against the growth this item already assumes.
   - none: nothing carries a stance.
 - stance: above or below when the facts point to a result clearly away from the
-  consensus; in_line when they fit it; unclear when they point both ways or say
-  too little. Unclear is a valid answer, but "the year is not reported yet" or
-  "the future is uncertain" is never the reason: that is always so. Say which
-  facts point which way.
+  consensus; in_line when results so far or guidance fit it; unclear when the
+  facts point both ways or say too little. Unclear is a valid answer, but "the
+  year is not reported yet" or "the future is uncertain" is never the reason:
+  that is always so. Say which facts point which way.
 - strength: weak, moderate, or strong: how well the facts carry the stance.
 - would_change_if: what would prove this stance wrong:
   - signal: one sentence naming an observable development at this company.
-  - direction_if_seen: above or below, where the item would then move.
+  - direction_if_seen: above or below, where the item would then move: away from
+    your stance.
   - form: the filing where it would show first: 8-K, 10-Q, or 10-K.
   - item: for an 8-K, the item number (2.02 for results); otherwise null."""
 

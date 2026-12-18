@@ -17,6 +17,9 @@ _BARE_LABELS = re.compile(
     rf"mentioned|seen)\s+)?(?:in|per|see|from|by)\s+{_LABEL}"
     rf"(?:\s*(?:,|and|&)\s*{_LABEL})*\b"
 )
+# What is left of "($17.7 billion, F6)" and "(computed)" once labels are gone.
+_TRAILING_LABEL = re.compile(rf",\s*{_LABEL}(?=\s*\))")
+_EMPTY_BRACKETS = re.compile(r"\s*\((?:\s*|computed(?: by code)?)\)|, computed(?=\))")
 _HEDGE = re.compile(r"\b(could|might|may|potentially|possibly)\b")
 _ITEM_ID = re.compile(r"\b(revenue|eps)_(current|next)_year\b", re.IGNORECASE)
 _INTERNAL = (
@@ -40,7 +43,10 @@ def clean_text(text: str) -> tuple[str, list[str]]:
         labels.extend(_LABELS.findall(match[0]))
         return ""
 
-    cleaned = _BARE_LABELS.sub(collect, _LABEL_GROUP.sub(collect, text))
+    cleaned = text
+    for pattern in (_LABEL_GROUP, _BARE_LABELS, _TRAILING_LABEL):
+        cleaned = pattern.sub(collect, cleaned)
+    cleaned = _EMPTY_BRACKETS.sub("", cleaned)
     cleaned = _ITEM_ID.sub(
         lambda m: f"{_YEARS[m[2].lower()]} {_NAMES[m[1].lower()]}", cleaned
     )

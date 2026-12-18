@@ -455,6 +455,10 @@ def test_prose_loses_labels_and_internal_names():
         "Next year's EPS rises.",
         ["F1", "F2"],
     )
+    assert clean_text("From $17.7 billion (FY2024, F6) to $12.3 billion ().") == (
+        "From $17.7 billion (FY2024) to $12.3 billion.",
+        ["F6"],
+    )
     assert is_speculation("The growth could be temporary.")
     assert not is_speculation("The board approved it in May 2026.")
 

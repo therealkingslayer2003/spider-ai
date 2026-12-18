@@ -631,6 +631,10 @@ def test_adjusted_eps_is_compared_through_the_analysts_own_figures(prepared_data
     assert result.reported_growth == pytest.approx(15.0 / 12.2 - 1)
     assert result.needed_growth == pytest.approx(5.0 / 4.8 - 1)
     assert result.pace == "ahead"
+    # A sold business makes the analysts' full year and quarter cover different things.
+    financials = financials.model_copy(update={"restated_metrics": ["revenue"]})
+    assert compare(nine_months).pace is None
+    financials = financials.model_copy(update={"restated_metrics": []})
     # With two quarters open, the current one is not all that is left.
     assert compare(financials.year_to_date).pace is None
 
@@ -647,6 +651,8 @@ def test_adjusted_eps_is_compared_through_the_analysts_own_figures(prepared_data
         ("above", "guidance", {"guidance_reading": "in_line"}, "reads in line"),
         ("above", "guidance", {"guidance_reading": "above"}, None),
         ("above", "development", {"pace": "on_pace"}, None),
+        ("in_line", "development", {"pace": "on_pace"}, None),
+        ("in_line", "development", {}, "does not show a result in line"),
         ("above", "none", {}, "names no basis"),
     ],
 )
@@ -666,6 +672,40 @@ def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, rea
         assert (result.stance, result.check.notes) == (stance, [])
     else:
         assert result.stance == "unclear" and reason in result.check.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("signal", "direction", "kept"),
+    [
+        ("Payment volumes fall in the fourth quarter.", "below", True),
+        ("Payment volumes rise in the fourth quarter.", "above", False),
+        ("A restructuring charge is recorded.", "below", False),
+    ],
+)
+def test_a_signal_must_be_able_to_prove_the_stance_wrong(signal, direction, kept):
+    draft = StanceDraft.model_validate(
+        _stance(
+            "above",
+            "filing",
+            would_change_if={
+                "signal": signal,
+                "direction_if_seen": direction,
+                "form": "10-K",
+                "item": None,
+            },
+        )
+    )
+    [result], _ = finalize_stances(
+        {"eps_current_year": draft},
+        [_figure("eps_current_year", eps_basis="adjusted")],
+        {},
+        ConsensusFreshness(label="priced_in", explanation="Priced in."),
+        policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
+        sourced_ids={"filing"},
+        next_earnings=None,
+        problem=lambda claim: None,
+    )
+    assert (result.would_change_if is not None) is kept
 
 
 @pytest.mark.parametrize(

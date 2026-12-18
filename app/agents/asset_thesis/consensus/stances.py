@@ -148,6 +148,18 @@ def finalize_stances(
                 f"stance {figure.item}: {draft.stance} downgraded to unclear; "
                 + "; ".join(reasons)
             )
+        signal = draft.would_change_if
+        if signal is not None:
+            issue = None
+            if signal.signal in _FORMS:
+                issue = "names only a form"
+            elif stance != "unclear" and signal.direction_if_seen == stance:
+                issue = f"points the same way as the stance ('{stance}')"
+            elif figure.eps_basis == "adjusted" and is_one_off(signal.signal):
+                issue = "is a one-off item, which adjusted EPS leaves out"
+            if issue:
+                notes.append(f"stance {figure.item}: dropped its signal; it {issue}")
+                signal = None
         metric = figure.item.split("_")[0]
         stances.append(
             ExpectationStance(
@@ -159,12 +171,7 @@ def finalize_stances(
                 facts=facts,
                 reasoning=reasoning,
                 comparison=comparison,
-                would_change_if=(
-                    draft.would_change_if.finalize(next_earnings)
-                    if draft.would_change_if
-                    and draft.would_change_if.signal not in _FORMS
-                    else None
-                ),
+                would_change_if=signal.finalize(next_earnings) if signal else None,
                 resolves_on=f"{_METRIC[metric]} in the FY{figure.fiscal_year} 10-K",
                 check=StanceCheck(
                     status="downgraded" if reasons else "kept", notes=check_notes
@@ -192,6 +199,11 @@ def _invalid_basis(draft: StanceDraft, comparison: StanceComparison) -> list[str
             return ["no company guidance could be compared with this figure"]
         if guidance != stance:
             return [f"guidance reads {guidance.replace('_', ' ')}, not '{stance}'"]
+    if draft.basis == "development" and stance == "in_line":
+        # A development is what analysts may have missed, so it moves a figure away
+        # from the consensus. Offsetting developments do not show a match with it.
+        if comparison.pace != "on_pace" and guidance != "in_line":
+            return ["a development alone does not show a result in line"]
     if draft.basis == "reported_results":
         if comparison.pace is None:
             return [

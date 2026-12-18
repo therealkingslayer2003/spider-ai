@@ -14,9 +14,9 @@ GAAP EPS is compared only with a GAAP consensus, adjusted only with adjusted.
 When the two growth rates are too far apart to measure the same thing (a business
 was sold, a one-off gain or loss), code gives the numbers but no verdict.
 
-When SEC figures are on another basis and only the last quarter is open, analysts'
-own figures give the months already reported on their basis: their full year minus
-their last quarter, for this year and last.
+When EPS is adjusted and only the last quarter is open, analysts' own
+figures give the months already reported on their basis: their full year minus their
+last quarter, for this year and last.
 """
 
 import re
@@ -223,7 +223,11 @@ def _implied_pace(
     if (
         financials is None
         or expectations is None
-        or not figure.item.endswith("current_year")
+        or figure.item != "eps_current_year"
+        or figure.eps_basis != "adjusted"
+        # After selling a business, the full year and the quarter may not cover the
+        # same operations, on the analysts' basis either.
+        or financials.restated_metrics
     ):
         return None
     reported = {
@@ -291,6 +295,7 @@ _PACE_WORDS = {
 }
 
 
+NO_COMPARISON = "No like-for-like:"
 ADJUSTED_EPS = (
     "This is adjusted EPS: it leaves out one-off items such as settlements, "
     "impairments and restructuring charges, so those do not move it."
@@ -344,7 +349,7 @@ def describe(
             if comparison.reported_growth is not None
             else ""
         )
-        lines.append(f"{so_far}No like-for-like: {comparison.pace_unavailable_reason}")
+        lines.append(f"{so_far}{NO_COMPARISON} {comparison.pace_unavailable_reason}")
     if comparison.guidance_vs_consensus is not None:
         reading = {
             "above": "above consensus",
