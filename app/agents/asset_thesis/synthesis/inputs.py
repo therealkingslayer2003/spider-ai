@@ -79,7 +79,7 @@ def render_inputs(
         if comparison is not None:
             lines += [
                 f"  - {line}{cite(comparison.evidence_ids)}"
-                for line in describe(comparison)
+                for line in describe(comparison, figure)
             ]
     if not market.consensus:
         lines.append("- (none: return an empty stances list)")

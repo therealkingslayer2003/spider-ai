@@ -5,8 +5,8 @@ Every percentage a claim states must match a code-computed figure (exactly or
 rounded to a whole percent) or a percentage printed in a supplied excerpt.
 Prose carries the sign in words: a computed -6.8% is written "fell 6.8%", so it
 matches by magnitude, but not when the sentence says it rose.
-This catches invented numbers; it cannot catch a correct number attached to
-the wrong period, which evals cover.
+A quarter's amount called a fiscal year's is caught too, because code knows which
+amounts are quarterly. Other period mix-ups are left to the evals.
 """
 
 import re
@@ -59,3 +59,28 @@ def _supported(value: float, before: str, allowed: set[float]) -> bool:
         return False
     rose = _ROSE.search(before)
     return rose is None or _FELL.search(rose[0]) is not None
+
+
+_AMOUNT = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?(billion|million|[BM])\b")
+_SCALE = {"billion": 1e9, "B": 1e9, "million": 1e6, "M": 1e6}
+_YEAR = re.compile(
+    r"\b(?:FY\s?\d{2,4}|fiscal (?:year )?\d{4}|full[- ]year|annual)\b", re.IGNORECASE
+)
+_QUARTER = re.compile(
+    r"\b(?:Q[1-4]|quarter\w*|three[- ]months?|three-month)\b", re.IGNORECASE
+)
+_SENTENCE = re.compile(r"(?<=[.;!?])\s+")
+
+
+def quarters_called_years(text: str, quarter_amounts: Iterable[float]) -> list[str]:
+    """Amounts of one quarter in a sentence that speaks only of a fiscal year."""
+    known = [abs(amount) for amount in quarter_amounts if amount]
+    found = []
+    for sentence in _SENTENCE.split(text):
+        if not _YEAR.search(sentence) or _QUARTER.search(sentence):
+            continue
+        for match in _AMOUNT.finditer(sentence):
+            value = float(match[1].replace(",", "")) * _SCALE[match[2]]
+            if any(abs(value / amount - 1) < 0.002 for amount in known):
+                found.append(match[0])
+    return found

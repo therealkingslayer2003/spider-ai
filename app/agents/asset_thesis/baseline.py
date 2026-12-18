@@ -8,6 +8,7 @@ labels, and its figures are code-computed, so the numeric guard allows them.
 
 from dataclasses import dataclass, field
 
+from app.agents.asset_thesis.consensus.comparison import ADJUSTED_EPS
 from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
     GuidanceItem,
@@ -74,6 +75,7 @@ def build_baseline_block(
             f"{money(figure.average, figure.unit)}{growth}; {figure.analysts} "
             f"analysts, range {money(figure.low, figure.unit)} to "
             f"{money(figure.high, figure.unit)}"
+            + (f". {ADJUSTED_EPS}" if figure.eps_basis == "adjusted" else "")
         )
     if not figures:
         lines.append("- (no consensus available; link no item to consensus)")

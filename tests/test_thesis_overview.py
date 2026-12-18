@@ -425,6 +425,20 @@ def test_numeric_guard_flags_only_unsupported_percentages():
     assert unsupported_percentages("Net income rose 18.5%.", allowed) == [18.5]
 
 
+def test_a_quarters_amount_is_not_a_fiscal_years():
+    from app.agents.asset_thesis.numeric_check import quarters_called_years
+
+    quarters = [9_807_000_000.0]
+    wrong = "FY2026 revenue grew 14% to $9.807 billion."
+    assert quarters_called_years(wrong, quarters) == ["$9.807 billion"]
+    for fine in (
+        "Q3 2026 revenue grew 14% to $9.807 billion.",
+        "FY2025 revenue was $32.791 billion.",
+        "FY2025 revenue was $32.791 billion. Last quarter it was $9.807 billion.",
+    ):
+        assert quarters_called_years(fine, quarters) == []
+
+
 def test_numeric_guard_keeps_declines_and_rejects_a_reversed_sign():
     from app.agents.asset_thesis.numeric_check import (
         allowed_percentages,

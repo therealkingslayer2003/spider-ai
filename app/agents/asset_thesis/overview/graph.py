@@ -10,11 +10,12 @@ from app.agents.asset_thesis.evidence import PromptEvidence
 from app.agents.asset_thesis.generation import GenerationPolicy, generate_section
 from app.agents.asset_thesis.numeric_check import (
     allowed_percentages,
+    quarters_called_years,
     unsupported_percentages,
 )
 from app.agents.asset_thesis.overview.draft import AssetOverviewDraft, HypothesisDraft
 from app.agents.asset_thesis.overview.exposure import build_exposure_map
-from app.agents.asset_thesis.overview.facts import build_facts_block
+from app.agents.asset_thesis.overview.facts import build_facts_block, quarter_amounts
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.state import PreparedThesisData, ThesisAssetOverviewState
@@ -147,7 +148,9 @@ class ThesisAssetOverviewGraph:
     async def finalize_overview(self, state: _OverviewState) -> _OverviewState:
         registry = self._registry(state)
         checked, number_notes = _check_numbers(
-            state["draft"], set(state.get("allowed_percentages", []))
+            state["draft"],
+            set(state.get("allowed_percentages", [])),
+            quarter_amounts(state["prepared_data"].financials),
         )
         draft, cited, notes = registry.resolve(checked)
         notes = [*number_notes, *notes]
@@ -211,7 +214,7 @@ def _hypothesis(draft: HypothesisDraft, notes: list[str]) -> WorkingHypothesis:
 
 
 def _check_numbers(
-    draft: AssetOverviewDraft, allowed: set[float]
+    draft: AssetOverviewDraft, allowed: set[float], quarters: list[float]
 ) -> tuple[AssetOverviewDraft, list[str]]:
     """Drop list claims with unsupported percentages; note required ones."""
     notes: list[str] = []
@@ -223,7 +226,14 @@ def _check_numbers(
                 f"dropped {field} claim with unsupported percentage "
                 f"{', '.join(f'{v:g}%' for v in bad)}: {claim.text[:80]}"
             )
-        return not bad
+            return False
+        mislabelled = quarters_called_years(claim.text, quarters)
+        if mislabelled:
+            notes.append(
+                f"dropped {field} claim that calls a quarter's {mislabelled[0]} a "
+                f"fiscal year's: {claim.text[:80]}"
+            )
+        return not mislabelled
 
     for field, claim in [
         ("business description", draft.business_description),

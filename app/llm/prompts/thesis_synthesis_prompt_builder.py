@@ -2,7 +2,8 @@
 and four position summaries.
 
 Same small-model layout as the T3/T4 prompts: headed sections, numbered
-rules, one example, and a checklist after the inputs. The model sees checked
+rules, and a checklist after the inputs. There is no example: in a live run the
+model copied it into the thesis as a fact. The model sees checked
 findings and code-computed figures, never filing excerpts.
 """
 
@@ -32,8 +33,8 @@ _RULES = """\
 6. Write plain sentences. Say "revenue this fiscal year", not an item ID."""
 
 _STANCES = """\
-One per consensus item listed. Fill the fields in this order:
-- item: the item ID as listed.
+"stances" has one entry per consensus item listed, under its item ID. Judge each
+item on its own facts. Fill the fields of an entry in this order:
 - facts: one to three facts that bear on this item, each with its labels. At
   least one needs an E or F label for any stance but unclear.
 - reasoning: two or three sentences of judgment: what the facts suggest for this
@@ -47,12 +48,15 @@ One per consensus item listed. Fill the fields in this order:
   - none: nothing carries a stance.
 - stance: above or below when the facts point to a result clearly away from the
   consensus; in_line when they fit it; unclear when they point both ways or say
-  too little. Unclear is a valid answer, but do not choose it only because the
-  future is uncertain: that is always so.
+  too little. Unclear is a valid answer, but "the year is not reported yet" or
+  "the future is uncertain" is never the reason: that is always so. Say which
+  facts point which way.
 - strength: weak, moderate, or strong: how well the facts carry the stance.
-- would_change_if: the one development that would most change this stance, with
-  direction_if_seen (above or below), form (8-K, 10-Q, or 10-K) and, for an
-  8-K, item (2.02 for results); null when nothing specific applies."""
+- would_change_if: what would prove this stance wrong:
+  - signal: one sentence naming an observable development at this company.
+  - direction_if_seen: above or below, where the item would then move.
+  - form: the filing where it would show first: 8-K, 10-Q, or 10-K.
+  - item: for an 8-K, the item number (2.02 for results); otherwise null."""
 
 _FIELDS = """\
 - investment_thesis: four sentences, each with its own labels:
@@ -64,20 +68,9 @@ _FIELDS = """\
   price_context_summary: one or two sentences each, describing only the figures
   listed under that reading, each figure with its period."""
 
-_EXAMPLE = """\
-{"stances": [{"item": "revenue_next_year", "facts": [{"text": "The company lost
-its largest customer, which made up [share] of revenue.", "evidence_ids":
-["E3"]}, {"text": "Analysts expect revenue to grow [rate] next year.",
-"evidence_ids": ["X1"]}], "reasoning": "Replacing a customer of that size within
-a year would be unusual, so growth at the expected rate looks hard to reach. A
-new contract already in negotiation could close part of the gap.", "basis":
-"development", "stance": "below", "strength": "moderate", "would_change_if":
-{"signal": "A replacement contract of similar size is announced",
-"direction_if_seen": "above", "form": "8-K", "item": "1.01"}}]}"""
-
 _CHECKLIST = """\
-1. Exactly one stance per listed consensus item; above, in_line and below each
-   have a fact with an E or F label.
+1. Every stance rests on facts about this company from the inputs; above,
+   in_line and below each have a fact with an E or F label.
 2. No quarter is compared with a full year, and no quarter is called a year.
 3. Facts are copied from the inputs; reasoning is worded as judgment.
 4. All four investment_thesis sentences have labels.
@@ -101,8 +94,6 @@ class ThesisSynthesisPromptBuilder:
             f"{_RULES}\n\n"
             f"## Stances\n{_STANCES}\n\n"
             f"## Other fields\n{_FIELDS}\n\n"
-            "## Example (a different company; shows one stance, never copy it)\n"
-            f"{_EXAMPLE}\n\n"
             f"## Company\n{company_name} ({asset}); as_of: {as_of}\n\n"
             f"{inputs_block}\n\n"
             f"## Before you answer, check\n{_CHECKLIST}"

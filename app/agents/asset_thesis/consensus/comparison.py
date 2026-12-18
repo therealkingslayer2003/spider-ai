@@ -12,6 +12,7 @@ When the two growth rates are too far apart to measure the same thing (a busines
 was sold, a one-off gain or loss), code gives the numbers but no verdict.
 """
 
+import re
 from datetime import date
 
 from app.agents.asset_thesis.state import PreparedThesisData
@@ -218,9 +219,35 @@ _PACE_WORDS = {
 }
 
 
-def describe(comparison: StanceComparison) -> list[str]:
+ADJUSTED_EPS = (
+    "This is adjusted EPS: it leaves out one-off items such as settlements, "
+    "impairments and restructuring charges, so those do not move it."
+)
+_ONE_OFF = re.compile(
+    r"\b(charges?|impairments?|write-?(?:downs?|offs?)|settlements?|"
+    r"legal (?:provisions?|accruals?)|gains? on (?:the )?sale)\b",
+    re.IGNORECASE,
+)
+
+
+def is_one_off(text: str) -> bool:
+    """A recorded one-off item, which adjusted EPS leaves out."""
+    return _ONE_OFF.search(text) is not None
+
+
+_NEXT_YEAR = (
+    "Next year has no results to compare yet, as always. Judge it from the trend, "
+    "guidance, catalysts and risks."
+)
+
+
+def describe(
+    comparison: StanceComparison, figure: ConsensusFigure | None = None
+) -> list[str]:
     """Plain sentences for the prompt; the numbers are already computed."""
     lines = []
+    if figure is not None and figure.eps_basis == "adjusted":
+        lines.append(ADJUSTED_EPS)
     if comparison.needed_growth is not None:
         left = 12 - (comparison.months_reported or 0)
         lines.append(
@@ -236,6 +263,8 @@ def describe(comparison: StanceComparison) -> list[str]:
                 else f"No verdict: {comparison.pace_unavailable_reason}"
             )
         )
+    elif figure is not None and figure.item.endswith("next_year"):
+        lines.append(_NEXT_YEAR)
     elif comparison.pace_unavailable_reason:
         so_far = (
             f"First {comparison.months_reported} months: "

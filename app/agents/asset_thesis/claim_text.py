@@ -36,4 +36,9 @@ def clean_text(text: str) -> tuple[str, list[str]]:
         cleaned = pattern.sub(plain, cleaned)
     cleaned = re.sub(r"\s+([.,;:])", r"\1", cleaned)
     cleaned = re.sub(r" {2,}", " ", cleaned).strip()
+    cleaned = re.sub(
+        r"(^|[.!?]\s+)(this|next)(?= year's)",
+        lambda m: m[1] + m[2].capitalize(),
+        cleaned,
+    )
     return cleaned or text, list(dict.fromkeys(labels))

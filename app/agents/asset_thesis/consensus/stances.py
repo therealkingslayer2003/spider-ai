@@ -5,7 +5,8 @@ checks that the argument stands on valid facts. One stance per consensus figure;
 any stance other than ``unclear`` (``in_line`` included: agreeing with consensus
 is a claim too) is downgraded to ``unclear`` when:
 - fewer analysts than the policy minimum cover the figure;
-- no stated fact survives the checks and cites a filing or company fact;
+- no stated fact survives the checks and cites a filing or company fact (a
+  one-off item is no fact about adjusted EPS, which leaves it out);
 - its reasoning fails the numeric check;
 - its stated basis cannot carry it: guidance or reported results that were never
   compared like for like with this figure, or that code reads differently;
@@ -20,6 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.agents.asset_thesis.consensus.comparison import is_one_off
 from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
     ConsensusFreshness,
@@ -54,7 +56,6 @@ class SignalDraft(BaseModel):
 class StanceDraft(BaseModel):
     """Facts come before the stance, so the model gathers evidence first."""
 
-    item: StanceItemId
     facts: list[ThesisClaim] = Field(max_length=3)
     reasoning: Text
     basis: Literal["guidance", "reported_results", "development", "none"]
@@ -74,12 +75,13 @@ class StancePolicy:
 
 
 _METRIC = {"revenue": "revenue", "eps": "EPS"}
+_FORMS = ("8-K", "10-Q", "10-K")  # A form name alone is not a signal.
 _REMOVED = "The generated reasoning was removed by a code check."
 _NOT_GIVEN = "No stance was given for this figure."
 
 
 def finalize_stances(
-    drafts: list[StanceDraft],
+    drafts: dict[StanceItemId, StanceDraft],
     figures: list[ConsensusFigure],
     comparisons: dict[StanceItemId, StanceComparison],
     freshness: ConsensusFreshness,
@@ -90,14 +92,10 @@ def finalize_stances(
     problem: Callable[[ThesisClaim], str | None],
 ) -> tuple[list[ExpectationStance], list[str]]:
     """``sourced_ids``: evidence IDs of filings and company facts."""
-    by_item: dict[str, StanceDraft] = {}
-    for draft in drafts:
-        by_item.setdefault(draft.item, draft)
     stances: list[ExpectationStance] = []
     notes: list[str] = []
     for figure in figures:
-        draft = by_item.get(figure.item) or StanceDraft(
-            item=figure.item,
+        draft = drafts.get(figure.item) or StanceDraft(
             facts=[],
             reasoning=_NOT_GIVEN,
             basis="none",
@@ -111,6 +109,9 @@ def finalize_stances(
             issue = problem(fact)
             if issue is None and not fact.evidence_ids:
                 issue = "cites no source"
+            if issue is None and figure.eps_basis == "adjusted":
+                if is_one_off(fact.text):
+                    issue = "is a one-off item, which adjusted EPS leaves out"
             if issue is None:
                 facts.append(fact)
             else:
@@ -158,6 +159,7 @@ def finalize_stances(
                 would_change_if=(
                     draft.would_change_if.finalize(next_earnings)
                     if draft.would_change_if
+                    and draft.would_change_if.signal not in _FORMS
                     else None
                 ),
                 resolves_on=f"{_METRIC[metric]} in the FY{figure.fiscal_year} 10-K",

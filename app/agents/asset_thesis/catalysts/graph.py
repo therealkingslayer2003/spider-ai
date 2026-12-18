@@ -1,7 +1,7 @@
 """T3 Current Catalysts: retrieve_catalysts → generate_catalysts → finalize."""
 
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -15,6 +15,7 @@ from app.agents.asset_thesis.analysis import (
     unsupported_in,
 )
 from app.agents.asset_thesis.catalysts.draft import CatalystDraft, CatalystsDraft
+from app.agents.asset_thesis.consensus.comparison import is_one_off
 from app.agents.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from app.agents.asset_thesis.data_preparation.freshness import EASTERN
 from app.agents.asset_thesis.evidence import PromptEvidence
@@ -39,6 +40,7 @@ from app.llm.prompts.thesis_catalysts_prompt_builder import (
 
 logger = logging.getLogger(__name__)
 _STAGE = "catalysts"
+_CURRENT = timedelta(days=366)
 
 
 class _CatalystsState(TypedDict, total=False):
@@ -154,9 +156,29 @@ class ThesisCatalystsGraph:
         records = {record.evidence_id: record for record in cited}
         exposure_map = state["asset_overview"].exposure_map
         catalysts: list[ThesisCatalyst] = []
+        adjusted = {
+            figure.item
+            for figure in state.get("consensus", [])
+            if figure.eps_basis == "adjusted"
+        }
         for item in draft.catalysts:
+            links = list(dict.fromkeys(item.linked_items))
+            if item.status == "realized" and is_one_off(item.disclosed_event):
+                kept_links = [link for link in links if link not in adjusted]
+                if len(kept_links) < len(links):
+                    notes.append(
+                        f"catalyst '{item.title}': unlinked from adjusted EPS, "
+                        "which leaves out one-off items"
+                    )
+                links = kept_links
             if not item.evidence_ids:
                 notes.append(f"dropped catalyst '{item.title}': no supplied evidence")
+                continue
+            if _is_history(item, state["as_of"].date()):
+                notes.append(
+                    f"dropped catalyst '{item.title}': it happened on "
+                    f"{item.event_date}, over a year before the research date"
+                )
                 continue
             exposure, exposure_notes = finalize_exposure(item.exposure, exposure_map)
             notes.extend(f"catalyst '{item.title}': {n}" for n in exposure_notes)
@@ -171,7 +193,7 @@ class ThesisCatalystsGraph:
                         direction=item.direction,
                         potential_business_impact=item.potential_business_impact,
                         exposure=exposure,
-                        linked_items=list(dict.fromkeys(item.linked_items)),
+                        linked_items=links,
                         horizon=item.horizon,
                         evidence_ids=item.evidence_ids,
                     )
@@ -209,6 +231,15 @@ class ThesisCatalystsGraph:
         return build_registry(
             context.packed, context.facts, retrieved_at=state["as_of"], stage=_STAGE
         )
+
+
+def _is_history(item: CatalystDraft, as_of: date) -> bool:
+    """A realized event is current for a year; later filings keep repeating it."""
+    return (
+        item.status == "realized"
+        and item.event_date is not None
+        and as_of - item.event_date > _CURRENT
+    )
 
 
 def _disclosed_on(evidence_ids: list[str], records: dict[str, ThesisEvidence]) -> date:

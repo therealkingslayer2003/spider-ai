@@ -36,6 +36,11 @@ def fiscal_year_name(end: date) -> str:
     return f"FY{end.year}"
 
 
+def quarter_amounts(financials: PreparedFinancials | None) -> list[float]:
+    """Reported three-month amounts, for the check that no one calls them a year's."""
+    return [i.value for i in financials.quarterly if i.value] if financials else []
+
+
 def build_facts_block(financials: PreparedFinancials | None) -> FactsBlock:
     if financials is None:
         return FactsBlock("(SEC Company Facts are unavailable.)", [])
@@ -100,6 +105,15 @@ def build_facts_block(financials: PreparedFinancials | None) -> FactsBlock:
             )
     for end in quarter_ends:
         computed.margins(quarterly, end, f"quarter ended {end}")
+    for newer, older in zip(ends, ends[1:], strict=False):
+        computed.margin_changes(
+            annual, newer, older, fiscal_year_name(newer), fiscal_year_name(older)
+        )
+    if len(quarter_ends) == 2:
+        newer, older = quarter_ends
+        computed.margin_changes(
+            quarterly, newer, older, f"quarter ended {newer}", f"quarter ended {older}"
+        )
 
     text = "\n".join(lines) or "(no Company Facts values)"
     if computed.lines:
@@ -134,6 +148,24 @@ class _Computed:
             ti = self._tags(income)
             if ti:
                 self._add(f"{name}, {period}", income.value / revenue.value, ti, tr)
+
+    def margin_changes(self, table, newer, older, name: str, prior: str) -> None:
+        """A margin moves in percentage points; a model calls that a percentage."""
+        for label, metric in _MARGINS:
+            items = [
+                table.get((m, end))
+                for end in (newer, older)
+                for m in (metric, "revenue")
+            ]
+            tags = [self._tags(item) for item in items]
+            if not all(tags) or not (items[1].value and items[3].value):
+                continue
+            change = items[0].value / items[1].value - items[2].value / items[3].value
+            self.values.add(round(change * 100, 1))
+            self.lines.append(
+                f"- {label} change, {name} vs {prior}: {change * 100:+.1f} "
+                f"percentage points (from {', '.join(tags)})"
+            )
 
     def _add(self, name: str, ratio: float, *tags: str) -> None:
         self.values.add(round(ratio * 100, 1))

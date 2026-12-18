@@ -11,10 +11,11 @@ them and explains. After the call, code checks each claim:
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, create_model
 
 from app.agents.asset_thesis.consensus.comparison import (
     compare_items,
@@ -28,14 +29,17 @@ from app.agents.asset_thesis.consensus.stances import (
 from app.agents.asset_thesis.generation import GenerationPolicy, generate_section
 from app.agents.asset_thesis.numeric_check import (
     allowed_percentages,
+    quarters_called_years,
     unsupported_percentages,
 )
+from app.agents.asset_thesis.overview.facts import quarter_amounts
 from app.agents.asset_thesis.state import PositionMetrics, PreparedThesisData
 from app.agents.asset_thesis.synthesis.inputs import render_inputs
 from app.agents.asset_thesis.synthesis.limitations import build_limitations
 from app.domain.schemas.asset_thesis import (
     PositionReading,
     ShortThesisOverview,
+    StanceItemId,
     ThesisAssetOverview,
     ThesisCatalyst,
     ThesisClaim,
@@ -51,6 +55,7 @@ from app.llm.prompts.thesis_synthesis_prompt_builder import (
 
 logger = logging.getLogger(__name__)
 _STAGE = "synthesis"
+_PLACEHOLDER = re.compile(r"\[[a-z][a-z ]*\]|<[a-z][a-z ]*>", re.IGNORECASE)
 _VALUATION_WORDS = (
     "undervalued",
     "overvalued",
@@ -70,12 +75,29 @@ class InvestmentThesisDraft(BaseModel):
 
 
 class SynthesisDraft(BaseModel):
-    stances: list[StanceDraft] = Field(max_length=4)
+    """``synthesis_schema`` puts ``stances`` first, one required field per figure."""
+
     investment_thesis: InvestmentThesisDraft
     business_health_summary: ThesisClaim
     expectations_summary: ThesisClaim
     recent_changes_summary: ThesisClaim
     price_context_summary: ThesisClaim
+
+
+def synthesis_schema(items: list[StanceItemId]) -> type[BaseModel]:
+    """A draft that cannot skip a figure: a list let a small model stop at one."""
+    stances = create_model(
+        "StancesDraft", **{item: (StanceDraft, ...) for item in items}
+    )
+    # Generated in this order, so the thesis is written after the stances.
+    return create_model(
+        "SynthesisWithStancesDraft",
+        stances=(stances, ...),
+        **{
+            name: (field.annotation, ...)
+            for name, field in SynthesisDraft.model_fields.items()
+        },
+    )
 
 
 @dataclass
@@ -136,7 +158,7 @@ class ThesisSynthesisService:
         generation = await generate_section(
             self._llm,
             prompt,
-            SynthesisDraft,
+            synthesis_schema([figure.item for figure in market.consensus]),
             inputs.registry,
             stage=_STAGE,
             policy=self._policy,
@@ -155,11 +177,15 @@ class ThesisSynthesisService:
                 ],
                 [inputs.text],
             ),
+            quarter_amounts=quarter_amounts(prepared.financials),
             notes=notes,
         )
         market_data = prepared.market_data
         stances, stance_notes = finalize_stances(
-            draft.stances,
+            {
+                item: getattr(draft.stances, item)
+                for item in type(draft.stances).model_fields
+            },
             market.consensus,
             comparisons,
             market.freshness,
@@ -241,6 +267,7 @@ class ThesisSynthesisService:
 @dataclass
 class _ClaimCheck:
     allowed: set[float]
+    quarter_amounts: list[float]
     notes: list[str]
 
     def problem(self, claim: ThesisClaim) -> str | None:
@@ -248,6 +275,11 @@ class _ClaimCheck:
         if bad:
             return "states unsupported " + ", ".join(f"{v:g}%" for v in bad)
         text = claim.text.casefold()
+        mislabelled = quarters_called_years(claim.text, self.quarter_amounts)
+        if mislabelled:
+            return f"calls a quarter's {mislabelled[0]} a fiscal year's"
+        if _PLACEHOLDER.search(claim.text):
+            return "contains a placeholder instead of a fact"
         word = next((w for w in _VALUATION_WORDS if w in text), None)
         if word:
             return f"uses the valuation word '{word}'"

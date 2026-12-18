@@ -21,6 +21,7 @@ from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.synthesis.inputs import render_inputs
 from app.agents.asset_thesis.synthesis.metric_text import describe_metric
+from app.agents.asset_thesis.synthesis.service import synthesis_schema
 from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
@@ -272,9 +273,8 @@ def _thesis_draft(claim: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {name: claim for name in names} | changes
 
 
-def _stance(item: str, stance: str, label: str, **changes: Any) -> dict[str, Any]:
+def _stance(stance: str, label: str, **changes: Any) -> dict[str, Any]:
     return {
-        "item": item,
         "facts": [{"text": "Renewals slowed.", "evidence_ids": [label]}],
         "reasoning": "Slower renewals could hold growth back.",
         "basis": "development",
@@ -327,9 +327,8 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     filing = labels["filing-2025-business"]
     model = _Model(
         {
-            "stances": [
-                _stance(
-                    "revenue_next_year",
+            "stances": {
+                "revenue_next_year": _stance(
                     "below",
                     filing,
                     facts=[
@@ -351,8 +350,8 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
                         "item": "2.02",
                     },
                 ),
-                _stance("eps_next_year", "above", filing),
-            ],
+                "eps_next_year": _stance("above", filing),
+            },
             "investment_thesis": _thesis_draft(
                 {"text": "It sells software.", "evidence_ids": [filing]},
                 the_case={
@@ -396,7 +395,7 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     assert "- revenue_next_year (FY2027): $110, +5.0% vs FY2026; 5 analysts" in prompt
     assert "## Consensus freshness (catching_up)" in prompt
     assert "- Revenue growth in FY2025 (year ended 2025-12-31): 20.0%" in prompt
-    assert "No like-for-like: No part of FY2027 is reported yet." in prompt
+    assert "Next year has no results to compare yet" in prompt
     assert "watch: Disclosure of material contract losses (8-K item 1.02)" in prompt
 
     overview = outcome.short_thesis_overview
@@ -439,7 +438,7 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     assert any("eps_next_year: above downgraded" in note for note in outcome.notes)
 
 
-async def test_synthesis_fills_missing_stances_and_checks_guidance(
+async def test_synthesis_rejects_placeholders_and_checks_guidance(
     thesis_payload,  # noqa: F811
     prepared_data,  # noqa: F811
 ):
@@ -473,9 +472,16 @@ async def test_synthesis_fills_missing_stances_and_checks_guidance(
     }
     model = _Model(
         {
-            "stances": [
-                _stance("revenue_next_year", "below", labels["filing-2025-business"])
-            ],
+            "stances": {
+                "revenue_next_year": _stance("below", labels["filing-2025-business"]),
+                "eps_next_year": _stance(
+                    "below",
+                    labels["filing-2025-business"],
+                    facts=[
+                        {"text": "It lost [share] of sales.", "evidence_ids": ["X1"]}
+                    ],
+                ),
+            },
             "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
@@ -499,9 +505,16 @@ async def test_synthesis_fills_missing_stances_and_checks_guidance(
     revenue, eps_stance = outcome.short_thesis_overview.stances
     assert revenue.stance == "unclear"
     assert "contradicts 'below'" in revenue.check.notes[0]
-    # The model skipped the EPS item: code adds it as unclear, not as a guess.
-    assert eps_stance.item == "eps_next_year" and eps_stance.stance == "unclear"
-    assert eps_stance.check.status == "kept"
+    # Placeholder text copied from a prompt is never a fact.
+    assert eps_stance.stance == "unclear" and eps_stance.facts == []
+    assert any("placeholder" in note for note in outcome.notes)
+
+
+def test_synthesis_schema_requires_every_figure():
+    schema = synthesis_schema(["revenue_next_year", "eps_next_year"])
+    assert list(schema.model_fields)[0] == "stances"
+    stances = schema.model_json_schema()["$defs"]["StancesDraft"]
+    assert stances["required"] == ["revenue_next_year", "eps_next_year"]
 
 
 def _figure(item: str = "revenue_current_year", **changes: Any) -> ConsensusFigure:
@@ -565,6 +578,10 @@ def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_dat
     adjusted = compare(63, _figure("eps_current_year", eps_basis="adjusted"))
     assert adjusted.needed_growth is None
     assert "adjusted EPS" in adjusted.pace_unavailable_reason
+    assert (
+        "leaves out one-off items"
+        in describe(adjusted, _figure("eps_current_year", eps_basis="adjusted"))[0]
+    )
 
 
 @pytest.mark.parametrize(
@@ -583,11 +600,9 @@ def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_dat
     ],
 )
 def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, reason):
-    draft = StanceDraft.model_validate(
-        _stance("revenue_current_year", stance, "filing", basis=basis)
-    )
+    draft = StanceDraft.model_validate(_stance(stance, "filing", basis=basis))
     [result], _ = finalize_stances(
-        [draft],
+        {"revenue_current_year": draft},
         [_figure()],
         {"revenue_current_year": StanceComparison(**comparison)},
         ConsensusFreshness(label="priced_in", explanation="Priced in."),
@@ -600,6 +615,36 @@ def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, rea
         assert (result.stance, result.check.notes) == (stance, [])
     else:
         assert result.stance == "unclear" and reason in result.check.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("basis", "stance"), [("adjusted", "unclear"), ("gaap", "below")]
+)
+def test_a_one_off_charge_says_nothing_about_adjusted_eps(basis, stance):
+    draft = StanceDraft.model_validate(
+        _stance(
+            "below",
+            "filing",
+            facts=[
+                {
+                    "text": "It recorded charges of $156 million for settlements.",
+                    "evidence_ids": ["filing"],
+                }
+            ],
+        )
+    )
+    [result], notes = finalize_stances(
+        {"eps_current_year": draft},
+        [_figure("eps_current_year", eps_basis=basis)],
+        {},
+        ConsensusFreshness(label="priced_in", explanation="Priced in."),
+        policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
+        sourced_ids={"filing"},
+        next_earnings=None,
+        problem=lambda claim: None,
+    )
+    assert result.stance == stance
+    assert any("one-off item" in n for n in notes) == (basis == "adjusted")
 
 
 def test_metrics_are_worded_by_code():
@@ -676,7 +721,7 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     claim = {"text": "Plain summary.", "evidence_ids": []}
     model = _Model(
         {
-            "stances": [],
+            "stances": {"revenue_next_year": _stance("unclear", "E1", facts=[])},
             "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
