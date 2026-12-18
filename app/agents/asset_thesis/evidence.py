@@ -5,6 +5,7 @@ Facts, ``P1`` for market data and calendars). Labels are scoped to one prompt;
 only stable ``ThesisEvidence`` IDs leave a subgraph.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
@@ -23,6 +24,7 @@ from app.domain.schemas.asset_thesis import (
 from app.domain.schemas.thesis_rag import FilingEvidenceExcerpt, FilingPackedContext
 
 _EXCERPT_PREVIEW_CHARS = 500
+_LABEL_SHAPE = re.compile(r"[A-Z]\d+")
 
 
 def filing_evidence_id(chunk_id: str) -> str:
@@ -98,7 +100,12 @@ class PromptEvidence:
         return list(self._records)
 
     def unknown_labels(self, draft: BaseModel) -> set[str]:
-        return referenced_evidence_ids(draft) - set(self._records)
+        """Invented labels; words such as "computed by code" are only removed."""
+        return {
+            label
+            for label in referenced_evidence_ids(draft) - set(self._records)
+            if _LABEL_SHAPE.fullmatch(label.strip())
+        }
 
     def resolve[T: BaseModel](
         self, draft: T
@@ -162,7 +169,9 @@ class PromptEvidence:
         for label in labels:
             record = self._records.get(label.strip())
             if record is None:
-                notes.append(f"removed citation to unsupplied evidence label {label}")
+                note = f"removed citation to unsupplied evidence label {label}"
+                if note not in notes:
+                    notes.append(note)
                 continue
             if record.evidence_id not in mapped:
                 mapped.append(record.evidence_id)

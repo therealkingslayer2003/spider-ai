@@ -425,6 +425,30 @@ def test_numeric_guard_flags_only_unsupported_percentages():
     assert unsupported_percentages("Net income rose 18.5%.", allowed) == [18.5]
 
 
+def test_a_move_stated_the_wrong_way_round_is_found():
+    from app.agents.asset_thesis.numeric_check import reversed_moves
+
+    assert reversed_moves("Operating margin increased to 60.4% in FY2026 from 62.4%.")
+    assert reversed_moves("Operating margin fell to 59.8% (from 58.8%).")
+    assert reversed_moves("Margin increased to 59.8% (from 58.8%).") == []
+    assert reversed_moves("Margin fell to 60.4% from 62.4%.") == []
+
+
+def test_prose_loses_labels_and_internal_names():
+    from app.agents.asset_thesis.claim_text import clean_text, is_speculation
+
+    assert clean_text("Tariffs slow demand, as noted in E3 and E17.") == (
+        "Tariffs slow demand.",
+        ["E3", "E17"],
+    )
+    assert clean_text("eps_next_year rises [F1, F2].") == (
+        "Next year's EPS rises.",
+        ["F1", "F2"],
+    )
+    assert is_speculation("The growth could be temporary.")
+    assert not is_speculation("The board approved it in May 2026.")
+
+
 def test_a_quarters_amount_is_not_a_fiscal_years():
     from app.agents.asset_thesis.numeric_check import quarters_called_years
 

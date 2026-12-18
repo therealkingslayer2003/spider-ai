@@ -253,6 +253,16 @@ class StanceComparison(BaseModel):
     )
     needed_growth_low: Rate | None = None
     needed_growth_high: Rate | None = None
+    method: Literal["reported", "implied_by_estimates"] = Field(
+        default="reported",
+        description=(
+            "reported: SEC figures. implied_by_estimates: analysts' full year minus "
+            "their last quarter, used when SEC figures are on another basis."
+        ),
+    )
+    gaap_eps_growth: Rate | None = Field(
+        default=None, description="Reported EPS, same months, next to adjusted EPS."
+    )
     pace: Literal["ahead", "on_pace", "behind"] | None = Field(
         default=None,
         description=(

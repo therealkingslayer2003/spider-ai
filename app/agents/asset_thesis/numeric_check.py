@@ -6,7 +6,8 @@ rounded to a whole percent) or a percentage printed in a supplied excerpt.
 Prose carries the sign in words: a computed -6.8% is written "fell 6.8%", so it
 matches by magnitude, but not when the sentence says it rose.
 A quarter's amount called a fiscal year's is caught too, because code knows which
-amounts are quarterly. Other period mix-ups are left to the evals.
+amounts are quarterly, and so is "increased to 60% from 62%". Other period
+mix-ups are left to the evals.
 """
 
 import re
@@ -83,4 +84,28 @@ def quarters_called_years(text: str, quarter_amounts: Iterable[float]) -> list[s
             value = float(match[1].replace(",", "")) * _SCALE[match[2]]
             if any(abs(value / amount - 1) < 0.002 for amount in known):
                 found.append(match[0])
+    return found
+
+
+_MOVE = re.compile(
+    r"\b(?P<up>increased|rose|grew|expanded|improved|climbed)\b|"
+    r"\b(?P<down>decreased|fell|declined|dropped|contracted|narrowed)\b",
+    re.IGNORECASE,
+)
+_TO_FROM = re.compile(
+    r"^[^.;%$]{0,30}\bto (?P<new>\d+(?:\.\d+)?)%[^.;%$]{0,40}\bfrom "
+    r"(?P<old>\d+(?:\.\d+)?)%"
+)
+
+
+def reversed_moves(text: str) -> list[str]:
+    """Two true percentages joined by a verb that says the opposite."""
+    found = []
+    for move in _MOVE.finditer(text):
+        pair = _TO_FROM.match(text[move.end() :])
+        if pair is None:
+            continue
+        rise = float(pair["new"]) - float(pair["old"])
+        if (move["up"] and rise < 0) or (move["down"] and rise > 0):
+            found.append(f"{move[0]}{pair[0]}")
     return found

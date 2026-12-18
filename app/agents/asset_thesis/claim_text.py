@@ -11,6 +11,13 @@ _LABEL_GROUP = re.compile(
     rf"\s*[\[(]\s*(?:see\s+)?{_LABEL}(?:\s*(?:,|;|-|–|and|&)\s*{_LABEL})*\s*[\])]"
 )
 _LABELS = re.compile(rf"\b{_LABEL}\b")
+# Without brackets: ", as noted in E3 and E17".
+_BARE_LABELS = re.compile(
+    rf",?\s*\b(?:(?:as\s+)?(?:noted|stated|shown|reported|described|disclosed|"
+    rf"mentioned|seen)\s+)?(?:in|per|see|from|by)\s+{_LABEL}"
+    rf"(?:\s*(?:,|and|&)\s*{_LABEL})*\b"
+)
+_HEDGE = re.compile(r"\b(could|might|may|potentially|possibly)\b")
 _ITEM_ID = re.compile(r"\b(revenue|eps)_(current|next)_year\b", re.IGNORECASE)
 _INTERNAL = (
     (re.compile(r"\bexposure map\b", re.IGNORECASE), "revenue breakdown"),
@@ -18,6 +25,11 @@ _INTERNAL = (
 )
 _NAMES = {"revenue": "revenue", "eps": "EPS"}
 _YEARS = {"current": "this year's", "next": "next year's"}
+
+
+def is_speculation(text: str) -> bool:
+    """A fact says what is; "could" and "may" belong in the reasoning."""
+    return _HEDGE.search(text) is not None
 
 
 def clean_text(text: str) -> tuple[str, list[str]]:
@@ -28,7 +40,7 @@ def clean_text(text: str) -> tuple[str, list[str]]:
         labels.extend(_LABELS.findall(match[0]))
         return ""
 
-    cleaned = _LABEL_GROUP.sub(collect, text)
+    cleaned = _BARE_LABELS.sub(collect, _LABEL_GROUP.sub(collect, text))
     cleaned = _ITEM_ID.sub(
         lambda m: f"{_YEARS[m[2].lower()]} {_NAMES[m[1].lower()]}", cleaned
     )

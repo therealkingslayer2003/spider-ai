@@ -49,7 +49,8 @@ _FIELDS = """\
   - period_end, and period_months (3, 6, 9 or 12).
   - note: why there is no amount, when there is none (amount null).
 - working_hypothesis: the main idea to test:
-  - observed_facts: one to three cited facts that show something is changing.
+  - observed_facts: one to three cited facts that show something is changing;
+    no "could" or "may".
   - statement: your reasoning: what those facts could mean for future revenue
     or EPS. Say "could". Cite the labels of the facts it builds on.
   - affected_items: from revenue_current_year, revenue_next_year (sales this
@@ -63,7 +64,7 @@ _FIELDS = """\
 class ThesisOverviewPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-overview-v5"
+    version = "thesis-overview-v6"
     questions = OVERVIEW_QUESTIONS
 
     def prompt(

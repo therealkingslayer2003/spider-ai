@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -34,6 +35,7 @@ from app.domain.schemas.asset_thesis import (
     ThesisFinancialInput,
     ThesisMarketExpectations,
 )
+from app.domain.schemas.market_expectations import AnalystEstimate
 from app.domain.schemas.thesis_data import (
     MarketQuote,
     PreparedFinancials,
@@ -571,6 +573,8 @@ def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_dat
     assert "First 6 months: +5.0% growth" in line
     assert "the remaining 6 months must show +15.0% growth" in line
 
+    assert "expect a speed-up" in line
+
     # Far outside the range: likelier another measure than another pace.
     sold = compare(75)
     assert sold.pace is None and sold.reported_growth == pytest.approx(0.25)
@@ -582,6 +586,53 @@ def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_dat
         "leaves out one-off items"
         in describe(adjusted, _figure("eps_current_year", eps_basis="adjusted"))[0]
     )
+
+
+def test_adjusted_eps_is_compared_through_the_analysts_own_figures(prepared_data):  # noqa: F811
+    def estimate(period: str, average: float, year_ago: float) -> AnalystEstimate:
+        return AnalystEstimate(
+            period=period,
+            metric="eps",
+            average=average,
+            low=average * 0.98,
+            high=average * 1.02,
+            analysts=9,
+            year_ago=year_ago,
+        )
+
+    financials = _year_to_date(63, 60)
+    nine_months = [
+        item.model_copy(update={"period_end": date(item.period_end.year, 9, 30)})
+        for item in financials.year_to_date
+    ]
+    expectations = SimpleNamespace(
+        estimates=[
+            estimate("current_year", 20.0, 17.0),
+            estimate("current_quarter", 5.0, 4.8),
+        ]
+    )
+    figure = _figure("eps_current_year", eps_basis="adjusted")
+
+    def compare(year_to_date):
+        prepared = prepared_data.model_copy(
+            update={
+                "financials": financials.model_copy(
+                    update={"year_to_date": year_to_date}
+                ),
+                "expectations": expectations,
+            }
+        )
+        return compare_items(prepared, [figure], [], guidance_tolerance=0.02)[
+            figure.item
+        ]
+
+    result = compare(nine_months)
+    assert result.method == "implied_by_estimates"
+    assert result.reported_growth == pytest.approx(15.0 / 12.2 - 1)
+    assert result.needed_growth == pytest.approx(5.0 / 4.8 - 1)
+    assert result.pace == "ahead"
+    # With two quarters open, the current one is not all that is left.
+    assert compare(financials.year_to_date).pace is None
 
 
 @pytest.mark.parametrize(

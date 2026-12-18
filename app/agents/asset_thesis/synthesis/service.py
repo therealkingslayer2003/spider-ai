@@ -30,6 +30,7 @@ from app.agents.asset_thesis.generation import GenerationPolicy, generate_sectio
 from app.agents.asset_thesis.numeric_check import (
     allowed_percentages,
     quarters_called_years,
+    reversed_moves,
     unsupported_percentages,
 )
 from app.agents.asset_thesis.overview.facts import quarter_amounts
@@ -278,6 +279,8 @@ class _ClaimCheck:
         mislabelled = quarters_called_years(claim.text, self.quarter_amounts)
         if mislabelled:
             return f"calls a quarter's {mislabelled[0]} a fiscal year's"
+        if moves := reversed_moves(claim.text):
+            return f"states a move the wrong way round ({moves[0]})"
         if _PLACEHOLDER.search(claim.text):
             return "contains a placeholder instead of a fact"
         word = next((w for w in _VALUATION_WORDS if w in text), None)

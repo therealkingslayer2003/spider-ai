@@ -21,6 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.agents.asset_thesis.claim_text import is_speculation
 from app.agents.asset_thesis.consensus.comparison import is_one_off
 from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
@@ -109,6 +110,8 @@ def finalize_stances(
             issue = problem(fact)
             if issue is None and not fact.evidence_ids:
                 issue = "cites no source"
+            if issue is None and is_speculation(fact.text):
+                issue = "is speculation, not a fact"
             if issue is None and figure.eps_basis == "adjusted":
                 if is_one_off(fact.text):
                     issue = "is a one-off item, which adjusted EPS leaves out"

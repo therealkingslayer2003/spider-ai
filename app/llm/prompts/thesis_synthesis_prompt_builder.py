@@ -23,8 +23,10 @@ _RULES = """\
    reader can tell it from a fact.
 3. Compare like with like. A quarter's growth says nothing by itself about a
    full-year figure. Use the "First N months" lines: they give the growth the
-   rest of the year needs. What analysts expect is not evidence that they are
-   right, and growth they expect is not growth that happened.
+   rest of the year needs. When that differs from the growth so far, the question
+   is whether the findings justify the slowdown or speed-up. What analysts
+   expect is not evidence that they are right, and growth they expect is not
+   growth that happened.
 4. Copy a percentage or dollar figure only as it is written in the inputs, with
    its period. Do not calculate new numbers.
 5. Never recommend buying, selling, or holding, never call the stock cheap,
@@ -35,7 +37,8 @@ _RULES = """\
 _STANCES = """\
 "stances" has one entry per consensus item listed, under its item ID. Judge each
 item on its own facts. Fill the fields of an entry in this order:
-- facts: one to three facts that bear on this item, each with its labels. At
+- facts: one to three facts that bear on this item, each with its labels. Say
+  what happened or was disclosed; "could" and "may" belong in reasoning. At
   least one needs an E or F label for any stance but unclear.
 - reasoning: two or three sentences of judgment: what the facts suggest for this
   item, and the strongest point against that.
@@ -44,7 +47,8 @@ item on its own facts. Fill the fields of an entry in this order:
   - reported_results: growth so far against the growth needed, when a "First N
     months" line gives a verdict.
   - development: an event, risk, or trend in the findings that analysts' figures
-    may not match. Say how it would move this item.
+    may not match. Say how it would move this item. Published events are known to
+    analysts too, so weigh the event against the growth this item already assumes.
   - none: nothing carries a stance.
 - stance: above or below when the facts point to a result clearly away from the
   consensus; in_line when they fit it; unclear when they point both ways or say
@@ -78,7 +82,7 @@ _CHECKLIST = """\
 
 
 class ThesisSynthesisPromptBuilder:
-    version = "thesis-synthesis-v5"
+    version = "thesis-synthesis-v6"
 
     def build(
         self,

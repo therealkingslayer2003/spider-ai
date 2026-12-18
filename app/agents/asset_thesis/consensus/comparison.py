@@ -7,9 +7,16 @@ how much the rest of the year must grow to reach it:
                     of last year) - 1
 
 The model judges whether that growth is likely; it never makes the comparison.
+Analysts already know the results so far, so "ahead" does not mean consensus is
+wrong; it means consensus assumes a slowdown, and the model judges whether that is
+likely.
 GAAP EPS is compared only with a GAAP consensus, adjusted only with adjusted.
 When the two growth rates are too far apart to measure the same thing (a business
 was sold, a one-off gain or loss), code gives the numbers but no verdict.
+
+When SEC figures are on another basis and only the last quarter is open, analysts'
+own figures give the months already reported on their basis: their full year minus
+their last quarter, for this year and last.
 """
 
 import re
@@ -64,6 +71,8 @@ def _compare(
     tolerance: float,
 ) -> StanceComparison:
     result = _pace(prepared, figure)
+    if result.pace is None:
+        result = _implied_pace(prepared, figure) or result
     item = matching_guidance(figure, guidance)
     if item is None or item.vs_consensus is None:
         return result
@@ -207,15 +216,78 @@ def _pace(prepared: PreparedThesisData, figure: ConsensusFigure) -> StanceCompar
     )
 
 
+def _implied_pace(
+    prepared: PreparedThesisData, figure: ConsensusFigure
+) -> StanceComparison | None:
+    financials, expectations = prepared.financials, prepared.expectations
+    if (
+        financials is None
+        or expectations is None
+        or not figure.item.endswith("current_year")
+    ):
+        return None
+    reported = {
+        metric: sorted(
+            (i for i in financials.year_to_date if i.metric == metric),
+            key=lambda i: i.period_end,
+            reverse=True,
+        )
+        for metric in ("revenue", "eps_diluted")
+    }
+    if not reported["revenue"] or _months(reported["revenue"][0]) != 9:
+        return None  # Only then is the current quarter all that is left.
+    metric = figure.item.split("_")[0]
+    estimates = {e.period: e for e in expectations.estimates if e.metric == metric}
+    year, quarter = estimates.get("current_year"), estimates.get("current_quarter")
+    if year is None or quarter is None or not year.year_ago or not quarter.year_ago:
+        return None
+    done, done_prior = year.average - quarter.average, year.year_ago - quarter.year_ago
+    if done_prior <= 0 or quarter.year_ago <= 0:
+        return None
+    growth = done / done_prior - 1
+    low, high = (value / quarter.year_ago - 1 for value in (quarter.low, quarter.high))
+    if abs(growth) > _MAX_GROWTH or low < -1:
+        return None
+    gaap = reported["eps_diluted"] if metric == "eps" else []
+    gaap_growth = None
+    if len(gaap) == 2 and gaap[0].value is not None and (gaap[1].value or 0) > 0:
+        gaap_growth = gaap[0].value / gaap[1].value - 1
+    return StanceComparison(
+        method="implied_by_estimates",
+        months_reported=9,
+        reported_growth=growth,
+        needed_growth=quarter.average / quarter.year_ago - 1,
+        needed_growth_low=low,
+        needed_growth_high=high,
+        pace="ahead" if growth > high else "behind" if growth < low else "on_pace",
+        gaap_eps_growth=gaap_growth,
+        evidence_ids=list(
+            dict.fromkeys(
+                [
+                    *(
+                        e
+                        for i in gaap
+                        if gaap_growth is not None
+                        for e in i.evidence_ids
+                    ),
+                    *figure.evidence_ids,
+                ]
+            )
+        ),
+    )
+
+
 def _months(item: ThesisFinancialInput) -> int:
     start: date = item.period_start or item.period_end
     return round(((item.period_end - start).days + 1) / 30.4)
 
 
 _PACE_WORDS = {
-    "ahead": "faster than even the highest estimate needs",
+    "ahead": "faster than even the highest estimate needs, so analysts, who know "
+    "these results, expect a slowdown",
     "on_pace": "within the range the estimates need",
-    "behind": "slower than even the lowest estimate needs",
+    "behind": "slower than even the lowest estimate needs, so analysts, who know "
+    "these results, expect a speed-up",
 }
 
 
@@ -263,6 +335,11 @@ def describe(
                 else f"No verdict: {comparison.pace_unavailable_reason}"
             )
         )
+        if comparison.gaap_eps_growth is not None:
+            lines.append(
+                "Reported (GAAP) EPS over the same months, one-off items included: "
+                f"{_change(comparison.gaap_eps_growth)}."
+            )
     elif figure is not None and figure.item.endswith("next_year"):
         lines.append(_NEXT_YEAR)
     elif comparison.pace_unavailable_reason:
@@ -299,5 +376,6 @@ def comparison_percentages(comparison: StanceComparison) -> list[float]:
         comparison.needed_growth_low,
         comparison.needed_growth_high,
         comparison.guidance_vs_consensus,
+        comparison.gaap_eps_growth,
     )
     return [rate * 100 for rate in rates if rate is not None]

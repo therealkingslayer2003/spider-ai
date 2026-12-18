@@ -57,9 +57,8 @@ def render_inputs(
             for fact in hypothesis.observed_facts
         ),
         f"Consensus items it affects: {', '.join(hypothesis.affected_items)}",
-        "Strongest alternative explanation: "
-        f"{hypothesis.strongest_alternative_explanation.text}"
-        f"{cite(hypothesis.strongest_alternative_explanation.evidence_ids)}",
+        "Strongest alternative explanation (an inference): "
+        f"{hypothesis.strongest_alternative_explanation.text}",
         "",
         "## Consensus items (take one stance on each)",
     ]
@@ -107,20 +106,22 @@ def render_inputs(
             lines.append(f"- {describe_metric(metric)}{cite(metric.evidence_ids)}")
     lines += ["", "## Catalysts (checked)"]
     lines += [
-        f"- {c.title} ({c.status}, {c.direction}; items: "
-        f"{', '.join(c.linked_items) or 'none'}; size: {c.exposure.materiality})\n"
-        f"  - Fact: {c.disclosed_event}{cite(c.evidence_ids)}\n"
-        f"  - Possible effect (inference): {c.potential_business_impact}"
+        # The fact leads, because the model copies a finding's first line.
+        f"- Fact: {c.disclosed_event}{cite(c.evidence_ids)}\n"
+        f"  - Possible effect (inference): {c.potential_business_impact}\n"
+        f"  - Our tags, never a fact: {c.status}, {c.direction}; "
+        f"{_links(c.linked_items, c.exposure.materiality)}"
         for c in catalysts
     ] or ["- (none)"]
     lines += ["", "## Risks (checked)"]
     for r in risks.risks:
-        lines.append(
-            f"- {r.observable_risk} (items: {', '.join(r.affected_items)}; "
-            f"size: {r.exposure.materiality}){cite(r.evidence_ids)}"
-        )
+        lines.append(f"- Disclosed risk: {r.observable_risk}{cite(r.evidence_ids)}")
         if r.potential_impact:
             lines.append(f"  - Possible effect (inference): {r.potential_impact}")
+        lines.append(
+            "  - Our tags, never a fact: "
+            f"{_links(r.affected_items, r.exposure.materiality)}"
+        )
         lines += [
             f"  - watch: {s.signal} ({s.where.form}"
             + (f" item {s.where.item}" if s.where.item else "")
@@ -130,3 +131,7 @@ def render_inputs(
     if not risks.risks:
         lines.append("- (none)")
     return SynthesisInputs(text="\n".join(lines), registry=registry)
+
+
+def _links(items: list[StanceItemId], size: str) -> str:
+    return f"affects {', '.join(items) or 'no item'}; size {size}"

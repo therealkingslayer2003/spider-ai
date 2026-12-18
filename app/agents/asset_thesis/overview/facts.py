@@ -160,10 +160,14 @@ class _Computed:
             tags = [self._tags(item) for item in items]
             if not all(tags) or not (items[1].value and items[3].value):
                 continue
-            change = items[0].value / items[1].value - items[2].value / items[3].value
-            self.values.add(round(change * 100, 1))
+            new, old = (
+                round(items[i].value / items[i + 1].value * 100, 1) for i in (0, 2)
+            )
+            # From the rounded margins, so the three printed numbers agree.
+            change = new - old
+            self.values.add(round(change, 1))
             self.lines.append(
-                f"- {label} change, {name} vs {prior}: {change * 100:+.1f} "
+                f"- {label} change, {name} vs {prior}: {change:+.1f} "
                 f"percentage points (from {', '.join(tags)})"
             )
 
