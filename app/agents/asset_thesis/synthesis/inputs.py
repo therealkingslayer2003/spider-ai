@@ -3,10 +3,13 @@
 from dataclasses import dataclass
 
 from app.agents.asset_thesis.baseline import money
+from app.agents.asset_thesis.consensus.comparison import describe
 from app.agents.asset_thesis.evidence import PromptEvidence
-from app.agents.asset_thesis.state import PositionMetrics, PreparedThesisData
+from app.agents.asset_thesis.state import PositionMetrics
+from app.agents.asset_thesis.synthesis.metric_text import describe_metric
 from app.domain.schemas.asset_thesis import (
-    PositionMetric,
+    StanceComparison,
+    StanceItemId,
     ThesisAssetOverview,
     ThesisCatalyst,
     ThesisEvidence,
@@ -15,7 +18,6 @@ from app.domain.schemas.asset_thesis import (
 )
 
 _MAX_LABELS_PER_LINE = 4
-_MAX_LIMITATIONS = 10
 
 
 @dataclass
@@ -24,30 +26,11 @@ class SynthesisInputs:
     registry: PromptEvidence
 
 
-def format_metric_value(metric: PositionMetric) -> str:
-    value = metric.value
-    if value is None:
-        return f"unavailable ({metric.unavailable_reason})"
-    if metric.unit == "ratio":
-        return f"{value * 100:.1f}%"
-    if metric.unit == "rate_difference":
-        return f"{value * 100:+.1f} percentage points"
-    if metric.unit == "multiple":
-        return f"{value:.2f}x"
-    if metric.unit == "count":
-        return f"{value:g}"
-    if metric.unit == "USD_per_share":
-        return f"${value:,.2f} per share"
-    if metric.unit == "shares":
-        return f"{value:,.0f} shares"
-    return money(value, "USD")
-
-
 def render_inputs(
     *,
-    prepared: PreparedThesisData,
     overview: ThesisAssetOverview,
     market: ThesisMarketExpectations,
+    comparisons: dict[StanceItemId, StanceComparison],
     metrics: PositionMetrics,
     catalysts: list[ThesisCatalyst],
     risks: ThesisRisksAndInvalidation,
@@ -67,8 +50,12 @@ def render_inputs(
         f"{overview.business_description.text}"
         f"{cite(overview.business_description.evidence_ids)}",
         "",
-        f"## Working hypothesis ({hypothesis.status})",
+        f"## Main idea to test ({hypothesis.status}; an inference)",
         f"{hypothesis.statement.text}{cite(hypothesis.statement.evidence_ids)}",
+        *(
+            f"- Fact: {fact.text}{cite(fact.evidence_ids)}"
+            for fact in hypothesis.observed_facts
+        ),
         f"Consensus items it affects: {', '.join(hypothesis.affected_items)}",
         "Strongest alternative explanation: "
         f"{hypothesis.strongest_alternative_explanation.text}"
@@ -88,6 +75,12 @@ def render_inputs(
             f"analysts, range {money(figure.low, figure.unit)} to "
             f"{money(figure.high, figure.unit)}{cite(figure.evidence_ids)}"
         )
+        comparison = comparisons.get(figure.item)
+        if comparison is not None:
+            lines += [
+                f"  - {line}{cite(comparison.evidence_ids)}"
+                for line in describe(comparison)
+            ]
     if not market.consensus:
         lines.append("- (none: return an empty stances list)")
     lines += ["", "## Management guidance"]
@@ -111,18 +104,13 @@ def render_inputs(
     for reading, items in metrics.readings().items():
         lines.append(f"### {reading}")
         for metric in items:
-            period = (
-                f" (period ending {metric.period_end})" if metric.period_end else ""
-            )
-            lines.append(
-                f"- {metric.metric}{period}: {format_metric_value(metric)}"
-                f"{cite(metric.evidence_ids)}"
-            )
+            lines.append(f"- {describe_metric(metric)}{cite(metric.evidence_ids)}")
     lines += ["", "## Catalysts (checked)"]
     lines += [
         f"- {c.title} ({c.status}, {c.direction}; items: "
-        f"{', '.join(c.linked_items) or 'none'}; size: "
-        f"{c.exposure.materiality}){cite(c.evidence_ids)}"
+        f"{', '.join(c.linked_items) or 'none'}; size: {c.exposure.materiality})\n"
+        f"  - Fact: {c.disclosed_event}{cite(c.evidence_ids)}\n"
+        f"  - Possible effect (inference): {c.potential_business_impact}"
         for c in catalysts
     ] or ["- (none)"]
     lines += ["", "## Risks (checked)"]
@@ -131,6 +119,8 @@ def render_inputs(
             f"- {r.observable_risk} (items: {', '.join(r.affected_items)}; "
             f"size: {r.exposure.materiality}){cite(r.evidence_ids)}"
         )
+        if r.potential_impact:
+            lines.append(f"  - Possible effect (inference): {r.potential_impact}")
         lines += [
             f"  - watch: {s.signal} ({s.where.form}"
             + (f" item {s.where.item}" if s.where.item else "")
@@ -139,17 +129,4 @@ def render_inputs(
         ]
     if not risks.risks:
         lines.append("- (none)")
-    lines += ["", "## Thesis gaps"]
-    lines += [f"- {gap.text}" for gap in risks.thesis_gaps] or ["- (none)"]
-    limitations = list(
-        dict.fromkeys(
-            [
-                *prepared.data_gaps,
-                *prepared.coverage.limitations,
-                *market.limitations,
-            ]
-        )
-    )[:_MAX_LIMITATIONS]
-    lines += ["", "## Data limitations"]
-    lines += [f"- {item}" for item in limitations] or ["- (none recorded)"]
     return SynthesisInputs(text="\n".join(lines), registry=registry)

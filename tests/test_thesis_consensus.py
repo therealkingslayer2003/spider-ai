@@ -408,6 +408,8 @@ async def test_guidance_keeps_printed_numbers_and_compares_with_consensus():
                 unit="USD_per_share",
             ),
             _guidance_item(statement="Invented.", evidence_ids=["E9"]),
+            _guidance_item(statement="Net revenue was $110 million, up 8%."),
+            _guidance_item(period="fiscal 2025", fiscal_year=2025),
         ]
     }
     # An unknown label (E9) earns one retry; the model repeats itself.
@@ -440,7 +442,9 @@ async def test_guidance_keeps_printed_numbers_and_compares_with_consensus():
     notes = outcome.notes
     assert any("cleared numbers of 'fiscal 2026'" in note for note in notes)
     assert any("citation retry" in note or "E9" in note for note in notes)
-    assert len(outcome.items) == 3  # the item citing only E9 is dropped
+    # Dropped: the item citing only E9, a past result, and a year already reported.
+    assert len(outcome.items) == 3
+    assert sum("already reported" in note for note in notes) == 2
 
 
 async def test_guidance_without_a_corpus_makes_no_call():

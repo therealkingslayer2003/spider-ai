@@ -179,6 +179,36 @@ def test_company_facts_use_concept_fallbacks_restatements_and_as_of_filter():
     assert financials.reports_us_gaap and financials.reports_usd
 
 
+def test_year_to_date_pairs_the_same_months_of_both_years():
+    payload = _company_facts()
+    concept = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    rows = payload["facts"]["us-gaap"][concept]["units"]["USD"]
+    financials = _normalize(payload=payload)
+    assert [(i.period_end, i.value) for i in financials.year_to_date] == [
+        (date(2026, 3, 31), 31.0),
+        (date(2025, 3, 31), 28.0),
+    ]
+    assert financials.restated_metrics == []
+    # Last year's 10-Q said 40 for the months the new 10-Q puts at 28.
+    rows.append(_row("2025-01-01", "2025-03-31", 40.0, K26, "2026-02-01", "10-Q"))
+    assert _normalize(payload=payload).restated_metrics == ["revenue"]
+    # Without last year's months there is nothing to compare with.
+    rows[:] = [row for row in rows if row["end"] != "2025-03-31"]
+    assert _normalize(payload=payload).year_to_date == []
+
+
+def test_quarters_older_than_the_latest_year_are_not_the_latest_quarter():
+    payload = _company_facts()
+    rows = payload["facts"]["us-gaap"][
+        "RevenueFromContractWithCustomerExcludingAssessedTax"
+    ]["units"]["USD"]
+    rows[:] = [row for row in rows if not row["end"].endswith(("03-31", "06-30"))]
+    rows.append(_row("2014-07-01", "2014-09-30", 9.0, K24, "2024-02-01", "10-Q"))
+    financials = _normalize(payload=payload)
+    assert financials.quarterly == [] and financials.year_to_date == []
+    assert any("No recent three-month revenue" in gap for gap in financials.gaps)
+
+
 def test_missing_company_facts_are_null_with_reasons_never_zero():
     financials = _normalize()
     tax = next(

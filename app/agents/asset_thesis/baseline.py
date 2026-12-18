@@ -33,10 +33,10 @@ def build_baseline_block(
 
     def pct(rate: float) -> str:
         value = round(rate * 100, 1)
-        percents.add(abs(value))  # claims state magnitudes: "fell 3.2%"
+        percents.add(value)
         return f"{value:+g}%"
 
-    lines = ["Exposure map (business lines; share of total revenue):"]
+    lines = ["Revenue breakdown (business lines; share of total revenue):"]
     for line in overview.exposure_map:
         if line.revenue_share is not None:
             value = round(line.revenue_share * 100, 1)
@@ -56,7 +56,7 @@ def build_baseline_block(
     hypothesis = overview.working_hypothesis
     lines += [
         "",
-        f"Working hypothesis ({hypothesis.status}): {hypothesis.statement.text}",
+        f"Main idea to test ({hypothesis.status}): {hypothesis.statement.text}",
         f"Consensus items it affects: {', '.join(hypothesis.affected_items)}",
         "Strongest alternative explanation: "
         f"{hypothesis.strongest_alternative_explanation.text}",

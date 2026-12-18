@@ -34,7 +34,6 @@ from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
     GuidanceItem,
     ThesisAssetOverview,
-    ThesisClaim,
     ThesisEvidence,
     ThesisRisk,
     ThesisRisksAndInvalidation,
@@ -216,6 +215,7 @@ class ThesisRisksGraph:
             bad = unsupported_in(
                 [
                     item.observable_risk,
+                    item.potential_impact,
                     item.open_question,
                     item.exposure.basis,
                     *item.exposure.undisclosed,
@@ -230,19 +230,8 @@ class ThesisRisksGraph:
                 )
                 continue
             kept_risks.append(item)
-        kept_gaps: list[ThesisClaim] = []
-        for claim in draft.thesis_gaps:
-            bad = unsupported_in([claim.text], allowed)
-            if bad:
-                notes.append(
-                    "dropped thesis gap with unsupported percentage "
-                    + ", ".join(f"{value:g}%" for value in bad)
-                )
-                continue
-            kept_gaps.append(claim)
-
         resolved, cited, resolve_notes = self._registry(state["context"]).resolve(
-            RisksDraft(risks=kept_risks, thesis_gaps=kept_gaps)
+            RisksDraft(risks=kept_risks)
         )
         notes.extend(resolve_notes)
         exposure_map = state["asset_overview"].exposure_map
@@ -272,6 +261,7 @@ class ThesisRisksGraph:
             risks.append(
                 ThesisRisk(
                     observable_risk=item.observable_risk,
+                    potential_impact=item.potential_impact,
                     open_question=item.open_question,
                     affected_items=list(dict.fromkeys(item.affected_items)),
                     exposure=exposure,
@@ -282,15 +272,13 @@ class ThesisRisksGraph:
                     evidence_ids=item.evidence_ids,
                 )
             )
-        result = ThesisRisksAndInvalidation(
-            risks=risks, thesis_gaps=resolved.thesis_gaps
-        )
+        # What is missing is written by code in the synthesis limitations.
+        result = ThesisRisksAndInvalidation(risks=risks, thesis_gaps=[])
         cited_ids = referenced_evidence_ids(result)
         logger.info(
-            "thesis.risks.done asset=%s risks=%d gaps=%d dropped=%d",
+            "thesis.risks.done asset=%s risks=%d dropped=%d",
             state["asset"],
             len(risks),
-            len(result.thesis_gaps),
             len(notes),
         )
         return {

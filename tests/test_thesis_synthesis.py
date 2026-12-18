@@ -8,17 +8,27 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.agents.asset_thesis.assembly import assemble_thesis
+from app.agents.asset_thesis.consensus.comparison import compare_items, describe
 from app.agents.asset_thesis.consensus.freshness import FreshnessPolicy
-from app.agents.asset_thesis.consensus.stances import StancePolicy
+from app.agents.asset_thesis.consensus.stances import (
+    StanceDraft,
+    StancePolicy,
+    finalize_stances,
+)
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.position import compute_position_metrics
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.asset_thesis.synthesis.inputs import render_inputs
+from app.agents.asset_thesis.synthesis.metric_text import describe_metric
 from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
+    ConsensusFigure,
+    ConsensusFreshness,
     MarketPriceEvidence,
+    PositionMetric,
+    StanceComparison,
     StockAssetThesis,
     ThesisFinancialInput,
     ThesisMarketExpectations,
@@ -233,7 +243,12 @@ def test_position_metrics_explain_missing_inputs(thesis_payload, prepared_data):
 
 def _synthesis_inputs(thesis, prepared, metrics):
     return render_inputs(
-        prepared=prepared,
+        comparisons=compare_items(
+            prepared,
+            thesis.market_expectations.consensus,
+            thesis.market_expectations.guidance,
+            guidance_tolerance=0.02,
+        ),
         overview=thesis.asset_overview,
         market=thesis.market_expectations,
         metrics=metrics,
@@ -250,6 +265,23 @@ def _service(model: _Model) -> ThesisSynthesisService:
         policy=POLICY,
         stance_policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
     )
+
+
+def _thesis_draft(claim: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    names = ("what_it_does", "what_the_price_reflects", "the_case", "what_to_watch")
+    return {name: claim for name in names} | changes
+
+
+def _stance(item: str, stance: str, label: str, **changes: Any) -> dict[str, Any]:
+    return {
+        "item": item,
+        "facts": [{"text": "Renewals slowed.", "evidence_ids": [label]}],
+        "reasoning": "Slower renewals could hold growth back.",
+        "basis": "development",
+        "stance": stance,
+        "strength": "moderate",
+        "would_change_if": None,
+    } | changes
 
 
 def _eps_figure() -> dict[str, Any]:
@@ -296,39 +328,39 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     model = _Model(
         {
             "stances": [
-                {
-                    "item": "revenue_next_year",
-                    "stance": "below",
-                    "reasoning": {
-                        "text": "Renewals are slowing while analysts expect 5.0% "
-                        "growth.",
-                        "evidence_ids": [filing, labels["estimates-example"]],
-                    },
-                    "would_change_if": {
+                _stance(
+                    "revenue_next_year",
+                    "below",
+                    filing,
+                    facts=[
+                        {
+                            "text": f"Renewals are slowing ({filing}).",
+                            "evidence_ids": [],
+                        },
+                        {
+                            "text": "Analysts expect 5.0% growth.",
+                            "evidence_ids": [labels["estimates-example"]],
+                        },
+                        {"text": "Churn was 77.7%.", "evidence_ids": [filing]},
+                    ],
+                    reasoning="That could hold back revenue_next_year.",
+                    would_change_if={
                         "signal": "Results show renewals recovering.",
                         "direction_if_seen": "above",
                         "form": "8-K",
                         "item": "2.02",
                     },
-                },
-                {
-                    "item": "eps_next_year",
-                    "stance": "above",
-                    "reasoning": {
-                        "text": "Costs are falling.",
-                        "evidence_ids": [filing],
-                    },
-                    "would_change_if": None,
-                },
+                ),
+                _stance("eps_next_year", "above", filing),
             ],
-            "investment_thesis": {
-                "text": "The stock looks undervalued.",
-                "evidence_ids": [filing],
-            },
-            "principal_limitations": [
-                {"text": "Margins could reach 55%.", "evidence_ids": []},
-                {"text": "Only two fiscal years are covered.", "evidence_ids": []},
-            ],
+            "investment_thesis": _thesis_draft(
+                {"text": "It sells software.", "evidence_ids": [filing]},
+                the_case={
+                    "text": "The stock looks undervalued.",
+                    "evidence_ids": [filing],
+                },
+                what_to_watch={"text": "Watch renewals.", "evidence_ids": []},
+            ),
             "business_health_summary": {
                 "text": "Revenue grew 20.0% in the latest fiscal year.",
                 "evidence_ids": [],
@@ -363,13 +395,9 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     prompt = model.prompts[0]
     assert "- revenue_next_year (FY2027): $110, +5.0% vs FY2026; 5 analysts" in prompt
     assert "## Consensus freshness (catching_up)" in prompt
-    assert "- revenue_growth_latest_fiscal_year (period ending 2025-12-31): 20.0%" in (
-        prompt
-    )
+    assert "- Revenue growth in FY2025 (year ended 2025-12-31): 20.0%" in prompt
+    assert "No like-for-like: No part of FY2027 is reported yet." in prompt
     assert "watch: Disclosure of material contract losses (8-K item 1.02)" in prompt
-    assert prompt.index("## Data limitations") < prompt.index(
-        "## Before you answer, check"
-    )
 
     overview = outcome.short_thesis_overview
     revenue, eps = overview.stances
@@ -378,6 +406,13 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
         "filing-2025-business",
         "estimates-example",
     ]
+    # Labels and item IDs leave the prose; the label still counts as a citation.
+    assert [fact.text for fact in revenue.facts] == [
+        "Renewals are slowing.",
+        "Analysts expect 5.0% growth.",
+    ]
+    assert revenue.reasoning.text == "That could hold back next year's revenue."
+    assert (revenue.basis, revenue.strength) == ("development", "moderate")
     assert revenue.would_change_if.where.form == "8-K"
     assert revenue.resolves_on == "revenue in the FY2027 10-K"
     # A consensus still catching up adds a note but does not change the stance.
@@ -386,19 +421,20 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     assert "only 2 analysts cover it" in eps.check.notes[0]
     assert eps.resolves_on == "EPS in the FY2027 10-K"
 
-    # The valuation word replaces the thesis with the working hypothesis.
-    assert (
-        overview.investment_thesis == thesis.asset_overview.working_hypothesis.statement
+    # The sentence with a valuation word and the one without a source are dropped.
+    assert overview.investment_thesis.text == "It sells software. It sells software."
+    assert overview.investment_thesis.evidence_ids == ["filing-2025-business"]
+    assert len(overview.investment_thesis_points) == 2
+    assert overview.principal_limitations[0].text == (
+        "Fewer than 3 analysts cover the consensus for FY2027 EPS, so the thesis "
+        "takes no stance there."
     )
-    assert [c.text for c in overview.principal_limitations] == [
-        "Only two fiscal years are covered."
-    ]
     position = outcome.current_position
     assert position.business_health.summary.text.startswith("Revenue grew 20.0%")
     assert position.expectations.summary.text == "Analysts expect 5.0% growth."
     assert position.recent_changes.summary.text.startswith("The computed figures")
     assert position.business_health.metrics == metrics.business_health
-    assert len(outcome.notes) == 4
+    assert len(outcome.notes) == 5
     assert any("valuation word 'undervalued'" in note for note in outcome.notes)
     assert any("eps_next_year: above downgraded" in note for note in outcome.notes)
 
@@ -438,18 +474,9 @@ async def test_synthesis_fills_missing_stances_and_checks_guidance(
     model = _Model(
         {
             "stances": [
-                {
-                    "item": "revenue_next_year",
-                    "stance": "below",
-                    "reasoning": {
-                        "text": "Renewals are slowing.",
-                        "evidence_ids": [labels["filing-2025-business"]],
-                    },
-                    "would_change_if": None,
-                }
+                _stance("revenue_next_year", "below", labels["filing-2025-business"])
             ],
-            "investment_thesis": claim,
-            "principal_limitations": [],
+            "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
             "recent_changes_summary": claim,
@@ -475,6 +502,125 @@ async def test_synthesis_fills_missing_stances_and_checks_guidance(
     # The model skipped the EPS item: code adds it as unclear, not as a guess.
     assert eps_stance.item == "eps_next_year" and eps_stance.stance == "unclear"
     assert eps_stance.check.status == "kept"
+
+
+def _figure(item: str = "revenue_current_year", **changes: Any) -> ConsensusFigure:
+    values = {
+        "item": item,
+        "fiscal_year": 2026,
+        "unit": "USD" if item.startswith("revenue") else "USD_per_share",
+        "average": 132,
+        "low": 130,
+        "high": 134,
+        "analysts": 9,
+        "growth": 0.1,
+        "evidence_ids": ["estimates-example"],
+    }
+    return ConsensusFigure.model_validate(values | changes)
+
+
+def _year_to_date(current: float, prior: float) -> PreparedFinancials:
+    def months(end: str, value: float) -> ThesisFinancialInput:
+        item = _fact("revenue", end, value)
+        return item.model_copy(
+            update={"period_start": date(item.period_end.year, 1, 1)}
+        )
+
+    return _financials().model_copy(
+        update={
+            "year_to_date": [
+                months("2026-06-30", current),
+                months("2025-06-30", prior),
+            ]
+        }
+    )
+
+
+def test_comparison_turns_year_to_date_into_the_growth_still_needed(prepared_data):  # noqa: F811
+    def compare(current: float, figure: ConsensusFigure | None = None):
+        prepared = prepared_data.model_copy(
+            update={"financials": _year_to_date(current, 60)}
+        )
+        figure = figure or _figure()
+        return compare_items(prepared, [figure], [], guidance_tolerance=0.02)[
+            figure.item
+        ]
+
+    # 120 last year, 60 of it in the first half; 63 so far, so 69 is left.
+    behind = compare(63)
+    assert behind.months_reported == 6
+    assert behind.reported_growth == pytest.approx(0.05)
+    assert behind.needed_growth == pytest.approx(69 / 60 - 1)
+    assert behind.pace == "behind"
+    assert compare(66).pace == "on_pace"
+    assert compare(69).pace == "ahead"
+    [line] = describe(behind)
+    assert "First 6 months: +5.0% growth" in line
+    assert "the remaining 6 months must show +15.0% growth" in line
+
+    # Far outside the range: likelier another measure than another pace.
+    sold = compare(75)
+    assert sold.pace is None and sold.reported_growth == pytest.approx(0.25)
+    assert "No verdict" in describe(sold)[0]
+    adjusted = compare(63, _figure("eps_current_year", eps_basis="adjusted"))
+    assert adjusted.needed_growth is None
+    assert "adjusted EPS" in adjusted.pace_unavailable_reason
+
+
+@pytest.mark.parametrize(
+    ("stance", "basis", "comparison", "reason"),
+    [
+        ("above", "reported_results", {"pace": "ahead"}, None),
+        ("in_line", "reported_results", {"pace": "ahead"}, None),
+        ("above", "reported_results", {"pace": "behind"}, "does not show 'above'"),
+        ("above", "reported_results", {"pace": "on_pace"}, "does not show 'above'"),
+        ("below", "reported_results", {}, "cannot be compared like for like"),
+        ("above", "guidance", {}, "no company guidance"),
+        ("above", "guidance", {"guidance_reading": "in_line"}, "reads in line"),
+        ("above", "guidance", {"guidance_reading": "above"}, None),
+        ("above", "development", {"pace": "on_pace"}, None),
+        ("above", "none", {}, "names no basis"),
+    ],
+)
+def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, reason):
+    draft = StanceDraft.model_validate(
+        _stance("revenue_current_year", stance, "filing", basis=basis)
+    )
+    [result], _ = finalize_stances(
+        [draft],
+        [_figure()],
+        {"revenue_current_year": StanceComparison(**comparison)},
+        ConsensusFreshness(label="priced_in", explanation="Priced in."),
+        policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
+        sourced_ids={"filing"},
+        next_earnings=None,
+        problem=lambda claim: None,
+    )
+    if reason is None:
+        assert (result.stance, result.check.notes) == (stance, [])
+    else:
+        assert result.stance == "unclear" and reason in result.check.notes[0]
+
+
+def test_metrics_are_worded_by_code():
+    def metric(name: str, value: float, **extra: Any) -> PositionMetric:
+        return PositionMetric(
+            metric=name, value=value, unit="ratio", evidence_ids=["x"], **extra
+        )
+
+    assert "cut their estimates" in describe_metric(
+        metric("eps_revision_balance_30_days", -0.48)
+    )
+    assert describe_metric(metric("position_in_52_week_range", 0.104)) == (
+        "The share price is 10% of the way up from its 52-week low to its 52-week high."
+    )
+    assert "quarter ended 2026-09-30" in describe_metric(
+        metric(
+            "quarter_revenue_growth_year_over_year",
+            0.14,
+            period_end=date(2026, 9, 30),
+        )
+    )
 
 
 def test_assembly_keeps_only_cited_sources_and_rejects_unknown_ids(
@@ -531,8 +677,7 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     model = _Model(
         {
             "stances": [],
-            "investment_thesis": claim,
-            "principal_limitations": [],
+            "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
             "recent_changes_summary": claim,
@@ -569,7 +714,9 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     assert final.current_position.business_health.metrics[0].unavailable_reason
     assert "filing-unused" not in {s.evidence_id for s in final.sources_and_evidence}
     assert result.corpus_id == "corpus-1"
-    assert result.dropped_claims == ["risks: dropped one"]
+    assert result.dropped_claims[0] == "risks: dropped one"
+    # No point of the investment thesis had a source: the overview's idea stands in.
+    assert sum("cites no source" in note for note in result.dropped_claims) == 4
 
 
 @pytest.fixture

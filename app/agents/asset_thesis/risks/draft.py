@@ -4,11 +4,12 @@ from pydantic import BaseModel, Field
 
 from app.agents.asset_thesis.analysis import ExposureDraft
 from app.agents.asset_thesis.consensus.stances import SignalDraft
-from app.domain.schemas.asset_thesis import StanceItemId, Text, ThesisClaim
+from app.domain.schemas.asset_thesis import StanceItemId, Text
 
 
 class RiskDraft(BaseModel):
     observable_risk: Text
+    potential_impact: Text
     open_question: Text
     affected_items: list[StanceItemId]
     exposure: ExposureDraft
@@ -20,7 +21,6 @@ class RisksDraft(BaseModel):
     """The final answer; used for the regeneration after an evidence request."""
 
     risks: list[RiskDraft] = Field(max_length=6)
-    thesis_gaps: list[ThesisClaim] = Field(max_length=4)
 
 
 class RisksWithRequestDraft(RisksDraft):

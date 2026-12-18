@@ -1,11 +1,14 @@
 """Code checks that turn T5 stance drafts into ``ExpectationStance`` items.
 
-One stance per consensus figure. A stance other than ``unclear`` (``in_line``
-included: agreeing with consensus is a claim too) is downgraded to ``unclear``
-when:
+The model chooses the stance and argues for it; code never picks one. Code only
+checks that the argument stands on valid facts. One stance per consensus figure;
+any stance other than ``unclear`` (``in_line`` included: agreeing with consensus
+is a claim too) is downgraded to ``unclear`` when:
 - fewer analysts than the policy minimum cover the figure;
-- it cites no filing excerpt or company fact;
+- no stated fact survives the checks and cites a filing or company fact;
 - its reasoning fails the numeric check;
+- its stated basis cannot carry it: guidance or reported results that were never
+  compared like for like with this figure, or that code reads differently;
 - the company's own guidance points the other way by more than the tolerance.
 A consensus that may not yet reflect recent events adds a note, not a change.
 """
@@ -21,9 +24,9 @@ from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
     ConsensusFreshness,
     ExpectationStance,
-    GuidanceItem,
     InvalidationSignal,
     StanceCheck,
+    StanceComparison,
     StanceItemId,
     Text,
     ThesisClaim,
@@ -49,9 +52,14 @@ class SignalDraft(BaseModel):
 
 
 class StanceDraft(BaseModel):
+    """Facts come before the stance, so the model gathers evidence first."""
+
     item: StanceItemId
+    facts: list[ThesisClaim] = Field(max_length=3)
+    reasoning: Text
+    basis: Literal["guidance", "reported_results", "development", "none"]
     stance: Literal["above", "in_line", "below", "unclear"]
-    reasoning: ThesisClaim
+    strength: Literal["weak", "moderate", "strong"]
     would_change_if: SignalDraft | None
 
 
@@ -66,12 +74,14 @@ class StancePolicy:
 
 
 _METRIC = {"revenue": "revenue", "eps": "EPS"}
+_REMOVED = "The generated reasoning was removed by a code check."
+_NOT_GIVEN = "No stance was given for this figure."
 
 
 def finalize_stances(
     drafts: list[StanceDraft],
     figures: list[ConsensusFigure],
-    guidance: list[GuidanceItem],
+    comparisons: dict[StanceItemId, StanceComparison],
     freshness: ConsensusFreshness,
     *,
     policy: StancePolicy,
@@ -86,37 +96,42 @@ def finalize_stances(
     stances: list[ExpectationStance] = []
     notes: list[str] = []
     for figure in figures:
-        draft = by_item.get(figure.item)
-        metric = figure.item.split("_")[0]
-        if draft is None:
-            draft = StanceDraft(
-                item=figure.item,
-                stance="unclear",
-                reasoning=ThesisClaim(
-                    text="No stance was given for this figure.", evidence_ids=[]
-                ),
-                would_change_if=None,
-            )
+        draft = by_item.get(figure.item) or StanceDraft(
+            item=figure.item,
+            facts=[],
+            reasoning=_NOT_GIVEN,
+            basis="none",
+            stance="unclear",
+            strength="weak",
+            would_change_if=None,
+        )
+        comparison = comparisons.get(figure.item, StanceComparison())
+        facts: list[ThesisClaim] = []
+        for fact in draft.facts:
+            issue = problem(fact)
+            if issue is None and not fact.evidence_ids:
+                issue = "cites no source"
+            if issue is None:
+                facts.append(fact)
+            else:
+                notes.append(f"stance {figure.item}: dropped a fact; it {issue}")
         reasons: list[str] = []
-        reasoning = draft.reasoning
+        cited = list(dict.fromkeys(e for fact in facts for e in fact.evidence_ids))
+        # The reasoning is an inference from the facts, so it inherits their sources.
+        reasoning = ThesisClaim(text=draft.reasoning, evidence_ids=cited)
         issue = problem(reasoning)
         if issue:
             reasons.append(f"the reasoning {issue}")
-            reasoning = ThesisClaim(
-                text="The generated reasoning was removed by a code check.",
-                evidence_ids=[],
-            )
+            reasoning = ThesisClaim(text=_REMOVED, evidence_ids=[])
         if draft.stance != "unclear":
             if figure.analysts < policy.min_analysts:
                 reasons.append(
                     f"only {figure.analysts} analysts cover it (minimum "
                     f"{policy.min_analysts})"
                 )
-            if not set(reasoning.evidence_ids) & sourced_ids:
-                reasons.append("it cites no filing or company fact")
-            conflict = _guidance_conflict(draft.stance, figure, guidance, policy)
-            if conflict:
-                reasons.append(conflict)
+            if not set(cited) & sourced_ids:
+                reasons.append("no stated fact cites a filing or company fact")
+            reasons += _invalid_basis(draft, comparison)
         stance = "unclear" if reasons else draft.stance
         check_notes = list(reasons)
         if freshness.label == "catching_up":
@@ -129,12 +144,17 @@ def finalize_stances(
                 f"stance {figure.item}: {draft.stance} downgraded to unclear; "
                 + "; ".join(reasons)
             )
+        metric = figure.item.split("_")[0]
         stances.append(
             ExpectationStance(
                 item=figure.item,
                 consensus=figure,
                 stance=stance,
+                basis=draft.basis,
+                strength=None if stance == "unclear" else draft.strength,
+                facts=facts,
                 reasoning=reasoning,
+                comparison=comparison,
                 would_change_if=(
                     draft.would_change_if.finalize(next_earnings)
                     if draft.would_change_if
@@ -149,28 +169,34 @@ def finalize_stances(
     return stances, notes
 
 
-def _guidance_conflict(
-    stance: str,
-    figure: ConsensusFigure,
-    guidance: list[GuidanceItem],
-    policy: StancePolicy,
-) -> str | None:
-    metric = figure.item.split("_")[0]
-    for item in guidance:
-        if (
-            item.metric != metric
-            or item.fiscal_year != figure.fiscal_year
-            or item.vs_consensus is None
-        ):
-            continue
-        if stance == "above" and item.vs_consensus < -policy.guidance_tolerance:
-            return (
-                f"the company's own guidance is {item.vs_consensus:+.1%} vs "
-                "consensus, which contradicts 'above'"
-            )
-        if stance == "below" and item.vs_consensus > policy.guidance_tolerance:
-            return (
-                f"the company's own guidance is {item.vs_consensus:+.1%} vs "
-                "consensus, which contradicts 'below'"
-            )
-    return None
+def _invalid_basis(draft: StanceDraft, comparison: StanceComparison) -> list[str]:
+    """Why the comparison the stance rests on does not support it, if it doesn't."""
+    stance = draft.stance
+    guidance = comparison.guidance_reading
+    if stance in ("above", "below") and guidance in ("above", "below"):
+        if guidance != stance:
+            return [
+                "the company's own guidance is "
+                f"{comparison.guidance_vs_consensus:+.1%} vs consensus, which "
+                f"contradicts '{stance}'"
+            ]
+    if draft.basis == "none":
+        return ["it names no basis for the stance"]
+    if draft.basis == "guidance":
+        if guidance is None:
+            return ["no company guidance could be compared with this figure"]
+        if guidance != stance:
+            return [f"guidance reads {guidance.replace('_', ' ')}, not '{stance}'"]
+    if draft.basis == "reported_results":
+        if comparison.pace is None:
+            return [
+                "reported results cannot be compared like for like with this figure"
+            ]
+        # in_line stays open: the model may argue that a fast start will slow.
+        shows = {"ahead": "above", "behind": "below", "on_pace": "in_line"}
+        if stance != "in_line" and shows[comparison.pace] != stance:
+            return [
+                f"reported growth so far is {comparison.pace.replace('_', ' ')}, "
+                f"which does not show '{stance}'"
+            ]
+    return []

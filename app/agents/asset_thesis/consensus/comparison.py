@@ -1,0 +1,274 @@
+"""Like-for-like comparisons for each consensus item, all in code.
+
+A quarter cannot be compared with a full-year consensus. The useful question is
+how much the rest of the year must grow to reach it:
+
+    needed growth = (consensus - reported so far) / (last year - the same months
+                    of last year) - 1
+
+The model judges whether that growth is likely; it never makes the comparison.
+GAAP EPS is compared only with a GAAP consensus, adjusted only with adjusted.
+When the two growth rates are too far apart to measure the same thing (a business
+was sold, a one-off gain or loss), code gives the numbers but no verdict.
+"""
+
+from datetime import date
+
+from app.agents.asset_thesis.state import PreparedThesisData
+from app.domain.schemas.asset_thesis import (
+    ConsensusFigure,
+    EpsBasis,
+    GuidanceItem,
+    StanceComparison,
+    StanceItemId,
+    ThesisFinancialInput,
+)
+
+_EPS_BASIS_TOLERANCE = 0.02
+# Beyond this distance from the analysts' range, a change of basis is likelier
+# than a change of pace.
+_MAX_GAP = {"revenue": 0.15, "eps_diluted": 0.40}
+_MAX_GROWTH = 3.0
+
+
+def consensus_eps_basis(
+    prepared: PreparedThesisData, provider_year_ago: float | None
+) -> EpsBasis | None:
+    """GAAP when the provider's prior-year EPS equals the reported one."""
+    financials = prepared.financials
+    reported = financials.latest_annual_eps if financials else None
+    if reported is None or not reported.value or not provider_year_ago:
+        return None
+    gap = abs(provider_year_ago / reported.value - 1)
+    return "gaap" if gap <= _EPS_BASIS_TOLERANCE else "adjusted"
+
+
+def compare_items(
+    prepared: PreparedThesisData,
+    figures: list[ConsensusFigure],
+    guidance: list[GuidanceItem],
+    *,
+    guidance_tolerance: float,
+) -> dict[StanceItemId, StanceComparison]:
+    return {
+        figure.item: _compare(prepared, figure, guidance, guidance_tolerance)
+        for figure in figures
+    }
+
+
+def _compare(
+    prepared: PreparedThesisData,
+    figure: ConsensusFigure,
+    guidance: list[GuidanceItem],
+    tolerance: float,
+) -> StanceComparison:
+    result = _pace(prepared, figure)
+    item = matching_guidance(figure, guidance)
+    if item is None or item.vs_consensus is None:
+        return result
+    return result.model_copy(
+        update={
+            "guidance_vs_consensus": item.vs_consensus,
+            "guidance_reading": _guidance_reading(item, tolerance),
+            "evidence_ids": list(
+                dict.fromkeys([*result.evidence_ids, *item.evidence_ids])
+            ),
+        }
+    )
+
+
+def matching_guidance(
+    figure: ConsensusFigure, guidance: list[GuidanceItem]
+) -> GuidanceItem | None:
+    """Company guidance already compared with this figure."""
+    metric = figure.item.split("_")[0]
+    return next(
+        (
+            g
+            for g in guidance
+            if g.metric == metric
+            and g.fiscal_year == figure.fiscal_year
+            and g.vs_consensus is not None
+        ),
+        None,
+    )
+
+
+def _guidance_reading(item: GuidanceItem, tolerance: float):
+    gap = item.vs_consensus or 0.0
+    if gap > tolerance:
+        return "above"
+    if gap < -tolerance:
+        # "At least $22" below consensus does not say the result will be below.
+        return "below" if item.high is not None else None
+    return "in_line"
+
+
+def _pace(prepared: PreparedThesisData, figure: ConsensusFigure) -> StanceComparison:
+    def missing(reason: str) -> StanceComparison:
+        return StanceComparison(pace_unavailable_reason=reason)
+
+    financials = prepared.financials
+    if financials is None or not financials.fiscal_year_ends:
+        return missing("SEC Company Facts are unavailable.")
+    latest_end = financials.fiscal_year_ends[0]
+    if figure.item.endswith("next_year"):
+        return missing(f"No part of FY{figure.fiscal_year} is reported yet.")
+    metric = "revenue" if figure.item.startswith("revenue") else "eps_diluted"
+    if metric == "eps_diluted" and figure.eps_basis != "gaap":
+        return missing(
+            "Analysts forecast adjusted EPS, which reported (GAAP) EPS does not match."
+            if figure.eps_basis == "adjusted"
+            else "It is not known whether analysts forecast reported or adjusted EPS."
+        )
+    periods = sorted(
+        (i for i in financials.year_to_date if i.metric == metric),
+        key=lambda i: i.period_end,
+        reverse=True,
+    )
+    if len(periods) != 2:
+        newest = max((i.period_end for i in financials.quarterly), default=None)
+        if newest is None or newest > latest_end:
+            return missing("No matching year-to-date figures were found in SEC data.")
+        return missing(f"No quarter of FY{figure.fiscal_year} is reported yet.")
+    current, prior = periods
+    full_year = (
+        next(
+            (
+                i
+                for i in financials.annual
+                if i.metric == "revenue" and i.period_end == latest_end
+            ),
+            None,
+        )
+        if metric == "revenue"
+        else financials.latest_annual_eps
+    )
+    values = (current.value, prior.value, full_year.value if full_year else None)
+    if any(value is None for value in values):
+        return missing("A reported figure for the comparison is unavailable.")
+    done, done_prior, year_prior = values
+    rest_prior = year_prior - done_prior
+    if done_prior <= 0 or rest_prior <= 0:
+        return missing("Last year's figure is zero or negative, so growth has no base.")
+
+    def needed(total: float) -> float:
+        return (total - done) / rest_prior - 1
+
+    reported = done / done_prior - 1
+    if metric in financials.restated_metrics:
+        return StanceComparison(
+            months_reported=_months(current),
+            reported_growth=reported,
+            pace_unavailable_reason=(
+                "The company restated last year's months, for example after selling "
+                "a business, so last year's total and growth against it are on a "
+                "different basis."
+            ),
+            evidence_ids=[*current.evidence_ids, *prior.evidence_ids],
+        )
+    low, high = needed(figure.low), needed(figure.high)
+    if abs(reported) > _MAX_GROWTH or low < -1:
+        return missing(
+            "Last year's figure is too small, or a one-off item too large, for growth "
+            "rates to be meaningful."
+        )
+    gap = max(reported - high, low - reported, 0.0)
+    same_basis = gap <= _MAX_GAP[metric]
+    return StanceComparison(
+        months_reported=_months(current),
+        reported_growth=reported,
+        needed_growth=needed(figure.average),
+        needed_growth_low=low,
+        needed_growth_high=high,
+        pace=None
+        if not same_basis
+        else "ahead"
+        if reported > high
+        else "behind"
+        if reported < low
+        else "on_pace",
+        pace_unavailable_reason=None
+        if same_basis
+        else "The growth so far and the growth still needed are far apart; analysts "
+        "may be forecasting a different measure, for example after a business was "
+        "sold or without a one-off item.",
+        evidence_ids=list(
+            dict.fromkeys(
+                [
+                    *current.evidence_ids,
+                    *prior.evidence_ids,
+                    *(full_year.evidence_ids if full_year else []),
+                    *figure.evidence_ids,
+                ]
+            )
+        ),
+    )
+
+
+def _months(item: ThesisFinancialInput) -> int:
+    start: date = item.period_start or item.period_end
+    return round(((item.period_end - start).days + 1) / 30.4)
+
+
+_PACE_WORDS = {
+    "ahead": "faster than even the highest estimate needs",
+    "on_pace": "within the range the estimates need",
+    "behind": "slower than even the lowest estimate needs",
+}
+
+
+def describe(comparison: StanceComparison) -> list[str]:
+    """Plain sentences for the prompt; the numbers are already computed."""
+    lines = []
+    if comparison.needed_growth is not None:
+        left = 12 - (comparison.months_reported or 0)
+        lines.append(
+            f"First {comparison.months_reported} months: "
+            f"{_change(comparison.reported_growth)} against the same months last year. "
+            f"To meet the consensus, the remaining {left} months must show "
+            f"{_change(comparison.needed_growth)} (analysts' range: "
+            f"{comparison.needed_growth_low:+.1%} to "
+            f"{comparison.needed_growth_high:+.1%}). "
+            + (
+                f"Growth so far is {_PACE_WORDS[comparison.pace]}."
+                if comparison.pace
+                else f"No verdict: {comparison.pace_unavailable_reason}"
+            )
+        )
+    elif comparison.pace_unavailable_reason:
+        so_far = (
+            f"First {comparison.months_reported} months: "
+            f"{_change(comparison.reported_growth)} against the same months last "
+            "year. "
+            if comparison.reported_growth is not None
+            else ""
+        )
+        lines.append(f"{so_far}No like-for-like: {comparison.pace_unavailable_reason}")
+    if comparison.guidance_vs_consensus is not None:
+        reading = {
+            "above": "above consensus",
+            "below": "below consensus",
+            "in_line": "in line with consensus",
+            None: "a minimum, so it does not show a result below consensus",
+        }[comparison.guidance_reading]
+        lines.append(
+            f"Company guidance is {comparison.guidance_vs_consensus:+.1%} against "
+            f"the consensus average: {reading}."
+        )
+    return lines
+
+
+def _change(rate: float | None) -> str:
+    return f"{rate or 0:+.1%} growth"
+
+
+def comparison_percentages(comparison: StanceComparison) -> list[float]:
+    rates = (
+        comparison.reported_growth,
+        comparison.needed_growth,
+        comparison.needed_growth_low,
+        comparison.needed_growth_high,
+        comparison.guidance_vs_consensus,
+    )
+    return [rate * 100 for rate in rates if rate is not None]

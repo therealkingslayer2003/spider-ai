@@ -11,10 +11,12 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.agents.asset_thesis.claim_text import clean_text
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
     FilingEvidence,
     MarketPriceEvidence,
+    Text,
     ThesisEvidence,
     referenced_evidence_ids,
 )
@@ -135,12 +137,21 @@ class PromptEvidence:
     def _rewrite(self, value: Any, notes: list[str]) -> Any:
         if isinstance(value, BaseModel):
             update: dict[str, Any] = {}
-            for name in type(value).model_fields:
+            in_text: list[str] = []
+            for name, info in type(value).model_fields.items():
                 current = getattr(value, name)
-                if name == "evidence_ids" and isinstance(current, list):
-                    update[name] = self._map_labels(current, notes)
+                if name == "evidence_ids":
+                    continue
+                if isinstance(current, str) and _is_prose(info.annotation):
+                    update[name], labels = clean_text(current)
+                    in_text += labels
                 else:
                     update[name] = self._rewrite(current, notes)
+            cited = getattr(value, "evidence_ids", None)
+            if isinstance(cited, list):
+                # A label written only inside the text is still a citation.
+                known = [label for label in in_text if label in self._records]
+                update["evidence_ids"] = self._map_labels([*cited, *known], notes)
             return value.model_copy(update=update)
         if isinstance(value, list):
             return [self._rewrite(item, notes) for item in value]
@@ -156,3 +167,8 @@ class PromptEvidence:
             if record.evidence_id not in mapped:
                 mapped.append(record.evidence_id)
         return mapped
+
+
+def _is_prose(annotation: object) -> bool:
+    """Free text, not an enum value such as a consensus item ID."""
+    return annotation is str or annotation == str | None or annotation == Text | None

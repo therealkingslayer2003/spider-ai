@@ -5,6 +5,7 @@ from the revenue path, which places analysts' "current year" on the issuer's
 SEC fiscal calendar; without a reported year there is no calendar, so no item.
 """
 
+from app.agents.asset_thesis.consensus.comparison import consensus_eps_basis
 from app.agents.asset_thesis.state import PreparedThesisData
 from app.domain.schemas.asset_thesis import (
     ConsensusFigure,
@@ -62,6 +63,8 @@ def consensus_figures(prepared: PreparedThesisData) -> list[ConsensusFigure]:
         for e in expectations.estimates
         if e.metric == "eps" and e.period in _PERIODS
     }
+    current = eps.get("current_year")
+    basis = consensus_eps_basis(prepared, current.year_ago if current else None)
     for period, offset in _PERIODS.items():
         estimate = eps.get(period)
         if estimate is None:
@@ -75,7 +78,8 @@ def consensus_figures(prepared: PreparedThesisData) -> list[ConsensusFigure]:
                 low=estimate.low,
                 high=estimate.high,
                 analysts=estimate.analysts,
-                growth=_eps_growth(estimate, eps.get("current_year"), period),
+                growth=_eps_growth(estimate, current, period),
+                eps_basis=basis,
                 evidence_ids=ids,
             )
         )

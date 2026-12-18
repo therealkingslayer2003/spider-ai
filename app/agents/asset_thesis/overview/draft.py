@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, FiniteFloat
 
-from app.domain.schemas.asset_thesis import Text, ThesisClaim, WorkingHypothesis
+from app.domain.schemas.asset_thesis import StanceItemId, Text, ThesisClaim
 
 
 class BusinessLineDraft(BaseModel):
@@ -29,9 +29,19 @@ class BusinessLineDraft(BaseModel):
     evidence_ids: list[Text]
 
 
+class HypothesisDraft(BaseModel):
+    """Facts come first, so the inference is drawn from them."""
+
+    observed_facts: list[ThesisClaim] = Field(max_length=3)
+    statement: ThesisClaim
+    affected_items: list[StanceItemId] = Field(min_length=1)
+    strongest_alternative_explanation: ThesisClaim
+    status: Literal["supported", "untested"]
+
+
 class AssetOverviewDraft(BaseModel):
     business_description: ThesisClaim
     main_economic_drivers: list[ThesisClaim] = Field(max_length=5)
     historical_financial_context: list[ThesisClaim] = Field(max_length=5)
     business_lines: list[BusinessLineDraft] = Field(max_length=12)
-    working_hypothesis: WorkingHypothesis
+    working_hypothesis: HypothesisDraft

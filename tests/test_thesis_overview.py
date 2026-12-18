@@ -203,6 +203,10 @@ def _draft(*, extra_label: str | None = None) -> dict[str, Any]:
             }
         ],
         "working_hypothesis": {
+            "observed_facts": [
+                {"text": "Cross-border volume rose.", "evidence_ids": ["E3"]},
+                {"text": "Uncited.", "evidence_ids": []},
+            ],
             "statement": {
                 "text": "Cross-border volume lifts growth.",
                 "evidence_ids": ["E3"],
@@ -299,6 +303,9 @@ async def test_overview_graph_cites_stable_ids_and_computes_exposure():
     line = overview.exposure_map[0]
     assert line.revenue_share == pytest.approx(0.75)
     assert overview.working_hypothesis.affected_items == ["revenue_next_year"]
+    assert [f.text for f in overview.working_hypothesis.observed_facts] == [
+        "Cross-border volume rose."
+    ]
 
     evidence_ids = {record.evidence_id for record in output["evidence"]}
     cited = {
@@ -317,6 +324,7 @@ async def test_overview_without_a_corpus_uses_facts_only():
         draft["business_description"],
         draft["main_economic_drivers"][0],
         draft["working_hypothesis"]["statement"],
+        draft["working_hypothesis"]["observed_facts"][0],
     ]:
         claim["evidence_ids"] = []
     draft["business_lines"] = []
@@ -330,7 +338,7 @@ async def test_overview_without_a_corpus_uses_facts_only():
         }
     )
     assert retrieval.questions == []
-    assert "SEC filing excerpts:\n(none)" in model.prompts[0]
+    assert "SEC filing excerpts\n(none)" in model.prompts[0]
     assert output["result"].exposure_map == []
     assert all(record.kind == "company_fact" for record in output["evidence"])
     assert _Counter.version
@@ -415,6 +423,20 @@ def test_numeric_guard_flags_only_unsupported_percentages():
     assert unsupported_percentages("Revenue grew about 16%.", allowed) == []
     assert unsupported_percentages("Q3 revenue rose 14%.", allowed) == []
     assert unsupported_percentages("Net income rose 18.5%.", allowed) == [18.5]
+
+
+def test_numeric_guard_keeps_declines_and_rejects_a_reversed_sign():
+    from app.agents.asset_thesis.numeric_check import (
+        allowed_percentages,
+        unsupported_percentages,
+    )
+
+    allowed = allowed_percentages({-6.8, 1030.4}, ["Footwear | 120 | 129 | (7 | )%"])
+    assert unsupported_percentages("Revenue fell 6.8% in FY2025.", allowed) == []
+    assert unsupported_percentages("Revenue growth was -6.8%.", allowed) == []
+    assert unsupported_percentages("Revenue rose 6.8% in FY2025.", allowed) == [6.8]
+    assert unsupported_percentages("Footwear declined 7%.", allowed) == []
+    assert unsupported_percentages("Net income grew 1030.4%.", allowed) == []
 
 
 async def test_overview_drops_list_claims_with_invented_percentages():

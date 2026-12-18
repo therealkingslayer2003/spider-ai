@@ -174,7 +174,7 @@ def test_baseline_block_renders_exposure_consensus_and_guidance():
     )
     assert "- Payment network: 75% of revenue (period ending 2025-12-31)" in block.text
     assert "- Services: share unavailable (Not separately disclosed.)" in block.text
-    assert "Working hypothesis (untested): Cross-border volume" in block.text
+    assert "Main idea to test (untested): Cross-border volume" in block.text
     assert "Consensus items it affects: revenue_next_year, eps_next_year" in block.text
     assert (
         "- revenue_current_year (FY2026): $25.00 billion, +12% vs FY2025; 20 "
@@ -187,8 +187,7 @@ def test_baseline_block_renders_exposure_consensus_and_guidance():
     assert "median $12.00, bear $10.00, bull $14.00; reference price $10.00" in (
         block.text
     )
-    # Magnitudes: a claim says "fell 3.2%", never "-3.2%".
-    assert {75.0, 12.0, 3.2, 0.9} <= block.computed_percentages
+    assert {75.0, 12.0, -3.2, 0.9} <= block.computed_percentages
 
 
 def test_baseline_block_says_when_there_is_no_consensus():
@@ -301,6 +300,7 @@ async def test_catalysts_graph_checks_drafts_and_adds_the_earnings_date():
 def _risk(**changes: Any) -> dict[str, Any]:
     values = {
         "observable_risk": "Regulators may cap interchange fees.",
+        "potential_impact": "A cap could reduce revenue per transaction.",
         "open_question": "Timing and scope of any cap are unknown.",
         "affected_items": ["eps_next_year"],
         "exposure": _exposure(materiality="undetermined", evidence_ids=[]),
@@ -329,9 +329,6 @@ def _risks(request: str | None = None, **risk: Any) -> dict[str, Any]:
             _risk(**risk),
             _risk(observable_risk="Generic", invalidation_signals=[]),
         ],
-        "thesis_gaps": [
-            {"text": "Segment margins are not disclosed.", "evidence_ids": []}
-        ],
     }
     payload["evidence_request"] = request
     return payload
@@ -359,10 +356,10 @@ async def test_risks_graph_runs_one_evidence_request_round():
     questions = list(ThesisRisksPromptBuilder.questions)
     assert retrieval.questions == [*questions, "Which customers exceed 10% of revenue?"]
     assert len(model.prompts) == 2
-    assert "evidence_request: if one missing excerpt" in model.prompts[0]
+    assert "evidence_request: normally null" in model.prompts[0]
     follow_up = model.prompts[1]
     assert "You asked for more evidence" in follow_up
-    assert "evidence_request: if" not in follow_up
+    assert "evidence_request: normally" not in follow_up
     assert "Excerpt for question 6." in follow_up
 
     result = output["result"]
@@ -371,7 +368,8 @@ async def test_risks_graph_runs_one_evidence_request_round():
         "Two customers account for most revenue."
     ]
     assert result.risks[0].evidence_ids == [filing_evidence_id("chunk-6")]
-    assert result.thesis_gaps[0].evidence_ids == []
+    assert result.risks[0].potential_impact.startswith("A cap could")
+    assert result.thesis_gaps == []
     notes = output["dropped_claims"]
     assert any("added 1 excerpts; regenerated once" in note for note in notes)
     assert any("'Generic': no invalidation signals" in note for note in notes)

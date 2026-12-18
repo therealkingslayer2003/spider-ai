@@ -32,13 +32,14 @@ and that could push results above or below the analyst consensus.
 _FIELDS = """\
 Fields per catalyst:
 - title: a short name for the event.
-- disclosed_event: what the filing says happened or was announced.
+- disclosed_event: the fact: what the filing says happened or was announced,
+  with the amount and date when it gives them. No effects here.
 - event_date: the date the event happens or happened, if disclosed; else null.
 - status: realized (already happened), guided (management expects it), or
   conditional (depends on approvals, negotiations, or other conditions).
 - direction: positive, negative, mixed, or unclear for the business.
-- potential_business_impact: the effect on revenue, margins, cash flow, or
-  capital; say "could" when it is uncertain.
+- potential_business_impact: your reasoning: how the event could change
+  revenue, margins, cash flow, or capital, and what that depends on.
 - linked_items: the consensus item IDs the event could move; an empty list
   when it moves none.
 - horizon: when the effect would show, for example "next two quarters".
@@ -48,8 +49,9 @@ _EXAMPLE = """\
 {"catalysts": [{"title": "Plant consolidation", "disclosed_event": "The company
 announced it will close one plant and move its production to another site.",
 "event_date": null, "status": "guided", "direction": "mixed",
-"potential_business_impact": "Could lower manufacturing costs after one-time
-closure charges.", "exposure": {"affected_business_line": "Industrial products",
+"potential_business_impact": "Running one site instead of two could lower
+manufacturing costs, if the second site can absorb the volume.", "exposure":
+{"affected_business_line": "Industrial products",
 "materiality": "undetermined", "basis": "The filing names closure charges but
 gives no amount.", "undisclosed": ["total closure cost", "expected savings"],
 "evidence_ids": ["E4"]}, "linked_items": ["eps_next_year"], "horizon":
@@ -60,14 +62,15 @@ _CHECKLIST = """\
 2. Every catalyst is recent or still pending; older history is left out.
 3. Items are linked only when the event could move that figure; financing
    events link only EPS items, and only through interest or share count.
-4. affected_business_line is copied exactly from the exposure map, or null.
-5. Every percentage is copied from the inputs, not calculated."""
+4. affected_business_line is copied exactly from the revenue breakdown, or null.
+5. disclosed_event states no effect; potential_business_impact says "could".
+6. Every percentage is copied from the inputs, not calculated."""
 
 
 class ThesisCatalystsPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-catalysts-v3"
+    version = "thesis-catalysts-v4"
     questions = CATALYST_QUESTIONS
 
     def prompt(

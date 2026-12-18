@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, FiniteFloat, StringConstra
 
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
+    FinancialMetric,
     MarketCalendarEvidence,
     MarketExpectationsEvidence,
     MarketPriceEvidence,
@@ -79,6 +80,23 @@ class PreparedFinancials(BaseModel):
     )
     quarterly: list[ThesisFinancialInput] = Field(
         description="Latest three-month quarter and the same quarter a year earlier."
+    )
+    year_to_date: list[ThesisFinancialInput] = Field(
+        default_factory=list,
+        description=(
+            "Current fiscal year to date and the same months a year earlier; "
+            "empty when no quarter of the current fiscal year is reported."
+        ),
+    )
+    restated_metrics: list[FinancialMetric] = Field(
+        default_factory=list,
+        description=(
+            "Year-to-date metrics whose prior-year months were restated, so last "
+            "year's full-year figure is on another basis."
+        ),
+    )
+    latest_annual_eps: ThesisFinancialInput | None = Field(
+        default=None, description="Diluted GAAP EPS of the latest complete year."
     )
     evidence: list[CompanyFactEvidence]
     reports_us_gaap: bool

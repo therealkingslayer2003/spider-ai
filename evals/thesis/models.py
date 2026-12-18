@@ -72,6 +72,12 @@ class Claim(BaseModel):
     claim_id: str = Field(description="ticker:field path")
     ticker: str
     section: str
+    kind: Literal["fact", "inference"] = Field(
+        default="fact",
+        description=(
+            "A fact must be in its sources; an inference must follow from them."
+        ),
+    )
     text: str
     evidence_ids: list[str]
     evidence: dict[str, str] = Field(description="Evidence ID -> rendered source.")

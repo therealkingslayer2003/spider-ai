@@ -1,11 +1,12 @@
 """T5: one structured call writes the stances, the thesis overview, and the
-position summaries.
+position summaries. Code writes the limitations.
 
 Code owns the consensus and the figures; the model judges the evidence against
 them and explains. After the call, code checks each claim:
 - a percentage the inputs do not contain, or a valuation word, replaces a
   required claim with a code-written sentence and drops an optional one;
 - each stance passes the stance checks (``consensus.stances``);
+- a sentence of the investment thesis without a source is dropped;
 - every replacement and downgrade is recorded in ``dropped_claims``.
 """
 
@@ -15,6 +16,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.agents.asset_thesis.consensus.comparison import (
+    compare_items,
+    comparison_percentages,
+)
 from app.agents.asset_thesis.consensus.stances import (
     StanceDraft,
     StancePolicy,
@@ -27,6 +32,7 @@ from app.agents.asset_thesis.numeric_check import (
 )
 from app.agents.asset_thesis.state import PositionMetrics, PreparedThesisData
 from app.agents.asset_thesis.synthesis.inputs import render_inputs
+from app.agents.asset_thesis.synthesis.limitations import build_limitations
 from app.domain.schemas.asset_thesis import (
     PositionReading,
     ShortThesisOverview,
@@ -54,10 +60,18 @@ _VALUATION_WORDS = (
 )
 
 
+class InvestmentThesisDraft(BaseModel):
+    """One sentence per field, each with its own sources."""
+
+    what_it_does: ThesisClaim
+    what_the_price_reflects: ThesisClaim
+    the_case: ThesisClaim
+    what_to_watch: ThesisClaim
+
+
 class SynthesisDraft(BaseModel):
     stances: list[StanceDraft] = Field(max_length=4)
-    investment_thesis: ThesisClaim
-    principal_limitations: list[ThesisClaim] = Field(max_length=4)
+    investment_thesis: InvestmentThesisDraft
     business_health_summary: ThesisClaim
     expectations_summary: ThesisClaim
     recent_changes_summary: ThesisClaim
@@ -98,8 +112,14 @@ class ThesisSynthesisService:
         risks: ThesisRisksAndInvalidation,
         evidence: list[ThesisEvidence],
     ) -> SynthesisOutcome:
+        comparisons = compare_items(
+            prepared,
+            market.consensus,
+            market.guidance,
+            guidance_tolerance=self._stance_policy.guidance_tolerance,
+        )
         inputs = render_inputs(
-            prepared=prepared,
+            comparisons=comparisons,
             overview=overview,
             market=market,
             metrics=metrics,
@@ -124,14 +144,24 @@ class ThesisSynthesisService:
         draft, _, label_notes = inputs.registry.resolve(generation.draft)
         notes = [*generation.notes, *(f"{_STAGE}: {n}" for n in label_notes)]
         check = _ClaimCheck(
-            allowed=allowed_percentages(metrics.ratio_percentages(), [inputs.text]),
+            allowed=allowed_percentages(
+                [
+                    *metrics.ratio_percentages(),
+                    *(
+                        rate
+                        for comparison in comparisons.values()
+                        for rate in comparison_percentages(comparison)
+                    ),
+                ],
+                [inputs.text],
+            ),
             notes=notes,
         )
         market_data = prepared.market_data
         stances, stance_notes = finalize_stances(
             draft.stances,
             market.consensus,
-            market.guidance,
+            comparisons,
             market.freshness,
             policy=self._stance_policy,
             sourced_ids={
@@ -154,18 +184,32 @@ class ThesisSynthesisService:
             ),
             evidence_ids=[],
         )
+        points = [
+            claim
+            for name in type(draft.investment_thesis).model_fields
+            if check.keep(
+                f"investment_thesis.{name}",
+                claim := getattr(draft.investment_thesis, name),
+                sourced=True,
+            )
+        ] or [overview.working_hypothesis.statement]
         overview_out = ShortThesisOverview(
-            investment_thesis=check.claim(
-                "investment_thesis",
-                draft.investment_thesis,
-                overview.working_hypothesis.statement,
+            investment_thesis=ThesisClaim(
+                text=" ".join(point.text for point in points),
+                evidence_ids=list(
+                    dict.fromkeys(e for point in points for e in point.evidence_ids)
+                ),
             ),
+            investment_thesis_points=points,
             stances=stances,
-            principal_limitations=[
-                claim
-                for claim in draft.principal_limitations
-                if check.keep("principal_limitations", claim)
-            ],
+            principal_limitations=build_limitations(
+                prepared,
+                market,
+                comparisons,
+                catalysts,
+                risks,
+                min_analysts=self._stance_policy.min_analysts,
+            ),
         )
         readings = metrics.readings()
         summaries = {
@@ -218,8 +262,10 @@ class _ClaimCheck:
         self.notes.append(f"{_STAGE}: replaced {field}; it {problem}")
         return fallback
 
-    def keep(self, field: str, claim: ThesisClaim) -> bool:
+    def keep(self, field: str, claim: ThesisClaim, *, sourced: bool = False) -> bool:
         problem = self.problem(claim)
+        if problem is None and sourced and not claim.evidence_ids:
+            problem = "cites no source"
         if problem is not None:
             self.notes.append(f"{_STAGE}: dropped a {field} item; it {problem}")
         return problem is None

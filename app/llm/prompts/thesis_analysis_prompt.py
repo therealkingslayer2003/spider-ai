@@ -1,4 +1,4 @@
-"""Shared frame for the T3 catalyst and T4 risk prompts (v3: consensus items).
+"""Shared frame for the T3 catalyst and T4 risk prompts (v4: facts apart from effects).
 
 Written for a small local model (qwen3:14b class):
 
@@ -30,7 +30,7 @@ costs or the share count. A one-time charge already recorded links no item
 unless the filing says the costs continue."""
 EXPOSURE_RULES = """\
 exposure (how large the item is for this company):
-1. affected_business_line: copy one name exactly from the exposure map, or
+1. affected_business_line: copy one name exactly from the revenue breakdown, or
    null when none fits.
 2. materiality: material, immaterial, or undetermined. Judge it against the
    consensus figures, not only today's revenue: a product with no revenue yet
@@ -38,7 +38,7 @@ exposure (how large the item is for this company):
 3. When the excerpts do not show the size, choose undetermined. Missing
    disclosure does not mean small.
 4. basis: one sentence on the size. Compare the disclosed amount with a figure
-   from the facts or the exposure map, or name the charges, impairments, or
+   from the facts or the revenue breakdown, or name the charges, impairments, or
    commitments involved.
 5. undisclosed: up to four amounts or terms the filings do not give.
 6. evidence_ids: the labels that show the size."""
@@ -47,7 +47,7 @@ _TERMS = """\
 - Filing excerpts are labeled E1, E2, ... and SEC Company Facts F1, F2, ...
   Each excerpt header shows the form, the publication date, and the period.
 - The baseline comes from earlier steps of this research: the business lines,
-  the working hypothesis, the analyst consensus, and management guidance. Use
+  the main idea to test, the analyst consensus, and management guidance. Use
   it to judge what matters. It is not evidence."""
 
 _RULES = """\
@@ -57,8 +57,14 @@ _RULES = """\
 3. Never cite the baseline.
 4. Copy a percentage only from the baseline, the 'Computed by code' lines, or
    an excerpt. Do not calculate new numbers.
-5. Describe effects on the business: revenue, costs, cash, capital. Do not
-   predict the share price or how the market will react."""
+5. Keep facts and effects apart. A fact field says only what the filing says.
+   An effect field is your own reasoning about revenue, costs, cash, or
+   capital: explain how the fact leads to the effect, and say "could" or "may".
+6. Do not predict the share price or how the market will react.
+7. Name the period of every figure as the source does. A three-month figure is
+   a quarter, never a fiscal year.
+8. In sentences, write "revenue this fiscal year", not an item ID, and keep
+   labels such as E1 in evidence_ids only."""
 
 
 @dataclass(frozen=True)

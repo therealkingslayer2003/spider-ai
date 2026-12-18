@@ -1,16 +1,18 @@
 """Turn a saved thesis into judgeable claims, each with its rendered sources.
 
-A claim is one generated sentence or field plus the evidence it cites. Code-built
-text (fallback sentences, the scheduled earnings catalyst) is not a model claim
-and is skipped. Sources are rendered as the generator saw them: the full filing
-chunk, the Company Facts value, or the code-computed figures that cite a market
-or expectations record.
+A claim is one generated sentence or field plus the evidence it cites, marked as
+a fact (its sources must state it) or an inference (it must follow from them).
+Code-built text (fallback sentences, limitations, the scheduled earnings
+catalyst) is not a model claim and is skipped. Sources are rendered as the
+generator saw them: the full filing chunk, the Company Facts value, or the
+code-computed figures that cite a market or expectations record.
 """
 
 from collections.abc import Iterator
 
 from pydantic import BaseModel
 
+from app.agents.asset_thesis.consensus.comparison import describe
 from app.agents.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
@@ -30,6 +32,16 @@ CODE_WRITTEN = (
 )
 
 
+# Fields the model fills with its own reasoning.
+_INFERENCE_FIELDS = (
+    "working_hypothesis.statement",
+    "strongest_alternative_explanation",
+    ".potential_business_impact",
+    ".potential_impact",
+    ".reasoning",
+)
+
+
 def extract_claims(run: RunArtifact) -> list[Claim]:
     thesis = run.thesis
     if thesis is None:
@@ -45,6 +57,7 @@ def extract_claims(run: RunArtifact) -> list[Claim]:
                 claim_id=f"{run.ticker}:{path}",
                 ticker=run.ticker,
                 section=section,
+                kind="inference" if path.endswith(_INFERENCE_FIELDS) else "fact",
                 text=text,
                 evidence_ids=evidence_ids,
                 evidence=evidence | context,
@@ -80,6 +93,10 @@ def _claim_fields(
         "asset_overview.working_hypothesis.strongest_alternative_explanation",
         hypothesis.strongest_alternative_explanation,
     )
+    for i, item in enumerate(hypothesis.observed_facts):
+        yield claim(
+            "overview", f"asset_overview.working_hypothesis.observed_facts[{i}]", item
+        )
     for i, guidance in enumerate(thesis.market_expectations.guidance):
         yield (
             "guidance",
@@ -94,8 +111,14 @@ def _claim_fields(
         yield (
             "catalysts",
             f"current_catalysts[{i}]",
-            f"{catalyst.title}: {catalyst.disclosed_event} "
-            f"{catalyst.potential_business_impact}",
+            f"{catalyst.title}: {catalyst.disclosed_event}",
+            list(catalyst.evidence_ids),
+            {},
+        )
+        yield (
+            "catalysts",
+            f"current_catalysts[{i}].potential_business_impact",
+            catalyst.potential_business_impact,
             list(catalyst.evidence_ids),
             {},
         )
@@ -108,6 +131,14 @@ def _claim_fields(
             list(risk.evidence_ids),
             {},
         )
+        if risk.potential_impact:
+            yield (
+                "risks",
+                f"thesis_risks_and_invalidation.risks[{i}].potential_impact",
+                risk.potential_impact,
+                list(risk.evidence_ids),
+                {},
+            )
     for i, gap in enumerate(risks.thesis_gaps):
         yield claim("risks", f"thesis_risks_and_invalidation.thesis_gaps[{i}]", gap)
     summary = thesis.short_thesis_overview
@@ -123,21 +154,35 @@ def _claim_fields(
                 + (f", growth={figure.growth:g}" if figure.growth is not None else "")
             )
         }
+        if stance.comparison is not None:
+            context[f"comparison:{figure.item}"] = "Computed by code: " + (
+                " ".join(describe(stance.comparison)) or "(no comparison)"
+            )
+        for j, fact in enumerate(stance.facts):
+            yield claim(
+                "stances", f"short_thesis_overview.stances[{i}].facts[{j}]", fact
+            )
         yield claim(
             "stances",
             f"short_thesis_overview.stances[{i}].reasoning",
             stance.reasoning,
             context,
         )
-    yield claim(
-        "synthesis",
-        "short_thesis_overview.investment_thesis",
-        summary.investment_thesis,
-    )
-    for i, item in enumerate(summary.principal_limitations):
+    points = summary.investment_thesis_points
+    for i, point in enumerate(points):
         yield claim(
-            "synthesis", f"short_thesis_overview.principal_limitations[{i}]", item
+            "synthesis", f"short_thesis_overview.investment_thesis_points[{i}]", point
         )
+    if not points:  # Runs saved before the thesis was split into points.
+        yield claim(
+            "synthesis",
+            "short_thesis_overview.investment_thesis",
+            summary.investment_thesis,
+        )
+        for i, item in enumerate(summary.principal_limitations):
+            yield claim(
+                "synthesis", f"short_thesis_overview.principal_limitations[{i}]", item
+            )
     for name in ("business_health", "expectations", "recent_changes", "price_context"):
         reading = getattr(thesis.current_position, name)
         yield claim("position", f"current_position.{name}.summary", reading.summary)

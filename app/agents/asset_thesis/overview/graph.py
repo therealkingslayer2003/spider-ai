@@ -12,7 +12,7 @@ from app.agents.asset_thesis.numeric_check import (
     allowed_percentages,
     unsupported_percentages,
 )
-from app.agents.asset_thesis.overview.draft import AssetOverviewDraft
+from app.agents.asset_thesis.overview.draft import AssetOverviewDraft, HypothesisDraft
 from app.agents.asset_thesis.overview.exposure import build_exposure_map
 from app.agents.asset_thesis.overview.facts import build_facts_block
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
@@ -24,6 +24,7 @@ from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
     ThesisAssetOverview,
     ThesisEvidence,
+    WorkingHypothesis,
 )
 from app.domain.schemas.thesis_rag import (
     FilingPackedContext,
@@ -157,7 +158,7 @@ class ThesisAssetOverviewGraph:
             main_economic_drivers=draft.main_economic_drivers,
             historical_financial_context=draft.historical_financial_context,
             exposure_map=exposure_map,
-            working_hypothesis=draft.working_hypothesis,
+            working_hypothesis=_hypothesis(draft.working_hypothesis, notes),
         )
         cited_ids = {record.evidence_id for record in cited}
         totals = [
@@ -189,6 +190,24 @@ class ThesisAssetOverviewGraph:
         if labels != expected:
             raise ServiceError("Overview fact labels differ from the prompt labels.")
         return registry
+
+
+def _hypothesis(draft: HypothesisDraft, notes: list[str]) -> WorkingHypothesis:
+    """Keep sourced facts; without one the idea is untested, whatever it says."""
+    facts = [fact for fact in draft.observed_facts if fact.evidence_ids]
+    if len(facts) < len(draft.observed_facts):
+        notes.append("dropped a hypothesis fact that cites no source")
+    status = draft.status
+    if status == "supported" and not facts:
+        notes.append("hypothesis has no sourced fact; marked untested")
+        status = "untested"
+    return WorkingHypothesis(
+        observed_facts=facts,
+        statement=draft.statement,
+        affected_items=list(dict.fromkeys(draft.affected_items)),
+        strongest_alternative_explanation=draft.strongest_alternative_explanation,
+        status=status,
+    )
 
 
 def _check_numbers(
@@ -231,6 +250,15 @@ def _check_numbers(
                     for c in draft.historical_financial_context
                     if keep(c, "historical context")
                 ],
+                "working_hypothesis": draft.working_hypothesis.model_copy(
+                    update={
+                        "observed_facts": [
+                            c
+                            for c in draft.working_hypothesis.observed_facts
+                            if keep(c, "hypothesis fact")
+                        ]
+                    }
+                ),
             }
         ),
         notes,

@@ -10,6 +10,9 @@ Policy (versioned by ``NORMALIZER_VERSION``):
 - revenue and operating income are also kept for up to ``HISTORY_YEARS``
   complete fiscal years (newest first); the valuation sets its low/high
   operating cases from them;
+- year-to-date facts run from the fiscal year start to the latest quarter end,
+  paired with the same months a year earlier; a metric is marked restated when
+  last year's months were later reported at a clearly different value;
 - total debt is ``LongTermDebt`` (or its noncurrent + current parts) plus
   short-term borrowings and commercial paper reported at the same date.
 Missing facts become null values with a reason; absence is never zero.
@@ -18,7 +21,7 @@ Missing facts become null values with a reason; absence is never zero.
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from app.domain.schemas.asset_thesis import (
@@ -29,13 +32,17 @@ from app.domain.schemas.asset_thesis import (
 from app.domain.schemas.thesis_data import PreparedFinancials
 from app.market_data.sec_edgar_provider import archive_base
 
-NORMALIZER_VERSION = "sec-company-facts-v4"
+NORMALIZER_VERSION = "sec-company-facts-v7"
 HISTORY_YEARS = 8
 _HISTORY_METRICS: tuple[FinancialMetric, ...] = ("revenue", "operating_income")
 
 _ANNUAL_DAYS = range(350, 381)
 _QUARTER_DAYS = range(80, 101)
 _PERIOD_TOLERANCE = timedelta(days=7)
+# The third quarter ends about 92 days before the fiscal year does.
+_MAX_QUARTER_AGE = timedelta(days=100)
+# Below this, a later filing's value is a small correction, not a new basis.
+_RESTATED = 0.02
 _EASTERN = ZoneInfo("America/New_York")
 
 _DURATION_CONCEPTS: dict[FinancialMetric, tuple[str, ...]] = {
@@ -72,6 +79,13 @@ _QUARTERLY_METRICS: tuple[FinancialMetric, ...] = (
     "operating_income",
     "net_income",
 )
+_YEAR_TO_DATE_METRICS: tuple[FinancialMetric, ...] = (
+    "revenue",
+    "net_income",
+    "eps_diluted",
+)
+_EPS_UNIT = "USD/shares"
+_EPS_CONCEPTS = ("EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted")
 _INSTANT_CONCEPTS: dict[FinancialMetric, tuple[str, ...]] = {
     "current_assets": ("AssetsCurrent",),
     "current_liabilities": ("LiabilitiesCurrent",),
@@ -79,6 +93,10 @@ _INSTANT_CONCEPTS: dict[FinancialMetric, tuple[str, ...]] = {
         "CashAndCashEquivalentsAtCarryingValue",
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
     ),
+}
+_OUTPUT_UNITS: dict[FinancialMetric, Literal["shares", "USD_per_share"]] = {
+    "shares_outstanding": "shares",
+    "eps_diluted": "USD_per_share",
 }
 _DEBT_TOTAL = "LongTermDebt"
 _DEBT_PARTS = ("LongTermDebtNoncurrent", "LongTermDebtCurrent")
@@ -158,7 +176,18 @@ def normalize_company_facts(
         for metric in _HISTORY_METRICS
     ]
 
-    quarterly = builder.quarterly(gaps)
+    quarterly = builder.quarterly(gaps, fiscal_year_ends)
+
+    year_to_date = builder.year_to_date(fiscal_year_ends, quarterly)
+    annual_eps = (
+        builder.span(
+            "eps_diluted",
+            fiscal_year_ends[0] - timedelta(days=364),
+            fiscal_year_ends[0],
+        )
+        if fiscal_year_ends
+        else None
+    )
 
     latest_balance = builder.latest_instant("AssetsCurrent")
     balance_dates = list(fiscal_year_ends)
@@ -190,6 +219,9 @@ def normalize_company_facts(
         history=history,
         balance_sheet=balance_sheet,
         quarterly=quarterly,
+        year_to_date=year_to_date,
+        restated_metrics=builder.restated(year_to_date),
+        latest_annual_eps=annual_eps,
         evidence=builder.evidence(),
         reports_us_gaap="us-gaap" in facts,
         reports_usd=bool(annual_revenue),
@@ -273,7 +305,9 @@ class _Builder:
                 return self._input(metric, [_latest_filed(candidates)])
         return _missing(metric, end, "No matching us-gaap duration fact.")
 
-    def quarterly(self, gaps: list[str]) -> list[ThesisFinancialInput]:
+    def quarterly(
+        self, gaps: list[str], year_ends: list[date]
+    ) -> list[ThesisFinancialInput]:
         quarters = [
             fact
             for concept in _DURATION_CONCEPTS["revenue"]
@@ -284,6 +318,12 @@ class _Builder:
             gaps.append("No three-month revenue facts; recent changes unavailable.")
             return []
         latest = max(fact.end for fact in quarters)
+        if year_ends and latest < year_ends[0] - _MAX_QUARTER_AGE:
+            # JPM last tagged a matching quarterly concept in 2014.
+            gaps.append(
+                "No recent three-month revenue facts; recent changes unavailable."
+            )
+            return []
         prior_target = latest - timedelta(days=364)
         prior = [
             fact.end
@@ -298,6 +338,64 @@ class _Builder:
             for end in ends
             for metric in _QUARTERLY_METRICS
         ]
+
+    def year_to_date(
+        self, year_ends: list[date], quarterly: list[ThesisFinancialInput]
+    ) -> list[ThesisFinancialInput]:
+        """Both periods or nothing: one alone supports no comparison."""
+        if len(year_ends) < 2 or not quarterly:
+            return []
+        latest = max(item.period_end for item in quarterly)
+        if latest <= year_ends[0] + _PERIOD_TOLERANCE:
+            return []  # The latest quarter closes a year already reported.
+        day = timedelta(days=1)
+        result: list[ThesisFinancialInput] = []
+        for metric in _YEAR_TO_DATE_METRICS:
+            current = self.span(metric, year_ends[0] + day, latest)
+            prior = self.span(metric, year_ends[1] + day, latest - timedelta(days=364))
+            if current is not None and prior is not None:
+                result += [current, prior]
+        return result
+
+    def restated(self, year_to_date: list[ThesisFinancialInput]) -> list:
+        """Metrics whose prior-year months changed basis after first being filed.
+
+        Selling a business removes it from last year's months in the new 10-Q,
+        while last year's 10-K total still includes it.
+        """
+        latest = max((i.period_end for i in year_to_date), default=None)
+        result = []
+        for item in year_to_date:
+            if item.period_end == latest or item.period_start is None:
+                continue
+            # Same concept only: another revenue tag differs without a restatement.
+            used = self._cited[item.evidence_ids[0]]
+            values = [
+                fact.value
+                for fact in self.facts(used.taxonomy, used.concept, used.unit)
+                if fact.start == item.period_start and fact.end == item.period_end
+            ]
+            if any(abs(v - item.value) > _RESTATED * abs(item.value) for v in values):
+                result.append(item.metric)
+        return result
+
+    def span(
+        self, metric: FinancialMetric, start: date, end: date
+    ) -> ThesisFinancialInput | None:
+        """The latest-filed fact covering start to end, within a few days."""
+        eps = metric == "eps_diluted"
+        concepts = _EPS_CONCEPTS if eps else _DURATION_CONCEPTS[metric]
+        for concept in concepts:
+            candidates = [
+                fact
+                for fact in self.facts("us-gaap", concept, _EPS_UNIT if eps else "USD")
+                if fact.start is not None
+                and abs(fact.start - start) <= _PERIOD_TOLERANCE
+                and abs(fact.end - end) <= _PERIOD_TOLERANCE
+            ]
+            if candidates:
+                return self._input(metric, [_latest_filed(candidates)])
+        return None
 
     def latest_instant(self, concept: str) -> date | None:
         facts = [
@@ -397,7 +495,7 @@ class _Builder:
             value=sum(fact.value for fact in facts),
             period_start=first.start,
             period_end=first.end,
-            unit="shares" if metric == "shares_outstanding" else "USD",
+            unit=_OUTPUT_UNITS.get(metric, "USD"),
             evidence_ids=[record.evidence_id for record in records],
         )
 

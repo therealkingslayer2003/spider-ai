@@ -21,8 +21,9 @@ Extract management's own outlook (guidance) from the excerpts for a retail
 investor research thesis. Guidance is a forward-looking range or target the
 company itself states, such as "revenue of $9.9 to $10.1 billion" or "net
 revenue growth in the low teens".
-- Only statements by the company about future periods. Skip past results,
-  analyst estimates, and general ambitions without a period.
+- Only statements by the company about periods that are not over yet. Skip
+  results already achieved ("revenue was $115.8 billion, up 103%"), analyst
+  estimates, and general ambitions without a period.
 - Return at most six items, revenue and EPS first.
 - Return an empty list when the excerpts contain no guidance."""
 
@@ -41,17 +42,21 @@ Fields per item:
   per-share amounts and percentages.
 - unit: USD (amounts), USD_per_share (EPS), growth_rate (a growth percentage),
   or margin (a margin percentage); null when there is no number.
+- eps_basis: for EPS only: adjusted when the company calls the figure adjusted
+  or non-GAAP, else gaap; null for other metrics. When it gives both, return
+  two items.
 - evidence_ids: the E labels of the excerpts that state it."""
 
 _EXAMPLE = """\
 {"items": [{"metric": "revenue", "statement": "Fourth-quarter revenue is
 expected to be $4.2 billion to $4.4 billion.", "period": "Q4 2026",
 "period_type": "quarter", "fiscal_year": 2026, "low": 4.2, "high": 4.4,
-"scale": "billions", "unit": "USD", "evidence_ids": ["E2"]}, {"metric":
-"revenue", "statement": "We expect net revenue growth in the high single
-digits for 2027.", "period": "full-year 2027", "period_type": "fiscal_year",
+"scale": "billions", "unit": "USD", "eps_basis": null, "evidence_ids":
+["E2"]}, {"metric": "revenue", "statement": "We expect net revenue growth in
+the high single digits for 2027.",
+"period": "full-year 2027", "period_type": "fiscal_year",
 "fiscal_year": 2027, "low": null, "high": null, "scale": null, "unit": null,
-"evidence_ids": ["E2"]}]}"""
+"eps_basis": null, "evidence_ids": ["E2"]}]}"""
 
 _CHECKLIST = """\
 1. Every item is the company's own forward-looking statement and cites an E
@@ -63,7 +68,7 @@ _CHECKLIST = """\
 class ThesisGuidancePromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-guidance-v2"
+    version = "thesis-guidance-v3"
     questions = GUIDANCE_QUESTIONS
 
     def prompt(

@@ -350,7 +350,12 @@ def get_filing_context_builder() -> SecFilingContextBuilder:
         counter,
         get_thesis_filing_prompt_builder(),
         context_window_tokens=settings.ollama_num_ctx,
-        reserved_output_tokens=settings.thesis_rag_generation_reserved_output_tokens,
+        # The prompt and the longest allowed answer must fit the window together;
+        # Ollama silently drops the start of the prompt otherwise.
+        reserved_output_tokens=max(
+            settings.thesis_rag_generation_reserved_output_tokens,
+            settings.ollama_num_predict,
+        ),
         safety_margin_tokens=margin,
     )
 

@@ -52,8 +52,13 @@ FinancialMetric = Literal[
     "cash_and_cash_equivalents",
     "total_debt",
     "shares_outstanding",
+    "eps_diluted",
 ]
-"""Normalized SEC Company Facts metrics; amounts in USD, share counts in shares."""
+"""Normalized SEC Company Facts metrics; amounts in USD, share counts in shares,
+EPS in USD per share."""
+EpsBasis = Literal["gaap", "adjusted"]
+"""GAAP EPS is the reported figure; adjusted EPS leaves out items the company or
+analysts call one-off. The two are different measures and never compared."""
 
 
 def referenced_evidence_ids(value: object) -> set[str]:
@@ -221,7 +226,44 @@ class ConsensusFigure(BaseModel):
     growth: Rate | None = Field(
         description="Change from the prior fiscal year; null across bases."
     )
+    eps_basis: EpsBasis | None = Field(
+        default=None,
+        description=(
+            "Code: which EPS analysts forecast, found by comparing their prior-year "
+            "EPS with the reported one. Null for revenue or when unknown."
+        ),
+    )
     evidence_ids: EvidenceIds
+
+
+class StanceComparison(BaseModel):
+    """Like-for-like figures for one consensus item, computed in code.
+
+    Reported months are compared with the same months a year earlier, then
+    turned into the growth the rest of the year needs to meet the consensus.
+    """
+
+    months_reported: int | None = None
+    reported_growth: Rate | None = Field(
+        default=None, description="Year to date against the same months last year."
+    )
+    needed_growth: Rate | None = Field(
+        default=None,
+        description="Growth the remaining months need to meet the consensus average.",
+    )
+    needed_growth_low: Rate | None = None
+    needed_growth_high: Rate | None = None
+    pace: Literal["ahead", "on_pace", "behind"] | None = Field(
+        default=None,
+        description=(
+            "Reported growth above, inside, or below the growth needed for the "
+            "analysts' range."
+        ),
+    )
+    pace_unavailable_reason: Text | None = None
+    guidance_vs_consensus: FiniteFloat | None = None
+    guidance_reading: Literal["above", "in_line", "below"] | None = None
+    evidence_ids: EvidenceIds = Field(default_factory=list)
 
 
 class StanceCheck(BaseModel):
@@ -230,12 +272,19 @@ class StanceCheck(BaseModel):
 
 
 class ExpectationStance(BaseModel):
-    """Whether filing evidence points above, in line with, or below consensus."""
+    """Whether the evidence points above, in line with, or below consensus.
+
+    ``facts`` are sourced; ``reasoning`` is the model's own inference from them.
+    """
 
     item: StanceItemId
     consensus: ConsensusFigure
     stance: Literal["above", "in_line", "below", "unclear"]
+    basis: Literal["guidance", "reported_results", "development", "none"] | None = None
+    strength: Literal["weak", "moderate", "strong"] | None = None
+    facts: list[ThesisClaim] = Field(default_factory=list)
     reasoning: ThesisClaim
+    comparison: StanceComparison | None = None
     would_change_if: InvalidationSignal | None
     resolves_on: Text = Field(
         description="The report that will grade the stance, e.g. 'FY2027 10-K'."
@@ -244,7 +293,13 @@ class ExpectationStance(BaseModel):
 
 
 class ShortThesisOverview(BaseModel):
-    investment_thesis: ThesisClaim
+    investment_thesis: ThesisClaim = Field(
+        description="The points below joined into one paragraph."
+    )
+    investment_thesis_points: list[ThesisClaim] = Field(
+        default_factory=list,
+        description="What it does, what the price reflects, the case, what to watch.",
+    )
     stances: list[ExpectationStance] = Field(
         description="One stance per consensus figure that exists; may be empty."
     )
@@ -278,8 +333,13 @@ class BusinessLineExposure(BaseModel):
 
 
 class WorkingHypothesis(BaseModel):
-    """The one material change carried from the overview into valuation."""
+    """The one change most likely to make results differ from expectations.
 
+    ``observed_facts`` are sourced; ``statement`` and the alternative explanation
+    are inferences from them.
+    """
+
+    observed_facts: list[ThesisClaim] = Field(default_factory=list, max_length=3)
     statement: ThesisClaim
     affected_items: list[StanceItemId] = Field(min_length=1)
     strongest_alternative_explanation: ThesisClaim
@@ -317,14 +377,17 @@ class ThesisFinancialInput(FinancialValue):
         default=None, description="Null for instant facts."
     )
     period_end: date
-    unit: Literal["USD", "shares"]
+    unit: Literal["USD", "shares", "USD_per_share"]
     evidence_ids: EvidenceIds
 
     @model_validator(mode="after")
     def validate_sourced_input(self) -> Self:
         if self.value is not None and not self.evidence_ids:
             raise ValueError("Available financial inputs require evidence.")
-        expected_unit = "shares" if self.metric == "shares_outstanding" else "USD"
+        expected_unit = {
+            "shares_outstanding": "shares",
+            "eps_diluted": "USD_per_share",
+        }.get(self.metric, "USD")
         if self.unit != expected_unit:
             raise ValueError(f"{self.metric} must use {expected_unit}.")
         return self
@@ -383,7 +446,7 @@ class ThesisCatalyst(BaseModel):
     status: Literal["realized", "guided", "conditional"]
     direction: Literal["positive", "negative", "mixed", "unclear"]
     potential_business_impact: Text = Field(
-        description="Economic effect only; never a predicted price reaction."
+        description="Inference: economic effect only; never a price prediction."
     )
     exposure: ThesisExposure
     linked_items: list[StanceItemId] = Field(
@@ -394,7 +457,10 @@ class ThesisCatalyst(BaseModel):
 
 
 class ThesisRisk(BaseModel):
-    observable_risk: Text
+    observable_risk: Text = Field(description="What the filing discloses.")
+    potential_impact: Text | None = Field(
+        default=None, description="Inference: how it could move the affected items."
+    )
     open_question: Text = Field(
         description=(
             "What is unknown about how this risk plays out (timing, likelihood, "
@@ -469,9 +535,13 @@ class GuidanceItem(BaseModel):
     unit: Literal["USD", "USD_per_share", "growth_rate", "margin"] | None = Field(
         default=None, description="Unit of low/high; USD values are unscaled."
     )
+    eps_basis: EpsBasis | None = None
     vs_consensus: FiniteFloat | None = Field(
         default=None,
-        description="Code: guidance midpoint / consensus average - 1, same item.",
+        description=(
+            "Code: guidance midpoint (or its only bound) / consensus average - 1, "
+            "for the same item and the same EPS basis."
+        ),
     )
     evidence_ids: EvidenceIds = Field(min_length=1)
 

@@ -86,8 +86,11 @@ guard activity: dropped-claim notes grouped by the guard that produced them.
 ## E2 faithfulness (`claims.py`, `judge.py`)
 
 `claims.py` turns a thesis into claims: every generated sentence or field and
-the evidence it cites. Text that code wrote (fallback sentences, the scheduled
-earnings catalyst) is skipped. Each claim is judged with only its own sources,
+the evidence it cites, marked `fact` (its sources must state it) or `inference`
+(it must follow from them): catalyst and risk effects, stance reasoning and the
+hypothesis are inferences. The judge does not use the mark yet. Text that code
+wrote (fallback sentences, limitations, the scheduled earnings catalyst) is
+skipped. Each claim is judged with only its own sources,
 rendered as the generator saw them: the full filing chunk, the Company Facts
 value with its period, or the code-computed figures that cite a market or
 expectations record. Evidence that another claim cites cannot rescue it.

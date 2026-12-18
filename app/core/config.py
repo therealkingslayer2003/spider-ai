@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     thesis_rag_generation_safety_margin_tokens: int = Field(default=128, ge=0)
     thesis_rag_generation_fallback_safety_margin_tokens: int = Field(default=512, ge=0)
     ollama_temperature: float = 0.2
-    ollama_num_ctx: int = 16384
+    ollama_num_ctx: int = 24576
     # Most tokens one chat call may generate, reasoning included; a thinking
     # model that loops past the context window loses its prompt otherwise.
     ollama_num_predict: int = Field(default=8192, gt=0)
