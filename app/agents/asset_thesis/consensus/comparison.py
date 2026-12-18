@@ -315,53 +315,73 @@ def is_one_off(text: str) -> bool:
 def describe(
     comparison: StanceComparison, figure: ConsensusFigure | None = None
 ) -> list[str]:
-    """Plain sentences for the prompt; the numbers are already computed."""
+    """Plain sentences about the comparison; the numbers are already computed."""
+    lines = reading_notes(comparison, figure)
+    if comparison.needed_growth is not None:
+        lines.append(pace_line(comparison))
+    if (guidance := guidance_line(comparison)) is not None:
+        lines.append(guidance)
+    return lines
+
+
+def reading_notes(
+    comparison: StanceComparison, figure: ConsensusFigure | None = None
+) -> list[str]:
+    """How to read the figure. Never cited: a cited line is copied as a fact."""
     lines = []
     if figure is not None and figure.eps_basis == "adjusted":
         lines.append(ADJUSTED_EPS)
-    if comparison.needed_growth is not None:
-        left = 12 - (comparison.months_reported or 0)
-        lines.append(
-            f"First {comparison.months_reported} months: "
-            f"{_change(comparison.reported_growth)} against the same months last year. "
-            f"To meet the consensus, the remaining {left} months must show "
-            f"{_change(comparison.needed_growth)} (analysts' range: "
-            f"{comparison.needed_growth_low:+.1%} to "
-            f"{comparison.needed_growth_high:+.1%}). "
-            + (
-                f"Growth so far is {_PACE_WORDS[comparison.pace]}."
-                if comparison.pace
-                else f"No verdict: {comparison.pace_unavailable_reason}"
-            )
-        )
-        if comparison.gaap_eps_growth is not None:
-            lines.append(
-                "Reported (GAAP) EPS over the same months, one-off items included: "
-                f"{_change(comparison.gaap_eps_growth)}."
-            )
-    elif figure is not None and figure.item.endswith("next_year"):
-        pass  # Never reported yet; how to judge it is in the prompt's rules.
-    elif comparison.pace_unavailable_reason:
+    if (
+        comparison.needed_growth is None
+        and comparison.pace_unavailable_reason
+        and not (figure is not None and figure.item.endswith("next_year"))
+    ):
         so_far = (
-            f"First {comparison.months_reported} months: "
-            f"{_change(comparison.reported_growth)} against the same months last "
-            "year. "
+            f" Over the first {comparison.months_reported} months it showed "
+            f"{_change(comparison.reported_growth)} against the same, restated months."
             if comparison.reported_growth is not None
             else ""
         )
-        lines.append(f"{so_far}{NO_COMPARISON} {comparison.pace_unavailable_reason}")
-    if comparison.guidance_vs_consensus is not None:
-        reading = {
-            "above": "above consensus",
-            "below": "below consensus",
-            "in_line": "in line with consensus",
-            None: "a minimum, so it does not show a result below consensus",
-        }[comparison.guidance_reading]
-        lines.append(
-            f"Company guidance is {comparison.guidance_vs_consensus:+.1%} against "
-            f"the consensus average: {reading}."
-        )
+        lines.append(f"{NO_COMPARISON} {comparison.pace_unavailable_reason}{so_far}")
     return lines
+
+
+def pace_line(comparison: StanceComparison) -> str:
+    left = 12 - (comparison.months_reported or 0)
+    line = (
+        f"First {comparison.months_reported} months: "
+        f"{_change(comparison.reported_growth)} against the same months last year. "
+        f"To meet the consensus, the remaining {left} months must show "
+        f"{_change(comparison.needed_growth)} (analysts' range: "
+        f"{comparison.needed_growth_low:+.1%} to "
+        f"{comparison.needed_growth_high:+.1%}). "
+        + (
+            f"Growth so far is {_PACE_WORDS[comparison.pace]}."
+            if comparison.pace
+            else f"No verdict: {comparison.pace_unavailable_reason}"
+        )
+    )
+    if comparison.gaap_eps_growth is not None:
+        line += (
+            " Reported (GAAP) EPS over the same months, one-off items included: "
+            f"{_change(comparison.gaap_eps_growth)}."
+        )
+    return line
+
+
+def guidance_line(comparison: StanceComparison) -> str | None:
+    if comparison.guidance_vs_consensus is None:
+        return None
+    reading = {
+        "above": "above consensus",
+        "below": "below consensus",
+        "in_line": "in line with consensus",
+        None: "a minimum, so it does not show a result below consensus",
+    }[comparison.guidance_reading]
+    return (
+        f"Company guidance is {comparison.guidance_vs_consensus:+.1%} against "
+        f"the consensus average: {reading}."
+    )
 
 
 def _change(rate: float | None) -> str:

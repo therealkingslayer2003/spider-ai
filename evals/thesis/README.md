@@ -74,7 +74,7 @@ Invariants, which must hold in every completed run (a failure is a bug):
 | `contract_valid` | The saved thesis re-validates against `StockAssetThesis`. |
 | `inputs_frozen` | The inputs fingerprint equals the frozen one. |
 | `one_stance_per_figure` | One stance per consensus figure, in order. |
-| `stances_sourced` | Every non-unclear stance cites a filing or Company Fact. |
+| `stances_sourced` | Every non-unclear stance has a computed signal on its side or cites a filing or Company Fact. |
 | `no_valuation_words` | No "undervalued", "cheap", ... in any claim. |
 | `no_analyst_reasons` | No claim about why analysts think something (we only have their numbers). |
 

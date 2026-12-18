@@ -6,7 +6,6 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.asset_thesis.claim_text import is_speculation
 from app.agents.asset_thesis.evidence import PromptEvidence
 from app.agents.asset_thesis.generation import GenerationPolicy, generate_section
 from app.agents.asset_thesis.numeric_check import (
@@ -241,11 +240,8 @@ def _check_numbers(
                 f"dropped {field} claim that states a move the wrong way round: "
                 f"{moves[0]}"
             )
-        elif field == "hypothesis fact" and is_speculation(claim.text):
-            notes.append(f"dropped {field} that is speculation: {claim.text[:80]}")
-        else:
-            return True
-        return False
+            return False
+        return True
 
     for field, claim in [
         ("business description", draft.business_description),

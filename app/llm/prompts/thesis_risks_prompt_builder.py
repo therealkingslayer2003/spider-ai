@@ -80,7 +80,7 @@ customer, or charge) that the excerpts mention but do not show."""
 class ThesisRisksPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-risks-v4"
+    version = "thesis-risks-v5"
     questions = RISK_QUESTIONS
 
     def prompt(

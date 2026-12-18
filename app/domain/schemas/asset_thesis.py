@@ -276,6 +276,38 @@ class StanceComparison(BaseModel):
     evidence_ids: EvidenceIds = Field(default_factory=list)
 
 
+Confidence = Literal["low", "medium", "high"]
+
+
+class ConsensusSignal(BaseModel):
+    """One computed comparison for a consensus figure, and how it reads alone."""
+
+    name: Literal[
+        "results_so_far",
+        "last_quarter_needed",
+        "company_guidance",
+        "growth_trend",
+        "margin_support",
+        "estimate_revisions",
+    ]
+    reading: Literal["above", "in_line", "below"] | None = Field(
+        description="Where it points by itself; null when it only gives context."
+    )
+    text: Text
+    evidence_ids: EvidenceIds
+
+
+class StancePoint(BaseModel):
+    """One argument for a result above, or below, the consensus."""
+
+    claim: ThesisClaim
+    kind: Literal["fact", "inference"] = Field(
+        description="Code: inference when the claim says what could happen."
+    )
+    effect: Text = Field(description="Model inference: how it would move the figure.")
+    weight: Literal["light", "heavy"]
+
+
 class StanceCheck(BaseModel):
     status: Literal["kept", "downgraded"]
     notes: list[Text] = Field(default_factory=list)
@@ -284,15 +316,20 @@ class StanceCheck(BaseModel):
 class ExpectationStance(BaseModel):
     """Whether the evidence points above, in line with, or below consensus.
 
-    ``facts`` are sourced; ``reasoning`` is the model's own inference from them.
+    The model argues both sides, weighs them in ``reasoning``, and commits.
+    ``unclear`` is written only by code, when a check rejects the stance.
     """
 
     item: StanceItemId
     consensus: ConsensusFigure
     stance: Literal["above", "in_line", "below", "unclear"]
-    basis: Literal["guidance", "reported_results", "development", "none"] | None = None
-    strength: Literal["weak", "moderate", "strong"] | None = None
-    facts: list[ThesisClaim] = Field(default_factory=list)
+    confidence: Confidence | None = Field(
+        default=None,
+        description="The model's own level, capped by how many signals agree.",
+    )
+    signals: list[ConsensusSignal] = Field(default_factory=list)
+    case_above: list[StancePoint] = Field(default_factory=list)
+    case_below: list[StancePoint] = Field(default_factory=list)
     reasoning: ThesisClaim
     comparison: StanceComparison | None = None
     would_change_if: InvalidationSignal | None

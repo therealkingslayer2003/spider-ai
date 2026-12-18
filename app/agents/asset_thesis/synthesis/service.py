@@ -1,8 +1,9 @@
-"""T5: one structured call writes the stances, the thesis overview, and the
-position summaries. Code writes the limitations.
+"""T5: one call per consensus figure takes a stance; a last call writes the summary.
 
-Code owns the consensus and the figures; the model judges the evidence against
-them and explains. After the call, code checks each claim:
+Code owns the consensus, the figures and the computed signals; the model argues both
+sides of each figure, weighs them, and commits. Revenue comes first, because the view
+on it feeds EPS for the same year. The last call explains the stances, and code
+writes the limitations. After each call, code checks the claims:
 - a percentage the inputs do not contain, or a valuation word, replaces a
   required claim with a code-written sentence and drops an optional one;
 - each stance passes the stance checks (``consensus.stances``);
@@ -15,16 +16,17 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel
 
 from app.agents.asset_thesis.consensus.comparison import (
     compare_items,
     comparison_percentages,
 )
+from app.agents.asset_thesis.consensus.signals import SignalPolicy, build_signals
 from app.agents.asset_thesis.consensus.stances import (
     StanceDraft,
     StancePolicy,
-    finalize_stances,
+    finalize_stance,
 )
 from app.agents.asset_thesis.generation import GenerationPolicy, generate_section
 from app.agents.asset_thesis.numeric_check import (
@@ -36,11 +38,17 @@ from app.agents.asset_thesis.numeric_check import (
 )
 from app.agents.asset_thesis.overview.facts import quarter_amounts
 from app.agents.asset_thesis.state import PositionMetrics, PreparedThesisData
-from app.agents.asset_thesis.synthesis.inputs import render_inputs
+from app.agents.asset_thesis.synthesis.inputs import (
+    Findings,
+    render_inputs,
+    render_stance_inputs,
+)
 from app.agents.asset_thesis.synthesis.limitations import build_limitations
 from app.domain.schemas.asset_thesis import (
+    ExpectationStance,
     PositionReading,
     ShortThesisOverview,
+    StanceComparison,
     StanceItemId,
     ThesisAssetOverview,
     ThesisCatalyst,
@@ -51,12 +59,14 @@ from app.domain.schemas.asset_thesis import (
     ThesisRisksAndInvalidation,
 )
 from app.llm.base import BaseChatModelClient
+from app.llm.prompts.thesis_stance_prompt_builder import ThesisStancePromptBuilder
 from app.llm.prompts.thesis_synthesis_prompt_builder import (
     ThesisSynthesisPromptBuilder,
 )
 
 logger = logging.getLogger(__name__)
 _STAGE = "synthesis"
+_STANCE_STAGE = "stance"
 _PLACEHOLDER = re.compile(r"\[[a-z][a-z ]*\]|<[a-z][a-z ]*>", re.IGNORECASE)
 _VALUATION_WORDS = (
     "undervalued",
@@ -77,29 +87,11 @@ class InvestmentThesisDraft(BaseModel):
 
 
 class SynthesisDraft(BaseModel):
-    """``synthesis_schema`` puts ``stances`` first, one required field per figure."""
-
     investment_thesis: InvestmentThesisDraft
     business_health_summary: ThesisClaim
     expectations_summary: ThesisClaim
     recent_changes_summary: ThesisClaim
     price_context_summary: ThesisClaim
-
-
-def synthesis_schema(items: list[StanceItemId]) -> type[BaseModel]:
-    """A draft that cannot skip a figure: a list let a small model stop at one."""
-    stances = create_model(
-        "StancesDraft", **{item: (StanceDraft, ...) for item in items}
-    )
-    # Generated in this order, so the thesis is written after the stances.
-    return create_model(
-        "SynthesisWithStancesDraft",
-        stances=(stances, ...),
-        **{
-            name: (field.annotation, ...)
-            for name, field in SynthesisDraft.model_fields.items()
-        },
-    )
 
 
 @dataclass
@@ -113,15 +105,19 @@ class ThesisSynthesisService:
     def __init__(
         self,
         llm: BaseChatModelClient,
+        stance_prompts: ThesisStancePromptBuilder,
         prompts: ThesisSynthesisPromptBuilder,
         *,
         policy: GenerationPolicy,
         stance_policy: StancePolicy,
+        signal_policy: SignalPolicy,
     ) -> None:
         self._llm = llm
+        self._stance_prompts = stance_prompts
         self._prompts = prompts
         self._policy = policy
         self._stance_policy = stance_policy
+        self._signal_policy = signal_policy
 
     async def synthesize(
         self,
@@ -136,76 +132,34 @@ class ThesisSynthesisService:
         risks: ThesisRisksAndInvalidation,
         evidence: list[ThesisEvidence],
     ) -> SynthesisOutcome:
+        findings = Findings(overview, market, metrics, catalysts, risks, evidence)
         comparisons = compare_items(
             prepared,
             market.consensus,
             market.guidance,
             guidance_tolerance=self._stance_policy.guidance_tolerance,
         )
-        inputs = render_inputs(
-            comparisons=comparisons,
-            overview=overview,
-            market=market,
-            metrics=metrics,
-            catalysts=catalysts,
-            risks=risks,
-            evidence=evidence,
+        company = {
+            "company_name": prepared.entity.name if prepared.entity else asset,
+            "asset": asset,
+            "as_of": str(as_of.date()),
+        }
+        notes: list[str] = []
+        stances = await self._take_stances(
+            findings, prepared, comparisons, company, notes
         )
-        prompt = self._prompts.build(
-            company_name=prepared.entity.name if prepared.entity else asset,
-            asset=asset,
-            as_of=str(as_of.date()),
-            inputs_block=inputs.text,
-        )
+        inputs = render_inputs(findings, stances)
         generation = await generate_section(
             self._llm,
-            prompt,
-            synthesis_schema([figure.item for figure in market.consensus]),
+            self._prompts.build(**company, inputs_block=inputs.text),
+            SynthesisDraft,
             inputs.registry,
             stage=_STAGE,
             policy=self._policy,
         )
         draft, _, label_notes = inputs.registry.resolve(generation.draft)
-        notes = [*generation.notes, *(f"{_STAGE}: {n}" for n in label_notes)]
-        check = _ClaimCheck(
-            allowed=allowed_percentages(
-                [
-                    *metrics.ratio_percentages(),
-                    *(
-                        rate
-                        for comparison in comparisons.values()
-                        for rate in comparison_percentages(comparison)
-                    ),
-                ],
-                [inputs.text],
-            ),
-            inputs=inputs.text,
-            quarter_amounts=quarter_amounts(prepared.financials),
-            notes=notes,
-        )
-        market_data = prepared.market_data
-        stances, stance_notes = finalize_stances(
-            {
-                item: getattr(draft.stances, item)
-                for item in type(draft.stances).model_fields
-            },
-            market.consensus,
-            comparisons,
-            market.freshness,
-            policy=self._stance_policy,
-            sourced_ids={
-                record.evidence_id
-                for record in evidence
-                if record.kind in ("filing", "company_fact")
-            },
-            next_earnings=(
-                market_data.next_earnings.event_date
-                if market_data is not None and market_data.next_earnings is not None
-                else None
-            ),
-            problem=check.problem,
-        )
-        notes.extend(f"{_STAGE}: {n}" for n in stance_notes)
+        notes += [*generation.notes, *(f"{_STAGE}: {n}" for n in label_notes)]
+        check = _claim_check(findings, prepared, comparisons, inputs.text, notes)
         fallback_summary = ThesisClaim(
             text=(
                 "The computed figures are listed below; the generated summary was "
@@ -261,10 +215,96 @@ class ThesisSynthesisService:
         logger.info(
             "thesis.synthesis.done asset=%s stances=%s notes=%d",
             asset,
-            ",".join(f"{s.item}:{s.stance}" for s in stances),
+            ",".join(f"{s.item}:{s.stance}/{s.confidence}" for s in stances),
             len(notes),
         )
         return SynthesisOutcome(overview_out, position, notes)
+
+    async def _take_stances(
+        self,
+        findings: Findings,
+        prepared: PreparedThesisData,
+        comparisons: dict[StanceItemId, StanceComparison],
+        company: dict[str, str],
+        notes: list[str],
+    ) -> list[ExpectationStance]:
+        """One call per figure, in consensus order: revenue before EPS."""
+        market = findings.market
+        signals = build_signals(
+            prepared, market.consensus, comparisons, self._signal_policy
+        )
+        sourced_ids = {
+            record.evidence_id
+            for record in findings.evidence
+            if record.kind in ("filing", "company_fact")
+        }
+        market_data = prepared.market_data
+        next_earnings = market_data.next_earnings if market_data is not None else None
+        taken: dict[str, ExpectationStance] = {}
+        for figure in market.consensus:
+            metric, _, period = figure.item.partition("_")
+            comparison, computed = comparisons[figure.item], signals[figure.item]
+            inputs = render_stance_inputs(
+                findings,
+                figure,
+                comparison,
+                computed,
+                taken.get(f"revenue_{period}") if metric == "eps" else None,
+            )
+            draft: StanceDraft | None = None
+            if figure.analysts >= self._stance_policy.min_analysts:
+                generation = await generate_section(
+                    self._llm,
+                    self._stance_prompts.build(
+                        **company, metric=metric, inputs=inputs.text
+                    ),
+                    StanceDraft,
+                    inputs.registry,
+                    stage=_STANCE_STAGE,
+                    policy=self._policy,
+                )
+                draft, _, label_notes = inputs.registry.resolve(generation.draft)
+                notes += [
+                    *generation.notes,
+                    *(f"{_STANCE_STAGE}: {n}" for n in label_notes),
+                ]
+            taken[figure.item], stance_notes = finalize_stance(
+                draft,
+                figure,
+                comparison,
+                computed,
+                market.freshness,
+                policy=self._stance_policy,
+                sourced_ids=sourced_ids,
+                next_earnings=next_earnings.event_date if next_earnings else None,
+                problem=_claim_check(
+                    findings, prepared, comparisons, inputs.text, notes
+                ).problem,
+            )
+            notes += [f"{_STAGE}: {n}" for n in stance_notes]
+        return list(taken.values())
+
+
+def _claim_check(
+    findings: Findings,
+    prepared: PreparedThesisData,
+    comparisons: dict[StanceItemId, StanceComparison],
+    inputs: str,
+    notes: list[str],
+) -> "_ClaimCheck":
+    rates = [
+        rate
+        for comparison in comparisons.values()
+        for rate in comparison_percentages(comparison)
+    ]
+    return _ClaimCheck(
+        allowed=allowed_percentages(
+            [*findings.metrics.ratio_percentages(), *rates], [inputs]
+        ),
+        inputs=inputs,
+        quarter_amounts=quarter_amounts(prepared.financials),
+        notes=notes,
+    )
 
 
 @dataclass

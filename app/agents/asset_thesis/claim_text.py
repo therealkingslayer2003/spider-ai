@@ -25,6 +25,8 @@ _ITEM_ID = re.compile(r"\b(revenue|eps)_(current|next)_year\b", re.IGNORECASE)
 _INTERNAL = (
     (re.compile(r"\bexposure map\b", re.IGNORECASE), "revenue breakdown"),
     (re.compile(r"\b(?:working )?hypothesis\b", re.IGNORECASE), "main idea"),
+    (re.compile(r"\bcase_(above|below)\b", re.IGNORECASE), r"case for \1"),
+    (re.compile(r"\bin_line\b", re.IGNORECASE), "in line"),
 )
 _NAMES = {"revenue": "revenue", "eps": "EPS"}
 _YEARS = {"current": "this year's", "next": "next year's"}

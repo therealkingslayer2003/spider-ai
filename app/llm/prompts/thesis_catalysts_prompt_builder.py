@@ -70,7 +70,7 @@ _CHECKLIST = """\
 class ThesisCatalystsPromptBuilder:
     """Versioned with its retrieval questions, so a question change is a new version."""
 
-    version = "thesis-catalysts-v4"
+    version = "thesis-catalysts-v5"
     questions = CATALYST_QUESTIONS
 
     def prompt(

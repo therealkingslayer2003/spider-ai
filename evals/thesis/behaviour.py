@@ -141,7 +141,9 @@ def check_run(run: RunArtifact, *, min_analysts: int = 3) -> RunBehaviour:
     unsourced = [
         s.item
         for s in stances
-        if s.stance != "unclear" and not set(s.reasoning.evidence_ids) & sourced
+        if s.stance != "unclear"
+        and not set(s.reasoning.evidence_ids) & sourced
+        and not any(signal.reading == s.stance for signal in s.signals)
     ]
     thin = [
         s.item

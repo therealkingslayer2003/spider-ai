@@ -1,0 +1,210 @@
+{
+  "as_of": "2026-12-17T16:30:00-05:00",
+  "created_at": "2026-12-18T17:15:02.326759Z",
+  "cases": [
+    {
+      "ticker": "MA",
+      "status": "frozen",
+      "fingerprint": "252a643d6ccfafdd",
+      "corpus_id": "sec-corpus-11514363ba2cda98dfa13fbb0510106c0df43dc256a90fcd372895e2de0332d9",
+      "consensus_items": 4,
+      "data_gaps": [
+        "Expectations: Option quotes for 2027-01-29 are too wide (bid-ask over 25% of the mid); markets may be closed."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "AAPL",
+      "status": "frozen",
+      "fingerprint": "16bb816c90d7831d",
+      "corpus_id": "sec-corpus-9d26ce5e9fd403bca1bc86fc75b89eff255660d3fc63925c788b0c22484c59e6",
+      "consensus_items": 4,
+      "data_gaps": [],
+      "error": null
+    },
+    {
+      "ticker": "NVDA",
+      "status": "frozen",
+      "fingerprint": "372beb56d0c62e9a",
+      "corpus_id": "sec-corpus-d8b072403258104ca296ef28e3dce0e2db8f60153c053e37e1c93a2e22169e88",
+      "consensus_items": 4,
+      "data_gaps": [
+        "Expectations: Options price no earnings-day jump beyond ordinary volatility."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "CVX",
+      "status": "frozen",
+      "fingerprint": "42332042feb61430",
+      "corpus_id": "sec-corpus-6017d075cff479b5ab62f984b60ac58589019f350390f07bb63a2b59ac824c43",
+      "consensus_items": 4,
+      "data_gaps": [
+        "operating_income for period ending 2025-12-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2024-12-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2023-12-31: No matching us-gaap duration fact.",
+        "total_debt for period ending 2026-09-30: No long-term debt facts reported; this does not establish zero debt.",
+        "operating_income for period ending 2026-09-30: No matching us-gaap duration fact.",
+        "operating_income for period ending 2025-09-30: No matching us-gaap duration fact."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "CAT",
+      "status": "frozen",
+      "fingerprint": "91ec9c825e8b9db7",
+      "corpus_id": "sec-corpus-7124f616f96007bed4c8936fe4e1d5eb9c047f6609e2012fef8de4535bfd5df8",
+      "consensus_items": 4,
+      "data_gaps": [
+        "total_debt for period ending 2026-09-30: No long-term debt facts reported; this does not establish zero debt."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "UNH",
+      "status": "frozen",
+      "fingerprint": "3b6ea771e655a358",
+      "corpus_id": "sec-corpus-3cd01d35f616e7a838202e9409e5589af10fb53ab3c65b8b92678ef70efa730f",
+      "consensus_items": 4,
+      "data_gaps": [],
+      "error": null
+    },
+    {
+      "ticker": "JPM",
+      "status": "frozen",
+      "fingerprint": "abd0f3d7be68dc6f",
+      "corpus_id": "sec-corpus-29d2db4607409bfef026ef181e4c9e2ca0d25b1a217492578f8f56567e17201c",
+      "consensus_items": 4,
+      "data_gaps": [
+        "No recent three-month revenue facts; recent changes unavailable.",
+        "operating_income for period ending 2025-12-31: No matching us-gaap duration fact.",
+        "capital_expenditures for period ending 2025-12-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2024-12-31: No matching us-gaap duration fact.",
+        "capital_expenditures for period ending 2024-12-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2023-12-31: No matching us-gaap duration fact.",
+        "capital_expenditures for period ending 2023-12-31: No matching us-gaap duration fact.",
+        "current_assets for period ending 2025-12-31: No matching us-gaap instant fact.",
+        "current_liabilities for period ending 2025-12-31: No matching us-gaap instant fact.",
+        "current_assets for period ending 2024-12-31: No matching us-gaap instant fact.",
+        "current_liabilities for period ending 2024-12-31: No matching us-gaap instant fact.",
+        "current_assets for period ending 2023-12-31: No matching us-gaap instant fact.",
+        "current_liabilities for period ending 2023-12-31: No matching us-gaap instant fact.",
+        "total_debt for period ending 2025-12-31: No long-term debt facts reported; this does not establish zero debt.",
+        "total_debt for period ending 2024-12-31: No long-term debt facts reported; this does not establish zero debt.",
+        "total_debt for period ending 2023-12-31: No long-term debt facts reported; this does not establish zero debt."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "INTC",
+      "status": "frozen",
+      "fingerprint": "d4fde33b481ea2d2",
+      "corpus_id": "sec-corpus-75e6da4598e62fc4e22d806053f9c42cb2365c6cde1c073dc3209294d4c6c0f2",
+      "consensus_items": 4,
+      "data_gaps": [
+        "depreciation_and_amortization for period ending 2025-12-27: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2024-12-28: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2023-12-30: No matching us-gaap duration fact.",
+        "Expectations: Option quotes for 2027-01-22 are too wide (bid-ask over 25% of the mid); markets may be closed."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "NKE",
+      "status": "frozen",
+      "fingerprint": "a69ee9848001c12f",
+      "corpus_id": "sec-corpus-c2b4797685b1bc2d9f581c97e983f73973c2aca19a1b85dff84090f61f32b7ef",
+      "consensus_items": 4,
+      "data_gaps": [
+        "operating_income for period ending 2026-05-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2025-05-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2024-05-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2026-08-31: No matching us-gaap duration fact.",
+        "operating_income for period ending 2025-08-31: No matching us-gaap duration fact.",
+        "Expectations: No options expire before earnings, so the implied move also includes ordinary volatility until expiry; treat it as an upper bound."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "ETSY",
+      "status": "frozen",
+      "fingerprint": "4ef6f0b013cef0a7",
+      "corpus_id": "sec-corpus-c9454e163baa6d380a5adb2b80116c9382b32ec4195c74087e28455d0f523576",
+      "consensus_items": 4,
+      "data_gaps": [
+        "Expectations: No two-sided at-the-money option quote for 2027-01-29."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "WING",
+      "status": "frozen",
+      "fingerprint": "302ebb665fa39c5d",
+      "corpus_id": "sec-corpus-aaeb4b65a54428ead063b2f89c95c9514de3f7f3b3f5216ff658c087ca9a0be4",
+      "consensus_items": 4,
+      "data_gaps": [
+        "Expectations: Option quotes for 2027-03-19 are too wide (bid-ask over 25% of the mid); markets may be closed."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "CROX",
+      "status": "frozen",
+      "fingerprint": "93165c13ddd9aae4",
+      "corpus_id": "sec-corpus-2dd364694799f6ca1cafd9197526370583a52bde7a34e14e090221d10558a0c0",
+      "consensus_items": 4,
+      "data_gaps": [
+        "Expectations: Option quotes for 2027-03-19 are too wide (bid-ask over 25% of the mid); markets may be closed."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "HLIT",
+      "status": "frozen",
+      "fingerprint": "9190c85021d94263",
+      "corpus_id": "sec-corpus-69d2dc162397389924107038f4bed969cc531084fd1df77d4ffdd7b91351458b",
+      "consensus_items": 4,
+      "data_gaps": [
+        "depreciation_and_amortization for period ending 2025-12-31: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2024-12-31: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2023-12-31: No matching us-gaap duration fact.",
+        "Expectations: Option quotes for 2027-04-16 are too wide (bid-ask over 25% of the mid); markets may be closed."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "KOSS",
+      "status": "frozen",
+      "fingerprint": "2c4e0de18e7225d2",
+      "corpus_id": "sec-corpus-79651ec44c77589e611130762ba8bfc07e645f40e8a66e55888ec3cbfeaf7369",
+      "consensus_items": 0,
+      "data_gaps": [
+        "depreciation_and_amortization for period ending 2026-06-30: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2025-06-30: No matching us-gaap duration fact.",
+        "depreciation_and_amortization for period ending 2024-06-30: No matching us-gaap duration fact.",
+        "total_debt for period ending 2026-09-30: No long-term debt facts reported; this does not establish zero debt.",
+        "total_debt for period ending 2026-06-30: No long-term debt facts reported; this does not establish zero debt.",
+        "total_debt for period ending 2025-06-30: No long-term debt facts reported; this does not establish zero debt.",
+        "total_debt for period ending 2024-06-30: No long-term debt facts reported; this does not establish zero debt.",
+        "Expectations: No upcoming earnings date, so no options-implied move.",
+        "Expectations: No analyst published a price target in the 365 days before as_of."
+      ],
+      "error": null
+    },
+    {
+      "ticker": "TSM",
+      "status": "frozen",
+      "fingerprint": "cd62c9882caeef66",
+      "corpus_id": null,
+      "consensus_items": 0,
+      "data_gaps": [
+        "No 10-K is available by as_of.",
+        "No SEC filing documents could be indexed.",
+        "Company Facts cover 0 complete fiscal years of revenue; three are targeted.",
+        "No three-month revenue facts; recent changes unavailable.",
+        "Expectations: Revenue estimates cannot be placed on a reported fiscal year."
+      ],
+      "error": null
+    }
+  ]
+}

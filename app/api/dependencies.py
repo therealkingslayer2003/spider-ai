@@ -16,6 +16,7 @@ from app.agents.asset_thesis.catalysts import ThesisCatalystsGraph
 from app.agents.asset_thesis.consensus import THESIS_METHOD_VERSION
 from app.agents.asset_thesis.consensus.freshness import FreshnessPolicy
 from app.agents.asset_thesis.consensus.guidance import ThesisGuidanceService
+from app.agents.asset_thesis.consensus.signals import SignalPolicy
 from app.agents.asset_thesis.consensus.stances import StancePolicy
 from app.agents.asset_thesis.data_preparation import ThesisDataPreparationGraph
 from app.agents.asset_thesis.data_preparation.expectations import ExpectationsPolicy
@@ -67,6 +68,7 @@ from app.llm.prompts.thesis_guidance_prompt_builder import (
 )
 from app.llm.prompts.thesis_overview_prompt_builder import ThesisOverviewPromptBuilder
 from app.llm.prompts.thesis_risks_prompt_builder import ThesisRisksPromptBuilder
+from app.llm.prompts.thesis_stance_prompt_builder import ThesisStancePromptBuilder
 from app.llm.prompts.thesis_synthesis_prompt_builder import (
     ThesisSynthesisPromptBuilder,
 )
@@ -230,6 +232,7 @@ def thesis_prompt_versions() -> dict[str, str]:
         "guidance": ThesisGuidancePromptBuilder.version,
         "catalysts": ThesisCatalystsPromptBuilder.version,
         "risks": ThesisRisksPromptBuilder.version,
+        "stance": ThesisStancePromptBuilder.version,
         "synthesis": ThesisSynthesisPromptBuilder.version,
     }
 
@@ -531,11 +534,19 @@ def get_thesis_section_retriever() -> SectionRetriever:
 def get_thesis_synthesis_service() -> ThesisSynthesisService:
     return ThesisSynthesisService(
         OllamaChatClient(),
+        ThesisStancePromptBuilder(),
         ThesisSynthesisPromptBuilder(),
         policy=get_thesis_generation_policy(),
         stance_policy=StancePolicy(
             min_analysts=get_settings().thesis_stance_min_analysts,
             guidance_tolerance=get_settings().thesis_stance_guidance_tolerance,
+        ),
+        signal_policy=SignalPolicy(
+            min_revisions=get_settings().thesis_signal_min_revisions,
+            revision_balance=get_settings().thesis_signal_revision_balance,
+            max_growth_gap=get_settings().thesis_signal_max_growth_gap,
+            growth_tolerance=get_settings().thesis_signal_growth_tolerance,
+            margin_tolerance=get_settings().thesis_signal_margin_tolerance,
         ),
     )
 

@@ -1,6 +1,7 @@
 """T3 Current Catalysts: retrieve_catalysts → generate_catalysts → finalize."""
 
 import logging
+import re
 from datetime import date, datetime, timedelta
 from typing import TypedDict
 
@@ -41,6 +42,10 @@ from app.llm.prompts.thesis_catalysts_prompt_builder import (
 logger = logging.getLogger(__name__)
 _STAGE = "catalysts"
 _CURRENT = timedelta(days=366)
+_FUTURE_ON = re.compile(
+    r"\bwill\b(?:(?!\bannounced\b)[^.;])*?(?P<phrase>,? (?:on|effective) "
+    r"(?P<day>[A-Z][a-z]+ \d{1,2}, \d{4}))"
+)
 
 
 class _CatalystsState(TypedDict, total=False):
@@ -182,13 +187,23 @@ class ThesisCatalystsGraph:
                 continue
             exposure, exposure_notes = finalize_exposure(item.exposure, exposure_map)
             notes.extend(f"catalyst '{item.title}': {n}" for n in exposure_notes)
+            first_filed = min(records[e].filed_on for e in item.evidence_ids)
+            event, announced = _without_announcement_date(
+                item.disclosed_event, first_filed
+            )
+            event_date = None if item.event_date in announced else item.event_date
+            if announced:
+                notes.append(
+                    f"catalyst '{item.title}': removed the announcement date given "
+                    "as the date of a future event"
+                )
             try:
                 catalysts.append(
                     ThesisCatalyst(
                         title=item.title,
-                        disclosed_event=item.disclosed_event,
+                        disclosed_event=event,
                         disclosed_on=_disclosed_on(item.evidence_ids, records),
-                        event_date=item.event_date,
+                        event_date=event_date,
                         status=item.status,
                         direction=item.direction,
                         potential_business_impact=item.potential_business_impact,
@@ -240,6 +255,27 @@ def _is_history(item: CatalystDraft, as_of: date) -> bool:
         and item.event_date is not None
         and as_of - item.event_date > _CURRENT
     )
+
+
+def _without_announcement_date(text: str, first_filed: date) -> tuple[str, list[date]]:
+    """Cut a date of something that "will" happen when the filing is not older.
+
+    "On October 28 the company announced its CFO will depart" was read as "will
+    depart on October 28". The cut dates are returned.
+    """
+    cut: list[date] = []
+
+    def check(match: re.Match[str]) -> str:
+        try:
+            day = datetime.strptime(match["day"], "%B %d, %Y").date()
+        except ValueError:
+            return match[0]
+        if day > first_filed:
+            return match[0]
+        cut.append(day)
+        return match[0].removesuffix(match["phrase"])
+
+    return _FUTURE_ON.sub(check, text), cut
 
 
 def _disclosed_on(evidence_ids: list[str], records: dict[str, ThesisEvidence]) -> date:
