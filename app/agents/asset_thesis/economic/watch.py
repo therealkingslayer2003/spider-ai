@@ -25,6 +25,8 @@ from app.agents.asset_thesis.economic.words import (
 )
 
 _QUARTER = range(80, 101)
+# A forecast this far from the last quarter is a turn, not rounding.
+_GAP = 0.01
 _MIN_SHARE = 0.15
 
 
@@ -69,6 +71,49 @@ def next_report(sheet: SheetBuilder, results_date: date | None) -> NextReport | 
         when=f"{when}.",
         where=f"The results letter (8-K, item 2.02), then the {form}.",
     )
+
+
+def forecast_conflicts(
+    sheet: SheetBuilder, letter: LetterFigures, report: NextReport
+) -> list[str]:
+    """Where management expects less, or more, than the last quarter delivered."""
+    rows = []
+    trends = sheet.trends
+    latest = trends.compared("revenue", "quarter", trends.latest)
+    growth = _implied_growth(sheet, letter, report)
+    expected = _forecast(letter, report)
+    year_ago = trends.history.get(
+        "revenue", "quarter", report.end - timedelta(days=364)
+    )
+    if growth and expected and year_ago and latest and latest.growth is not None:
+        low = expected.item.low / year_ago.value - 1
+        high = expected.item.high / year_ago.value - 1
+        if high < latest.growth - _GAP or low > latest.growth + _GAP:
+            word = "slower" if high < latest.growth else "faster"
+            rows.append(
+                f"Management's revenue forecast for {report.period} means growth of "
+                f"{growth}, {word} than the {rate(latest.growth)} of the last quarter."
+            )
+    gross = trends.history.get("gross_profit", "quarter", trends.latest)
+    margin = next(
+        (
+            o.item
+            for o in letter.outlook
+            if o.kind == "gross_margin"
+            and not o.adjusted
+            and o.item.period == report.period
+        ),
+        None,
+    )
+    if gross and latest and margin:
+        now = gross.value / latest.now.value
+        if margin.high / 100 < now - _GAP or margin.low / 100 > now + _GAP:
+            word = "below" if margin.high / 100 < now else "above"
+            rows.append(
+                f"Management expects a gross margin of {amount_range(margin)} in "
+                f"{report.period}, {word} the {share(now)} of the last quarter."
+            )
+    return rows
 
 
 def watch_candidates(

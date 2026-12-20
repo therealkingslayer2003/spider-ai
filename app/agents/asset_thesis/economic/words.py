@@ -42,6 +42,13 @@ def pace(now: float, before: float) -> str:
     return "faster than before" if now > before else "slower than before"
 
 
+def against(growth: float, other: float) -> str:
+    """How a cost grew next to revenue, so nobody has to read it off two numbers."""
+    if abs(growth - other) < 0.01:
+        return "about as fast as"
+    return "faster than" if growth > other else "slower than"
+
+
 def share(value: float) -> str:
     return f"{round(value * 100, 1) + 0.0:.1f}%"
 

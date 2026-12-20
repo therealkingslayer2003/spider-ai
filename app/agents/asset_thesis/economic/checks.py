@@ -55,6 +55,10 @@ def _printed_percentages(source: str) -> set[float]:
     return allowed_percentages([*signed, *plain], [unsigned])
 
 
+# Copied from a filing; "US" in capitals is the country.
+_FIRST_PERSON = re.compile(r"\b(?:[Ww]e|[Oo]ur|[Oo]urs|us)\b")
+
+
 def fact_problems(name: str, fact: Fact, book: ReferenceBook) -> list[str]:
     unknown = [r for r in fact.refs if book.get(r) is None]
     problems = [f"{name}: {r} does not exist" for r in unknown]
@@ -67,6 +71,8 @@ def fact_problems(name: str, fact: Fact, book: ReferenceBook) -> list[str]:
         )
     if is_speculation(_OPTION.sub("can ", fact.text)):
         problems.append(f"{name}: a fact cannot say what could or may happen")
+    if _FIRST_PERSON.search(fact.text):
+        problems.append(f'{name}: write about the company, not as "we" or "our"')
     return problems + _wording(name, fact.text)
 
 

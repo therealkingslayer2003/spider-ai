@@ -36,8 +36,9 @@ _RULES = """\
    the mechanism, step by step, in one to three sentences. "could" is fine here.
 4. Be specific to this company. Drop any sentence that would be true of most
    companies. Explain a special term the first time you use it.
-5. Write short, plain sentences. IDs belong in refs, never inside a sentence. Cite
-   and use only what this prompt shows; IDs keep their meaning between sections.
+5. Write short, plain sentences about the company, never as "we" or "our" in a fact.
+   IDs belong in refs, never inside a sentence. Cite and use only what this prompt
+   shows; IDs keep their meaning between sections.
 6. Words must match the numbers: "faster" means a higher growth rate than before;
    slower growth is still growth, not a fall. Compare the same length of period.
    Compare every date with today: what has passed is told as past.
@@ -328,7 +329,7 @@ def conclusions_prompt(
   - holds_if: the result that this reading predicts and that the opposite view does
     not. It must not be true already.
   - breaks_if: the result that would show the reading is wrong. One result must never
-    fit both.
+    fit both. Both may only use numbers shown here, never a threshold of your own.
 - watch: up to three. Choose the measure that best tells a question's two answers
   apart; a measure of something else does not help. Each has
   - question: the number of the question it answers: 1, 2, or 3.

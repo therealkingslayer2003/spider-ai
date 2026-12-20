@@ -3,12 +3,17 @@
 from datetime import date
 
 from app.agents.asset_thesis.economic.label import LabelPolicy, stock_label
-from app.agents.asset_thesis.economic.letter import LetterFigures
+from app.agents.asset_thesis.economic.letter import LetterFigures, Outlook
 from app.agents.asset_thesis.economic.references import ReferenceBook
 from app.agents.asset_thesis.economic.sheet import SheetBuilder
 from app.agents.asset_thesis.economic.trends import Trends
-from app.agents.asset_thesis.economic.watch import next_report, watch_candidates
+from app.agents.asset_thesis.economic.watch import (
+    forecast_conflicts,
+    next_report,
+    watch_candidates,
+)
 from app.agents.asset_thesis.economic.words import pace
+from app.domain.schemas.economic_thesis import OutlookItem
 from tests.economic.helpers import AS_OF, QUARTERS, figure, history, line, lines
 
 POLICY = LabelPolicy(fast_growth=0.2, cyclical_drop=0.1)
@@ -172,3 +177,32 @@ def test_lines_that_sell_to_each_other_are_explained():
     assert any(
         "sell to each other and add up to $40.0 million" in text for _, text in rows
     )
+
+
+def test_a_forecast_below_the_last_quarter_is_pointed_out():
+    figures = [f for f in _company(growth=1.3) if f.span == "quarter"]
+    figures.append(figure("gross_profit", "quarter", QUARTERS[3, 2026], 26e6))
+    builder = _builder(figures)
+    report = next_report(builder, None)
+    margin = OutlookItem(
+        measure="Gross margin",
+        period="Q4 FY2026",
+        low=71,
+        high=72,
+        unit="percent",
+        refs=["E1"],
+    )
+    revenue = margin.model_copy(
+        update={"measure": "Revenue", "low": 27e6, "high": 28e6, "unit": "USD"}
+    )
+    letter = LetterFigures(
+        outlook=[
+            Outlook(item, kind, 4, 2026, adjusted=False, extra_week=False)
+            for item, kind in ((revenue, "revenue"), (margin, "gross_margin"))
+        ]
+    )
+
+    growth, gross = forecast_conflicts(builder, letter, report)
+
+    assert "+8.0% to +12.0%, slower than the +30.0%" in growth
+    assert "71.0% to 72.0% in Q4 FY2026, below the 80.0%" in gross

@@ -35,7 +35,11 @@ from app.agents.asset_thesis.economic.references import ReferenceBook
 from app.agents.asset_thesis.economic.sections import SectionWriter, analysis_text
 from app.agents.asset_thesis.economic.sheet import FactSheet, SheetBuilder
 from app.agents.asset_thesis.economic.trends import Trends
-from app.agents.asset_thesis.economic.watch import next_report, watch_candidates
+from app.agents.asset_thesis.economic.watch import (
+    forecast_conflicts,
+    next_report,
+    watch_candidates,
+)
 from app.agents.asset_thesis.evidence import filing_evidence
 from app.agents.asset_thesis.generation import GenerationPolicy
 from app.agents.asset_thesis.rag.corpus_selector import (
@@ -308,6 +312,15 @@ class EconomicThesisGraph:
         figures = letter_figures(current, prior, writer.book, builder.trends)
         sheet = state["sheet"]
         sheet.measures, sheet.outlook = letter_facts(figures, writer.book)
+        report = next_report(builder, None)
+        if report is not None:
+            sources = writer.book.sources(
+                r for o in figures.outlook for r in o.item.refs
+            )
+            sheet.tensions += [
+                (writer.book.figure(text, sources), text)
+                for text in forecast_conflicts(builder, figures, report)
+            ]
         writer.notes += figures.notes
         return {"letter": figures}
 

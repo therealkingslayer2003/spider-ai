@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from app.agents.asset_thesis.economic.references import ReferenceBook
 from app.agents.asset_thesis.economic.trends import Compared, Trends
 from app.agents.asset_thesis.economic.words import (
+    against,
     fiscal_year,
     money,
     pace,
@@ -282,8 +283,9 @@ class SheetBuilder:
                 rows.append(
                     self._fact(
                         f"{name} in {self.period(span, pair.now.end)}: "
-                        f"{money(pair.now.value)}, {rate(pair.growth)}, while revenue "
-                        f"changed {rate(revenue.growth)}.",
+                        f"{money(pair.now.value)}, {rate(pair.growth)}, "
+                        f"{against(pair.growth, revenue.growth)} revenue "
+                        f"({rate(revenue.growth)}).",
                         [*_ids(pair), *_ids(revenue)],
                     )
                 )

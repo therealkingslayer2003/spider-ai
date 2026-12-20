@@ -296,14 +296,15 @@ class SectionWriter:
             return found
 
         draft = await self._write(prompt, ConclusionsDraft, problems, "conclusions")
+        kept = self._kept(draft.uncertainties, prompt)
         short = [t for s in draft.in_short if (t := repaired_reading(s, prompt))]
         return (
             short,
-            self._kept(draft.uncertainties, prompt),
-            self._watch(draft, by_id, report, prompt),
+            kept,
+            self._watch(draft, {u.question for u in kept}, by_id, report, prompt),
         )
 
-    def _watch(self, draft, by_id, report, prompt) -> list[WatchItem]:
+    def _watch(self, draft, questions, by_id, report, prompt) -> list[WatchItem]:
         items: list[WatchItem] = []
         used: set[str] = set()
         for row in draft.watch:
@@ -313,6 +314,8 @@ class SectionWriter:
             candidate = by_id.get(row.candidate or "")
             asked = draft.uncertainties[: row.question]
             question = asked[-1].question if len(asked) == row.question else None
+            if question not in questions:
+                question = None
             if better is None or worse is None:
                 self.notes.append("watch: dropped an item with unsupported meaning")
                 continue
