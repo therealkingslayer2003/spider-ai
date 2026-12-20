@@ -81,8 +81,16 @@ _SHARE_METRICS = {
     "diluted_shares": ("WeightedAverageNumberOfDilutedSharesOutstanding",),
 }
 _INSTANTS: dict[str, tuple[str, ...]] = {
-    "cash": ("CashAndCashEquivalentsAtCarryingValue",),
-    "long_term_debt": ("LongTermDebt", "LongTermDebtNoncurrent"),
+    "cash": (
+        "CashAndCashEquivalentsAtCarryingValue",
+        "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    ),
+    "long_term_debt": (
+        "LongTermDebt",
+        "LongTermDebtNoncurrent",
+        "LongTermDebtAndCapitalLeaseObligations",
+        "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+    ),
     "inventory": ("InventoryNet",),
 }
 # Averages and per-share amounts do not add up across quarters.
@@ -196,9 +204,7 @@ def _spans(reader: CompanyFactReader, concepts: Iterable[str], unit: str) -> _Sp
     best: list[SecFact] = []
     for concept in concepts:
         facts = [f for f in reader.facts("us-gaap", concept, unit) if f.start]
-        if facts and (
-            not best or max(f.end for f in facts) > max(f.end for f in best)
-        ):
+        if facts and (not best or max(f.end for f in facts) > max(f.end for f in best)):
             best = facts
     versions: dict[tuple[date, date], list[SecFact]] = {}
     for fact in best:

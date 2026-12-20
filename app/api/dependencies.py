@@ -24,6 +24,10 @@ from app.agents.asset_thesis.data_preparation.tools import (
     ExpectationsTool,
     MarketDataTool,
 )
+from app.agents.asset_thesis.economic.data import FinancialHistoryTool, PeersTool
+from app.agents.asset_thesis.economic.filings import RecentFilingsReader
+from app.agents.asset_thesis.economic.graph import EconomicThesisGraph, PassageLimits
+from app.agents.asset_thesis.economic.label import LabelPolicy
 from app.agents.asset_thesis.generation import GenerationPolicy
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
@@ -56,6 +60,7 @@ from app.core.config import get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.infrastructure.db.source_data_repository import SourceDataRepository
+from app.llm.base import BaseChatModelClient
 from app.llm.ollama_client import OllamaChatClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_catalysts_prompt_builder import (
@@ -401,17 +406,23 @@ def get_filing_ingestion_service() -> SecFilingIngestionService:
             get_filing_vector_index(),
         ),
         SecHtmlFilingParser(),
-        SecFilingChunkSplitter(
-            SplitterSettings(
-                max_tokens=settings.thesis_rag_chunk_max_tokens,
-                max_chars=settings.thesis_rag_chunk_max_chars,
-                overlap_tokens=settings.thesis_rag_chunk_overlap_tokens,
-                embedding_max_tokens=settings.ollama_embedding_max_input_tokens,
-                embedding_max_chars=settings.ollama_embedding_max_input_chars,
-            ),
-            get_nomic_token_counter(),
-        ),
+        get_filing_chunk_splitter(),
         get_filing_embeddings(),
+    )
+
+
+@cache
+def get_filing_chunk_splitter() -> SecFilingChunkSplitter:
+    settings = get_settings()
+    return SecFilingChunkSplitter(
+        SplitterSettings(
+            max_tokens=settings.thesis_rag_chunk_max_tokens,
+            max_chars=settings.thesis_rag_chunk_max_chars,
+            overlap_tokens=settings.thesis_rag_chunk_overlap_tokens,
+            embedding_max_tokens=settings.ollama_embedding_max_input_tokens,
+            embedding_max_chars=settings.ollama_embedding_max_input_chars,
+        ),
+        get_nomic_token_counter(),
     )
 
 
@@ -560,3 +571,58 @@ def get_thesis_freshness_policy() -> FreshnessPolicy:
         caught_up_share=settings.thesis_freshness_caught_up_share,
         volatility_days=settings.thesis_freshness_volatility_days,
     )
+
+
+def build_economic_thesis_graph(
+    llm: BaseChatModelClient, copier: BaseChatModelClient
+) -> EconomicThesisGraph:
+    """The economic thesis with chosen model clients; not behind a route yet.
+
+    ``copier`` only copies numbers out of results letters.
+    """
+    settings = get_settings()
+    sec = get_sec_client()
+    history = FinancialHistoryTool(sec, get_source_data_repository())
+    return EconomicThesisGraph(
+        sec=sec,
+        corpus_selector=SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
+        recent_filings=RecentFilingsReader(
+            sec,
+            SecHtmlFilingParser(),
+            get_filing_chunk_splitter(),
+            letter_max_chars=settings.economic_letter_max_chars,
+        ),
+        history=history,
+        market_data=get_thesis_market_data_tool(),
+        peers=PeersTool(
+            get_optional_fmp_provider(),
+            sec,
+            history,
+            max_candidates=settings.economic_peer_candidates,
+            max_peers=settings.economic_peers,
+        ),
+        retriever=get_thesis_section_retriever(),
+        llm=llm,
+        copier=copier,
+        label_policy=LabelPolicy(
+            fast_growth=settings.economic_fast_growth,
+            cyclical_drop=settings.economic_cyclical_drop,
+        ),
+        limits=PassageLimits(
+            passages=settings.economic_passages_max_chars,
+            new=settings.economic_new_passages_max_chars,
+            letter=settings.economic_letter_excerpt_max_chars,
+        ),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_economic_thesis_graph() -> EconomicThesisGraph:
+    return build_economic_thesis_graph(OllamaChatClient(), _copying_client())
+
+
+def _copying_client() -> OllamaChatClient:
+    """Reasoning off for a thinking model; others take no reasoning option."""
+    thinks = get_settings().ollama_chat_reasoning is not None
+    return OllamaChatClient(reasoning=False if thinks else None)

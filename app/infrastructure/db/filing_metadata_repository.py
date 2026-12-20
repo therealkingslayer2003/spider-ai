@@ -47,13 +47,16 @@ class SqlFilingMetadataRepository:
             key = (document.document_id, document.content_sha256)
             existing = await session.get(FilingDocumentModel, key)
             if existing is not None:
-                if (
-                    FilingDocument.model_validate_json(existing.document_json)
-                    != document
-                ):
+                stored = FilingDocument.model_validate_json(existing.document_json)
+                same_type = {"exhibit_type": document.exhibit_type}
+                if stored.model_copy(update=same_type) != document:
                     raise ValueError(
                         "Conflicting SEC document metadata for the same version"
                     )
+                # Earlier versions guessed the type from the filename; the type
+                # the SEC lists replaces that guess. Chunks only refer to the ID.
+                if document.exhibit_type not in (None, stored.exhibit_type):
+                    existing.document_json = document.model_dump_json()
                 return
             session.add(
                 FilingDocumentModel(

@@ -103,6 +103,14 @@ class Settings(BaseSettings):
         default=0.01, ge=0, lt=0.1
     )
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
+    economic_letter_max_chars: int = Field(default=36000, gt=0)
+    economic_passages_max_chars: int = Field(default=26000, gt=0)
+    economic_new_passages_max_chars: int = Field(default=12000, gt=0)
+    economic_letter_excerpt_max_chars: int = Field(default=10000, gt=0)
+    economic_fast_growth: float = Field(default=0.2, gt=0)
+    economic_cyclical_drop: float = Field(default=0.1, gt=0, lt=1)
+    economic_peer_candidates: int = Field(default=8, ge=0)
+    economic_peers: int = Field(default=4, ge=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -86,7 +86,7 @@ class MarketDataTool:
             else None
         )
         quote = await self._quote(asset, as_of, bars, history_record, gaps)
-        next_earnings = await self._next_earnings(asset, as_of, gaps)
+        next_earnings = await self.next_earnings(asset, as_of, gaps)
         benchmark: list[PriceBar] = []
         if self._benchmark is not None:
             benchmark_gaps: list[str] = []
@@ -233,7 +233,7 @@ class MarketDataTool:
         gaps.append("No market price is available for as_of.")
         return None
 
-    async def _next_earnings(
+    async def next_earnings(
         self, asset: str, as_of: datetime, gaps: list[str]
     ) -> MarketCalendarEvidence | None:
         # Only rows observed by as_of: a replay of a past as_of must not see a

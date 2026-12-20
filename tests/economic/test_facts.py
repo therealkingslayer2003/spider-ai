@@ -1,0 +1,136 @@
+"""Labels, the fact sheet, and the watch menu: every number comes from code."""
+
+from datetime import date
+
+from app.agents.asset_thesis.economic.label import LabelPolicy, stock_label
+from app.agents.asset_thesis.economic.letter import LetterFigures
+from app.agents.asset_thesis.economic.references import ReferenceBook
+from app.agents.asset_thesis.economic.sheet import SheetBuilder
+from app.agents.asset_thesis.economic.trends import Trends
+from app.agents.asset_thesis.economic.watch import next_report, watch_candidates
+from tests.economic.helpers import AS_OF, QUARTERS, figure, history, line, lines
+
+POLICY = LabelPolicy(fast_growth=0.2, cyclical_drop=0.1)
+
+
+def _company(growth=1.1, *, profit=20, one_off=0, years=(100, 110)):
+    """Revenue of 25 a quarter in 2025, ``growth`` times that in 2026."""
+    figures = []
+    for (q, y), end in QUARTERS.items():
+        base = {2024: 23, 2025: 25, 2026: 25 * growth}[y]
+        figures.append(figure("revenue", "quarter", end, base * 1e6))
+        figures.append(figure("operating_income", "quarter", end, profit / 4 * 1e6))
+    for y, value in zip((2024, 2025), years, strict=True):
+        end = date(y, 12, 31)
+        figures.append(figure("revenue", "year", end, value * 1e6))
+        figures.append(figure("operating_income", "year", end, profit * 1e6))
+    for y, value in ((2025, 75), (2026, 75 * growth)):
+        end = date(y, 9, 30)
+        figures.append(figure("revenue", "year_to_date", end, value * 1e6))
+        figures.append(figure("operating_income", "year_to_date", end, profit * 1e6))
+    if one_off:
+        for span in ("quarter", "year_to_date"):
+            figures.append(
+                figure("restructuring", span, date(2026, 9, 30), one_off * 1e6)
+            )
+    return figures
+
+
+def test_labels_follow_the_companys_own_numbers():
+    def label(**kwargs):
+        return stock_label(Trends(history(_company(**kwargs))), POLICY).type
+
+    assert label() == "steady"
+    assert label(growth=1.5) == "fast_grower"
+    assert label(years=(130, 110)) == "cyclical"
+    assert label(profit=-5) == "loss_making"
+
+
+def test_one_bad_charge_does_not_make_a_company_loss_making():
+    figures = _company(profit=-2, one_off=12)
+    result = stock_label(Trends(history(figures)), POLICY)
+
+    assert result.type == "recovering"
+    assert "special costs" in (result.distortion or "")
+
+
+def _builder(figures, **sources):
+    sources = {"lines": None, "prior_lines": None, "annual_lines": None} | sources
+    return SheetBuilder(
+        Trends(history(figures)), ReferenceBook(), retrieved_at=AS_OF, **sources
+    )
+
+
+def test_margin_is_shown_with_and_without_special_costs():
+    sheet = _builder(_company(profit=20, one_off=2)).build([])
+    margin = next(t for _, t in sheet.results if t.startswith("Operating profit in Q3"))
+
+    # 5.0 of 27.5 is 18.2%; with the 2.0 charge added back, 7.0 is 25.5%.
+    assert "18.2% of revenue, against 20.0% a year earlier" in margin
+    assert "Without them: 25.5% against 20.0%, +5.5 points" in margin
+
+
+def test_years_on_an_old_basis_are_not_compared_with_new_quarters():
+    figures = [
+        f.model_copy(update={"old_basis": True}) if f.span == "year" else f
+        for f in _company()
+    ]
+    sheet = _builder(figures).build([])
+
+    assert "do not compare them with recent quarters" in sheet.results[0][1]
+
+
+def _two_lines():
+    q3, q3_before = date(2026, 9, 30), date(2025, 9, 30)
+    current = lines(
+        line("Network", {q3: 16.5e6, q3_before: 15e6}, nine=(q3_before, 45e6)),
+        line("Services", {q3: 12e6, q3_before: 10e6}, nine=(q3_before, 30e6)),
+    )
+    annual = lines(
+        line("Network", {}, year=(date(2025, 12, 31), 60e6)),
+        line("Services", {}, year=(date(2025, 12, 31), 40e6)),
+        form="10-K",
+    )
+    return current, annual
+
+
+def test_watch_levels_are_computed_from_the_year_ago_quarter():
+    current, annual = _two_lines()
+    builder = _builder(_company(), lines=current, annual_lines=annual)
+    report = next_report(builder, date(2027, 1, 28))
+    assert report is not None
+    menu = {
+        c.measure: c.level for c in watch_candidates(builder, LetterFigures(), report)
+    }
+
+    assert report.period == "Q4 FY2026"
+    assert "10-K" in report.where and "Jan 28, 2027" in report.when
+    # 25.0 a year earlier, growing 10% as in the last quarter.
+    assert menu["Revenue in Q4 FY2026"].startswith("$27.5 million would keep growth")
+    # The year's 60 minus nine months' 45 is 15; at +10% that is 16.5.
+    assert (
+        "takes $16.5 million in Q4 FY2026, against $15.0 million"
+        in (menu["Network revenue growth"])
+    )
+    # 15 and 10 a year ago: total +10% is 27.5, Network gives 16.5, Services 11.
+    assert (
+        "Services must grow about +10.0%"
+        in (menu["Balance between Network and Services"])
+    )
+
+
+def test_no_level_is_invented_across_a_change_of_basis():
+    figures = [
+        f.model_copy(update={"old_basis": True}) if f.end < date(2026, 1, 1) else f
+        for f in _company()
+    ]
+    current, annual = _two_lines()
+    builder = _builder(figures, lines=current, annual_lines=annual)
+    report = next_report(builder, None)
+    assert report is not None
+    menu = {
+        c.measure: c.level for c in watch_candidates(builder, LetterFigures(), report)
+    }
+
+    assert "Revenue in Q4 FY2026" not in menu
+    assert "Keeping that pace" not in menu["Network revenue growth"]

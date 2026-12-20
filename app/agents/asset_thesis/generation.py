@@ -8,6 +8,7 @@ backoff retries. There are no other loops.
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -90,6 +91,46 @@ async def generate_section[T: BaseModel](
         except _SCHEMA_ERRORS:
             # Keep the first valid draft; resolve() removes its unknown labels.
             notes.append(f"{stage}: citation retry failed validation; kept first")
+    return SectionGeneration(draft=draft, notes=notes)
+
+
+async def generate_checked[T: BaseModel](
+    llm: BaseChatModelClient,
+    prompt: str,
+    schema: type[T],
+    problems: Callable[[T], list[str]],
+    retry_prompt: Callable[[str, list[str]], str],
+    *,
+    stage: str,
+    policy: GenerationPolicy,
+) -> SectionGeneration[T]:
+    """Generate a draft; when code finds problems, retry once with the list.
+
+    The draft with fewer problems is returned. The caller repairs what is left.
+    """
+    notes: list[str] = []
+    try:
+        draft = await _generate(llm, prompt, schema, policy, stage)
+        found = problems(draft)
+    except _SCHEMA_ERRORS as exc:
+        logger.warning("thesis.generate.schema_retry stage=%s error=%s", stage, exc)
+        draft, found = None, [f"The answer did not match the fields: {exc}"]
+    if not found and draft is not None:
+        return SectionGeneration(draft=draft)
+    notes.append(f"{stage}: retried ({'; '.join(found)})")
+    try:
+        second = await _generate(
+            llm, retry_prompt(prompt, found), schema, policy, stage
+        )
+    except _SCHEMA_ERRORS as exc:
+        if draft is None:
+            raise ServiceError(
+                f"Thesis {stage} returned invalid structured output."
+            ) from exc
+        notes.append(f"{stage}: retry failed validation; kept the first answer")
+        return SectionGeneration(draft=draft, notes=notes)
+    if draft is None or len(problems(second)) <= len(found):
+        draft = second
     return SectionGeneration(draft=draft, notes=notes)
 
 

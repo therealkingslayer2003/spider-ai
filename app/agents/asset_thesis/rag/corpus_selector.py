@@ -120,7 +120,7 @@ class SecFilingCorpusSelector:
                         form=form,
                         exhibit_type=exhibit,
                         source_url=HttpUrl(url),
-                        published_at=_accepted_at(row),
+                        published_at=accepted_at(row),
                         report_period_end=_optional_date(row.get("reportDate")),
                     ),
                     raw,
@@ -131,7 +131,7 @@ class SecFilingCorpusSelector:
         return documents
 
 
-def _accepted_at(row: dict[str, Any]) -> datetime:
+def accepted_at(row: dict[str, Any]) -> datetime:
     accepted = row.get("acceptanceDateTime")
     if accepted:
         moment = datetime.fromisoformat(str(accepted).replace("Z", "+00:00"))

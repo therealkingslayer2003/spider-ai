@@ -15,8 +15,11 @@ logger = logging.getLogger(__name__)
 
 
 class OllamaChatClient(BaseChatModelClient):
-    def __init__(self) -> None:
+    def __init__(self, *, reasoning: bool | None = None) -> None:
+        """``reasoning=False`` suits copying tasks, where thinking only adds time."""
         self._settings = get_settings()
+        if reasoning is None:
+            reasoning = self._settings.ollama_chat_reasoning
 
         self._model_name = self._settings.ollama_chat_model
         self._llm = ChatOllama(
@@ -25,7 +28,7 @@ class OllamaChatClient(BaseChatModelClient):
             temperature=self._settings.ollama_temperature,
             num_ctx=self._settings.ollama_num_ctx,
             num_predict=self._settings.ollama_num_predict,
-            reasoning=self._settings.ollama_chat_reasoning,
+            reasoning=reasoning,
         )
 
     @overload
