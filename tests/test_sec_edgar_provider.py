@@ -51,28 +51,55 @@ async def test_numeric_cik_needs_no_ticker_lookup():
 
 
 @pytest.mark.asyncio
-async def test_exhibit_index_finds_prefixed_html_files():
+async def test_exhibits_are_found_by_sec_document_type_not_file_name():
+    def row(name: str, kind: str, label: str = "") -> str:
+        return (
+            f'<tr><td>1</td><td>{label}</td><td><a href="/Archives/x/{name}">{name}'
+            f"</a></td><td>{kind}</td><td>10</td></tr>"
+        )
+
+    page = (
+        "<table><tr><th>Seq</th></tr>"
+        + row("abc-20261023.htm", "8-K")
+        + row("q326shareholderletter.htm", "EX-99.1")
+        + row("photo.jpg", "GRAPHIC")
+        + row("abc.xsd", "EX-101.SCH")
+        + row("0001-26-000003.txt", "&nbsp;")
+        + "</table>"
+    ).encode()
+
     class OfflineSec(SecEdgarClient):
         async def _get(self, url: str):
-            return {
-                "directory": {
-                    "item": [
-                        {"name": "d123ex991.htm"},
-                        {"name": "ma09302026-exx991xearnings.htm"},
-                        {"name": "0001-index.html"},
-                        {"name": "report.htm"},
-                        {"name": "ex101.xml"},
-                    ]
-                }
-            }
+            assert url.endswith("/0000000123-26-000003-index.htm")
+            return page
 
-    urls = await OfflineSec("Research contact@example.com").html_exhibits(
+    exhibits = await OfflineSec("Research contact@example.com").html_exhibits(
         "0000000123", "0000000123-26-000003"
     )
-    assert [url.rsplit("/", 1)[-1] for url in urls] == [
-        "d123ex991.htm",
-        "ma09302026-exx991xearnings.htm",
+    assert [(e.url.rsplit("/", 1)[-1], e.exhibit_type) for e in exhibits] == [
+        ("q326shareholderletter.htm", "EX-99.1")
     ]
+
+
+def test_latest_results_filing_is_kept_after_the_lookback():
+    def row(form: str, filed: str, items: str = "") -> dict:
+        return {
+            "form": form,
+            "filingDate": filed,
+            "acceptanceDateTime": f"{filed}T12:00:00.000Z",
+            "accessionNumber": filed,
+            "items": items,
+        }
+
+    rows = [
+        row("10-K", "2026-02-01"),
+        row("8-K", "2026-04-30", "2.02,9.01"),
+        row("8-K", "2026-07-30", "2.02,9.01"),
+        row("8-K", "2026-11-20", "5.02"),
+    ]
+    as_of = datetime(2026, 12, 17, 21, tzinfo=UTC)
+    recent = select_filings(rows, as_of)["recent_8k"]
+    assert [r["filingDate"] for r in recent] == ["2026-11-20", "2026-07-30"]
 
 
 @pytest.mark.asyncio

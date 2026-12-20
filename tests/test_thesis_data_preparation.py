@@ -31,7 +31,10 @@ from app.infrastructure.db.source_data_repository import (
 )
 from app.market_data.providers import MarketDataProviderError
 from app.market_data.sec_company_facts import normalize_company_facts
-from app.market_data.sec_edgar_provider import SecSourceNotFoundError
+from app.market_data.sec_edgar_provider import (
+    FilingExhibit,
+    SecSourceNotFoundError,
+)
 
 CIK = "0000000123"
 # Thursday 2026-07-02 14:00 ET (market open) and 18:00 ET (closed).
@@ -443,8 +446,8 @@ class _FakeSec:
         self.facts_calls += 1
         return _company_facts()
 
-    async def html_exhibits(self, cik: str, accession: str) -> list[str]:
-        return [_url(accession, "d1ex991.htm")]
+    async def html_exhibits(self, cik: str, accession: str) -> list[FilingExhibit]:
+        return [FilingExhibit(_url(accession, "d1ex991.htm"), "EX-99.1")]
 
     async def document(self, url: str) -> bytes:
         if url not in self.documents:
@@ -655,15 +658,6 @@ async def test_yfinance_history_provider_normalizes_frames_to_eastern_days():
     ((started, close),) = await provider.intraday_minutes("exm")
     assert close == 150.0 and started.utcoffset() is not None
     assert await provider.next_earnings_date("exm") == date(2026, 7, 30)
-
-
-def test_exhibit_names_with_extra_x_are_recognized():
-    from app.agents.asset_thesis.rag.corpus_selector import _exhibit_type
-
-    assert _exhibit_type("ma09302026-exx991xearnings.htm") == "EX-99.1"
-    assert _exhibit_type("d123ex99-1.htm") == "EX-99.1"
-    assert _exhibit_type("exhibit101.htm") == "EX-10.1"
-    assert _exhibit_type("ma-20261029.htm") is None
 
 
 def test_net_income_falls_back_to_profit_loss():

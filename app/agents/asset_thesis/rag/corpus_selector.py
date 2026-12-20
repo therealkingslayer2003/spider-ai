@@ -2,13 +2,13 @@
 
 Selection follows the fixed research boundary: the latest 10-K, the latest
 10-Q filed after it, and 8-Ks (with HTML exhibits) from the 90 days before
-``as_of``. Indexing reuses the explicit-document ingestion service. Corpus IDs
-exclude the research ``as_of``, so a later run that selects the same document
-versions reuses the ready corpus instead of embedding again.
+``as_of``, always including the latest results announcement. Indexing reuses the
+explicit-document ingestion service. Corpus IDs exclude the research ``as_of``,
+so a later run that selects the same document versions reuses the ready corpus
+instead of embedding again.
 """
 
 import logging
-import re
 from datetime import date, datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -31,8 +31,6 @@ from app.market_data.sec_edgar_provider import (
 
 logger = logging.getLogger(__name__)
 _EASTERN = ZoneInfo("America/New_York")
-# Matches ex99-1, ex991, exhibit99.1, and names such as ...-exx991xearnings.htm.
-_EXHIBIT = re.compile(r"ex(?:hibit)?[-_ x]?(\d+)(?:[._-](\d+))?", re.IGNORECASE)
 _HTML_SUFFIXES = (".htm", ".html")
 
 
@@ -101,8 +99,8 @@ class SecFilingCorpusSelector:
         else:
             selection.gaps.append(f"{form} {accession} has no HTML primary document.")
         if form == "8-K":
-            for url in await self._client.html_exhibits(cik, accession):
-                targets.append((url, _exhibit_type(url.rsplit("/", 1)[-1])))
+            for exhibit in await self._client.html_exhibits(cik, accession):
+                targets.append((exhibit.url, exhibit.exhibit_type))
 
         documents: list[tuple[FilingDocument, bytes]] = []
         for url, exhibit in targets:
@@ -148,18 +146,3 @@ def _optional_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)) if value else None
     except ValueError:
         return None
-
-
-def _exhibit_type(filename: str) -> str | None:
-    match = _EXHIBIT.search(filename)
-    if match is None:
-        return None
-    major, minor = match.groups()
-    if minor:
-        return f"EX-{int(major)}.{int(minor)}"
-    # Unseparated names such as ex991 or ex101: 8-K exhibits are mostly 99.x
-    # (press releases) and 10.x (material contracts).
-    for prefix in ("99", "10"):
-        if len(major) > len(prefix) and major.startswith(prefix):
-            return f"EX-{prefix}.{int(major[len(prefix) :])}"
-    return f"EX-{int(major)}"
