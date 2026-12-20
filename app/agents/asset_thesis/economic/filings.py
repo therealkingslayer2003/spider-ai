@@ -9,7 +9,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import Any, cast
 
@@ -38,10 +38,19 @@ _EXCERPT_CHARS = 500
 # A results letter ends with legal text and full statements that code reads better.
 _LETTER_END = re.compile(
     r"forward[- ]looking statements?|non-gaap financial measures|"
+    r"actual results (?:may|could) differ|"
     r"condensed consolidated|consolidated (?:statements?|balance sheets?)|"
     r"webcast|conference call|about (?:the )?company",
     re.IGNORECASE,
 )
+# 8-K items that can change the picture whatever the figures say, gravest first:
+# restated accounts, bankruptcy, delisting, change of control, leadership, write-down,
+# auditor change, closed deal, new agreement.
+_EVENT_ITEMS = ("4.02", "1.03", "3.01", "5.01", "5.02", "2.06", "4.01", "2.01", "1.01")
+_EVENT_DAYS = 120
+_ITEM = re.compile(r"\bitem\s+(\d\.\d\d)", re.IGNORECASE)
+_EVENT_END = re.compile(r"^\W*(?:signatures?\b|exhibit index)", re.IGNORECASE)
+_OUTLOOK_TABLE = re.compile(r"outlook[^\n]*\|", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -72,6 +81,7 @@ class RecentFilings:
     lines: LineSource | None = None
     prior_lines: LineSource | None = None
     annual_lines: LineSource | None = None
+    events: list[Passage] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
 
 
@@ -83,11 +93,13 @@ class RecentFilingsReader:
         splitter: FilingChunkSplitter,
         *,
         letter_max_chars: int,
+        max_events: int,
     ) -> None:
         self._client = client
         self._parser = parser
         self._splitter = splitter
         self._letter_max_chars = letter_max_chars
+        self._max_events = max_events
 
     async def read(
         self, *, cik: str, as_of: datetime, filings: list[dict[str, Any]]
@@ -120,6 +132,7 @@ class RecentFilingsReader:
         if result.lines is None or not result.lines.lines:
             result.gaps.append("The latest report tags no revenue by business line.")
 
+        result.events = await self._events(cik, as_of, ordered)
         letters: list[ReadFiling] = []
         for row in [r for r in ordered if is_results_filing(r)][:4]:
             letter = await self._letter(cik, as_of, row)
@@ -132,6 +145,33 @@ class RecentFilingsReader:
         if result.letter is None:
             result.gaps.append("No results letter was found in the latest 8-Ks.")
         return result
+
+    async def _events(
+        self, cik: str, as_of: datetime, ordered: list[dict[str, Any]]
+    ) -> list[Passage]:
+        """What recent 8-Ks announced, such as a new chief executive.
+
+        Retrieval misses these: a question about risks does not sound like a
+        sentence about a resignation.
+        """
+        since = as_of.date() - timedelta(days=_EVENT_DAYS)
+        found = []
+        for row in ordered:
+            items = str(row.get("items") or "").split(",")
+            ranks = [_EVENT_ITEMS.index(i) for i in items if i in _EVENT_ITEMS]
+            recent = date.fromisoformat(row["filingDate"]) >= since
+            if row.get("form") == "8-K" and ranks and recent:
+                found.append((min(ranks), row))
+        passages = []
+        for _, row in sorted(found, key=lambda pair: pair[0])[: self._max_events]:
+            url = _primary_url(cik, row)
+            try:
+                html = await self._client.document(url)
+            except SecSourceNotFoundError:
+                continue
+            read = await self._passages(cik, as_of, row, url, None, html)
+            passages += _event_body(read)
+        return passages
 
     async def _report(
         self, cik: str, as_of: datetime, row: dict[str, Any]
@@ -158,10 +198,7 @@ class RecentFilingsReader:
             found = await self._passages(
                 cik, as_of, row, exhibit.url, exhibit.exhibit_type, html
             )
-            for index, passage in enumerate(found):
-                # The end marker also opens some letters, as a note on page one.
-                if index > 5 and _LETTER_END.search(passage.text[:120]):
-                    break
+            for passage in found[: _letter_end(found)]:
                 if used + len(passage.text) > self._letter_max_chars:
                     break
                 used += len(passage.text)
@@ -210,6 +247,42 @@ class RecentFilingsReader:
             )
             for chunk in chunks
         ]
+
+
+def _event_body(passages: list[Passage]) -> list[Passage]:
+    """The announcement itself, without the cover page and the signatures."""
+    start = next(
+        (
+            i
+            for i, p in enumerate(passages)
+            if any(number in _EVENT_ITEMS for number in _ITEM.findall(p.text))
+        ),
+        None,
+    )
+    if start is None:
+        return []
+    kept = []
+    for passage in passages[start : start + 3]:
+        items = _ITEM.findall(passage.text[:40])
+        if _EVENT_END.search(passage.text) or any(i not in _EVENT_ITEMS for i in items):
+            break
+        kept.append(passage)
+    return kept
+
+
+def _letter_end(passages: list[Passage]) -> int:
+    """Where the legal part starts, unless the outlook table still follows.
+
+    Some letters open with a legal note, and a footnote about non-GAAP measures
+    may stand right before the outlook.
+    """
+    for index in range(6, len(passages)):
+        following = passages[index + 1 : index + 5]
+        if _LETTER_END.search(passages[index].text[:200]) and not any(
+            _OUTLOOK_TABLE.search(p.text) for p in following
+        ):
+            return index
+    return len(passages)
 
 
 def _primary_url(cik: str, row: dict[str, Any]) -> str:

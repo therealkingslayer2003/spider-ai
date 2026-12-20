@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     economic_cyclical_drop: float = Field(default=0.1, gt=0, lt=1)
     economic_peer_candidates: int = Field(default=8, ge=0)
     economic_peers: int = Field(default=4, ge=0)
+    economic_events: int = Field(default=4, ge=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -27,7 +27,7 @@ from app.domain.schemas.economic_data import (
 )
 from app.market_data.sec_fact_reader import CompanyFactReader, SecFact, latest_filed
 
-HISTORY_VERSION = "financial-history-v1"
+HISTORY_VERSION = "financial-history-v2"
 _EASTERN = ZoneInfo("America/New_York")
 _YEAR = range(350, 381)
 _QUARTER = range(80, 101)
@@ -90,6 +90,17 @@ _INSTANTS: dict[str, tuple[str, ...]] = {
         "LongTermDebtNoncurrent",
         "LongTermDebtAndCapitalLeaseObligations",
         "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+    ),
+    "debt_due_within_year": (
+        "DebtCurrent",
+        "ShortTermBorrowings",
+        "LongTermDebtCurrent",
+    ),
+    "short_term_investments": (
+        "ShortTermInvestments",
+        "MarketableSecuritiesCurrent",
+        "DebtSecuritiesCurrent",
+        "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
     ),
     "inventory": ("InventoryNet",),
 }

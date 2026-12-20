@@ -63,3 +63,14 @@ def test_only_sentences_absent_from_the_last_report_are_new():
     )
 
     assert [p.text for p in found] == [ruling]
+
+
+def test_a_contract_right_and_a_split_table_amount_are_facts():
+    book = ReferenceBook()
+    book.passage(passage("Remaining authorization | $ | 5,568 | million"))
+
+    def problems(text):
+        return fact_problems("x", Fact(text=text, refs=["E1"]), book)
+
+    assert problems("It has $5,568 left and may elect to pay in shares.") == []
+    assert problems("Demand may fall.") != []

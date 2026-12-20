@@ -110,19 +110,21 @@ async def test_plans_get_ids_and_lose_unsupported_progress(make_writer):
     assert plans[0].progress is None
 
 
-async def test_watch_levels_come_from_code(make_writer):
-    draft = {
+def _conclusions() -> dict:
+    return {
         "in_short": ["It builds a plant."],
         "uncertainties": [
             {
                 "question": "Will the plant fill up?",
                 "why_open": {"text": "It opens in 2027.", "refs": ["E1"]},
+                "reading": "Demand is there.",
                 "holds_if": "Orders arrive before it opens.",
                 "breaks_if": "It opens without orders.",
             }
         ],
         "watch": [
             {
+                "question": 1,
                 "candidate": "W1",
                 "event": None,
                 "refs": [],
@@ -131,12 +133,31 @@ async def test_watch_levels_come_from_code(make_writer):
             }
         ],
     }
-    writer, _, sheet = make_writer(draft)
-    report = NextReport("Q4 FY2026", date(2026, 12, 31), "In January.", "The 10-K.")
-    menu = [WatchCandidate("W1", "Revenue", "$10 million keeps the pace.", ())]
 
-    _, uncertainties, watch = await writer.conclusions(FRAME, sheet, "", menu, report)
+
+REPORT = NextReport("Q4 FY2026", date(2026, 12, 31), "In January.", "The 10-K.")
+MENU = [WatchCandidate("W1", "Revenue", "$10 million keeps the pace.", ())]
+
+
+async def test_watch_levels_come_from_code(make_writer):
+    writer, _, sheet = make_writer(_conclusions())
+
+    _, uncertainties, watch = await writer.conclusions(FRAME, sheet, "", MENU, REPORT)
 
     assert uncertainties[0].why_open.refs == ["E1"]
     assert watch[0].level == "$10 million keeps the pace."
     assert (watch[0].when, watch[0].where) == ("In January.", "The 10-K.")
+    assert watch[0].question == "Will the plant fill up?"
+
+
+async def test_a_conflict_in_the_figures_must_be_addressed(make_writer):
+    writer, model, sheet = make_writer(_conclusions(), _conclusions())
+    text = "Profit rose, but cash from operations fell 25%."
+    sheet.tensions = [(writer.book.figure(text, []), text)]
+
+    await writer.conclusions(FRAME, sheet, "", MENU, REPORT)
+    assert "nobody explains F2" in model.prompts[1]
+
+    model.answers = [_conclusions()]
+    await writer.conclusions(FRAME, sheet, "Cash fell. [F2]", MENU, REPORT)
+    assert len(model.prompts) == 3

@@ -342,7 +342,10 @@ class EconomicThesisGraph:
         return {"catalysts": catalysts}
 
     async def write_plans(self, state: EconomicState) -> EconomicState:
-        passages = await self._passages(state, _PLANS, self._letter(state))
+        carried = self._carried(state, state["changes"], state["catalysts"])
+        passages = await self._passages(
+            state, _PLANS, self._letter(state), carried=carried
+        )
         with llm_stage("plans"):
             plans = await state["writer"].plans(
                 state["frame"], state["sheet"], state["letter"], passages
@@ -350,7 +353,12 @@ class EconomicThesisGraph:
         return {"plans": plans}
 
     async def write_risks(self, state: EconomicState) -> EconomicState:
-        passages = await self._passages(state, _RISKS, self._new(state))
+        carried = self._carried(
+            state, state["changes"], state["catalysts"], state["plans"]
+        )
+        passages = await self._passages(
+            state, _RISKS, self._new(state), carried=carried
+        )
         with llm_stage("risks"):
             risks = await state["writer"].risks(
                 state["frame"],
@@ -428,12 +436,16 @@ class EconomicThesisGraph:
     # -- passages --------------------------------------------------------------
 
     def _new(self, state: EconomicState) -> list[Passage]:
+        """Company announcements first, then what the latest report says anew."""
         recent = state["recent"]
         if recent.report is None or recent.prior_report is None:
-            return []
-        return new_passages(
-            recent.report, recent.prior_report, max_chars=self._limits.new
-        )
+            return recent.events
+        return [
+            *recent.events,
+            *new_passages(
+                recent.report, recent.prior_report, max_chars=self._limits.new
+            ),
+        ]
 
     def _letter(self, state: EconomicState) -> list[Passage]:
         letter = state["recent"].letter
@@ -444,8 +456,17 @@ class EconomicThesisGraph:
         state: EconomicState,
         questions: tuple[str, ...],
         first: Iterable[Passage] = (),
+        *,
+        carried: Iterable[str] = (),
     ) -> list[str]:
-        """``first`` passages, then retrieved ones, within the prompt's limit."""
+        """Carried, then ``first``, then retrieved passages, within the limit.
+
+        ``carried`` are passages earlier steps cited: a plan to buy a company can
+        only be listed if the passage announcing it is shown again.
+        """
+        book = state["writer"].book
+        kept = list(carried)
+        room = self._limits.passages - len(book.text(kept))
         corpus = corpus_reference(state["entity"], state["selection"])
         if corpus is None:
             raise ServiceError(f"The filing index of {state['asset']} is not ready.")
@@ -458,12 +479,20 @@ class EconomicThesisGraph:
         )
         given = list(first)
         seen = {p.evidence.evidence_id for p in given}
+        seen |= {record.evidence_id for record in book.sources(kept)}
         for excerpt in bundle.excerpts:
             evidence = filing_evidence(excerpt, retrieved_at=state["as_of"])
             if evidence.evidence_id not in seen:
                 section = " > ".join(excerpt.source.section_path)
                 given.append(Passage(excerpt.text, section, evidence))
-        return self._cited(state, _within(given, self._limits.passages))
+        shown = self._cited(state, _within(given, room))
+        return list(dict.fromkeys([*kept, *shown]))
+
+    def _carried(self, state: EconomicState, *parts: object) -> list[str]:
+        refs = {ref for part in parts for ref in cited_refs(part)}
+        return sorted(
+            (r for r in refs if r.startswith("E")), key=lambda ref: int(ref[1:])
+        )
 
     def _cited(self, state: EconomicState, passages: list[Passage]) -> list[str]:
         return [state["writer"].book.passage(p) for p in passages]

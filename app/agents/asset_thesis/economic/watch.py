@@ -9,7 +9,12 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from app.agents.asset_thesis.economic.letter import LetterFigures, amount_range
+from app.agents.asset_thesis.economic.letter import (
+    LetterFigures,
+    Outlook,
+    amount_range,
+    measured,
+)
 from app.agents.asset_thesis.economic.sheet import LinePoint, SheetBuilder
 from app.agents.asset_thesis.economic.words import (
     money,
@@ -38,6 +43,12 @@ class NextReport:
     when: str
     where: str
 
+    @property
+    def year_ago(self) -> str:
+        """ "Q4 FY2026" is compared with "Q4 FY2025"."""
+        head, year = self.period.rsplit("FY", 1)
+        return f"{head}FY{int(year) - 1}"
+
 
 def next_report(sheet: SheetBuilder, results_date: date | None) -> NextReport | None:
     trends = sheet.trends
@@ -65,11 +76,11 @@ def watch_candidates(
 ) -> list[WatchCandidate]:
     found: list[tuple[str, str, tuple[str, ...]]] = []
     found += _revenue(sheet, letter, report)
-    found += _lines(sheet, report)
+    found += _lines(sheet, letter, report)
     found += _margin(sheet)
     found += _other_outlook(letter, report)
     found += _measures(sheet, letter)
-    found += _cash(sheet)
+    found += _cash(sheet, report)
     return [
         WatchCandidate(f"W{number}", measure, level, refs)
         for number, (measure, level, refs) in enumerate(found, 1)
@@ -85,21 +96,12 @@ def _revenue(sheet, letter: LetterFigures, report: NextReport):
     comparable = (
         year_ago is not None and latest is not None and not year_ago.old_basis
     ) or (year_ago is not None and latest is not None and latest.now.old_basis)
-    expected = next(
-        (
-            o
-            for o in letter.outlook
-            if o.kind == "revenue" and o.item.period == report.period
-        ),
-        None,
-    )
+    expected = _forecast(letter, report)
     measure = f"Revenue in {report.period}"
     if expected is not None:
         text = f"Management expects {amount_range(expected.item)}."
         if comparable and year_ago:
-            low = expected.item.low / year_ago.value - 1
-            high = expected.item.high / year_ago.value - 1
-            growth = rate(low) if low == high else f"{rate(low)} to {rate(high)}"
+            growth = _growth_range(expected, year_ago.value)
             text += (
                 f" A year earlier it was {money(year_ago.value)}, so that is growth "
                 f"of {growth}"
@@ -123,6 +125,37 @@ def _revenue(sheet, letter: LetterFigures, report: NextReport):
             (),
         )
     ]
+
+
+def _forecast(letter: LetterFigures, report: NextReport) -> Outlook | None:
+    return next(
+        (
+            o
+            for o in letter.outlook
+            if o.kind == "revenue" and o.item.period == report.period
+        ),
+        None,
+    )
+
+
+def _implied_growth(sheet, letter, report) -> str | None:
+    """What management's revenue forecast means against the year-ago quarter."""
+    expected = _forecast(letter, report)
+    year_ago = sheet.trends.history.get(
+        "revenue", "quarter", report.end - timedelta(days=364)
+    )
+    latest = sheet.trends.history.get("revenue", "quarter", sheet.trends.latest)
+    if expected is None or year_ago is None or latest is None:
+        return None
+    if year_ago.old_basis != latest.old_basis:
+        return None
+    week = ", helped by an extra week" if expected.extra_week else ""
+    return _growth_range(expected, year_ago.value) + week
+
+
+def _growth_range(expected: Outlook, base: float) -> str:
+    low, high = rate(expected.item.low / base - 1), rate(expected.item.high / base - 1)
+    return low if low == high else f"{low} to {high}"
 
 
 def _year_ago_line(sheet, point: LinePoint, report: NextReport) -> float | None:
@@ -166,7 +199,7 @@ def _year_ago_line(sheet, point: LinePoint, report: NextReport) -> float | None:
     return year - nine if year is not None and nine is not None else None
 
 
-def _lines(sheet, report: NextReport):
+def _lines(sheet, letter: LetterFigures, report: NextReport):
     points = [
         p
         for p in sheet.line_points(sheet.lines, _QUARTER)
@@ -193,10 +226,14 @@ def _lines(sheet, report: NextReport):
         if prior is not None:
             text += f", after {rate(prior.growth or 0)} the quarter before"
         base = None if changed_basis else _year_ago_line(sheet, point, report)
+        implied = _implied_growth(sheet, letter, report)
         if base and base > 0:
             bases[point.line.key] = base
             text += (
-                f". Keeping that pace takes {money(base * (1 + growth))} in "
+                f". It was {money(base)} in {report.year_ago}. For the whole company, "
+                f"management's forecast means growth of {implied}"
+                if implied
+                else f". Keeping that pace takes {money(base * (1 + growth))} in "
                 f"{report.period}, against {money(base)} a year earlier"
             )
         name = re.sub(r"\s+revenues?$", "", point.line.name, flags=re.IGNORECASE)
@@ -284,33 +321,42 @@ def _other_outlook(letter: LetterFigures, report: NextReport):
 def _measures(sheet, letter: LetterFigures):
     rows = []
     for measure in letter.measures:
-        if measure.change is None:
+        if measure.change is not None:
+            text = f"It changed {measure.change:+g}% in the last quarter"
+            if measure.prior_change is not None:
+                text += f", after {measure.prior_change:+g}% the quarter before"
+        elif measure.value is not None and measure.prior_value is not None:
+            now = measured(measure.value, measure.unit, measure.counted)
+            before = measured(measure.prior_value, measure.unit)
+            text = (
+                f"It was {now} in the last quarter, after {before} the quarter before"
+            )
+        else:
             continue
-        text = f"It changed {measure.change:+g}% in the last quarter"
-        if measure.prior_change is not None:
-            text += f", after {measure.prior_change:+g}% the quarter before"
         rows.append((measure.name, f"{text}.", measure.refs))
     return rows[:6]
 
 
-def _cash(sheet):
-    trends = sheet.trends
-    span, end = trends.recent_span, trends.recent_end
-    get = trends.history.get
-    flow = get("operating_cash_flow", span, end)
-    spent = get("capital_spending", span, end)
-    if flow is None or spent is None:
-        return []
-    free = flow.value - spent.value
-    paid = sum(f.value for m in ("buybacks", "dividends") if (f := get(m, span, end)))
-    period = sheet.period(span, flow.end)
-    rows = [
+def _cash(sheet, report: NextReport):
+    """One quarter, like the next report; nine months say nothing about twelve."""
+    rows = []
+    for end, label in (
+        (sheet.trends.latest, "in the last quarter"),
         (
-            "Cash left after capital spending",
-            f"{money(free)} in {period}"
-            + (f", against {money(paid)} of buybacks and dividends" if paid else "")
-            + ".",
+            report.end - timedelta(days=364),
+            f"in {report.year_ago}",
+        ),
+    ):
+        flow = sheet.trends.history.get("operating_cash_flow", "quarter", end)
+        spent = sheet.trends.history.get("capital_spending", "quarter", end)
+        if flow is not None and spent is not None:
+            rows.append(f"{money(flow.value - spent.value)} {label}")
+    if not rows:
+        return []
+    return [
+        (
+            f"Cash left after capital spending in {report.period}",
+            f"It was {' and '.join(rows)}.",
             (),
         )
     ]
-    return rows

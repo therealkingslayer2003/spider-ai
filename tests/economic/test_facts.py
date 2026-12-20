@@ -8,6 +8,7 @@ from app.agents.asset_thesis.economic.references import ReferenceBook
 from app.agents.asset_thesis.economic.sheet import SheetBuilder
 from app.agents.asset_thesis.economic.trends import Trends
 from app.agents.asset_thesis.economic.watch import next_report, watch_candidates
+from app.agents.asset_thesis.economic.words import pace
 from tests.economic.helpers import AS_OF, QUARTERS, figure, history, line, lines
 
 POLICY = LabelPolicy(fast_growth=0.2, cyclical_drop=0.1)
@@ -134,3 +135,40 @@ def test_no_level_is_invented_across_a_change_of_basis():
 
     assert "Revenue in Q4 FY2026" not in menu
     assert "Keeping that pace" not in menu["Network revenue growth"]
+
+
+def test_profit_up_with_cash_down_is_pointed_out():
+    now, before = QUARTERS[3, 2026], QUARTERS[3, 2025]
+    figures = [
+        figure("revenue", "quarter", now, 100),
+        figure("operating_income", "year_to_date", now, 60),
+        figure("operating_income", "year_to_date", before, 40),
+        figure("revenue", "year_to_date", now, 300),
+        figure("revenue", "year_to_date", before, 280),
+        figure("operating_cash_flow", "year_to_date", now, 30),
+        figure("operating_cash_flow", "year_to_date", before, 60),
+    ]
+
+    texts = [text for _, text in _builder(figures).build([]).tensions]
+
+    assert any("rose to $60" in t and "fell 50.0%" in t for t in texts)
+
+
+def test_the_word_for_a_change_in_growth():
+    assert pace(0.05, 0.10) == "slower than before"
+    assert pace(0.10, 0.05) == "faster than before"
+    assert pace(0.110, 0.102) == "about the same pace"
+    assert pace(-0.05, 0.12) == "a fall after growth"
+    assert pace(-0.30, -0.40) == "a smaller fall"
+    assert pace(-0.40, -0.30) == "a deeper fall"
+
+
+def test_lines_that_sell_to_each_other_are_explained():
+    quarters = {QUARTERS[3, 2026]: 20e6, QUARTERS[3, 2025]: 18e6}
+    both = lines(line("Chips", quarters), line("Factory", quarters))
+
+    rows = _builder(_company(), lines=both).build([]).lines
+
+    assert any(
+        "sell to each other and add up to $40.0 million" in text for _, text in rows
+    )

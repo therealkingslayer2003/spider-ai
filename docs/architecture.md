@@ -120,6 +120,21 @@ Thesis Mode runs at `POST /api/v1/asset/thesis`: `AssetThesisService` invokes
 `StockAssetThesis`; the service then saves it. See [Thesis Mode v1](thesis_mode_v1.md)
 for the contract and [the workflow](thesis_langgraph_workflow.md) for the graph.
 
+`EconomicThesisGraph` (`app/agents/asset_thesis/economic/`) is its intended
+replacement and is not behind a route yet. It reuses issuer lookup, Company Facts,
+and filing retrieval, then runs one model call per section:
+
+```text
+resolve_issuer -> index_filings | read_recent | load_history | load_calendar
+  -> load_peers -> write_facts -> read_letters -> write_overview -> write_changes
+  -> write_catalysts -> write_plans -> write_risks -> write_conclusions -> assemble
+```
+
+Code computes every figure and writes it as a numbered sentence (`F1`); filing
+passages are `E1`. A section's facts must match the references they cite, and its
+readings may only use numbers the prompt contains. `generate_checked` retries once
+with the problems listed and then drops only the items that still fail.
+
 ## Asset Snapshot workflow
 
 External code calls only `AssetSnapshotService`, which delegates to

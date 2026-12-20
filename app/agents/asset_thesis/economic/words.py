@@ -29,6 +29,19 @@ def moved(growth: float) -> str:
     return f"{'fell' if growth < 0 else 'grew'} {abs(growth) * 100:.1f}%"
 
 
+def pace(now: float, before: float) -> str:
+    """The word for a change in growth; a slower rise is not a fall."""
+    if abs(now - before) < 0.01:
+        return "about the same pace"
+    if now < 0:
+        return (
+            "a deeper fall"
+            if now < before <= 0
+            else ("a fall after growth" if before > 0 else "a smaller fall")
+        )
+    return "faster than before" if now > before else "slower than before"
+
+
 def share(value: float) -> str:
     return f"{round(value * 100, 1) + 0.0:.1f}%"
 

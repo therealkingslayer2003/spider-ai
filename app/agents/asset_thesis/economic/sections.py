@@ -4,6 +4,7 @@ Each step sees the figures it needs and the results of the steps before it, so
 risks can name the plan they threaten and the conclusions can rest on everything.
 """
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -29,8 +30,12 @@ from app.agents.asset_thesis.economic.filings import ReadFiling
 from app.agents.asset_thesis.economic.letter import (
     LetterDraft,
     LetterFigures,
+    MeasuresDraft,
+    OutlooksDraft,
     amount_range,
+    anchored,
     letter_problems,
+    merged,
 )
 from app.agents.asset_thesis.economic.references import ReferenceBook
 from app.agents.asset_thesis.economic.sheet import FactSheet
@@ -53,7 +58,8 @@ from app.llm.prompts.economic_thesis_prompts import (
     catalysts_prompt,
     changes_prompt,
     conclusions_prompt,
-    letter_prompt,
+    measures_prompt,
+    outlook_prompt,
     overview_prompt,
     plans_prompt,
     retry_prompt,
@@ -67,6 +73,7 @@ _READINGS = (
     "effect",
     "timing",
     "target",
+    "reading",
     "holds_if",
     "breaks_if",
     "if_better",
@@ -87,18 +94,41 @@ class SectionWriter:
     async def letter(
         self, company: str, letter: ReadFiling, wanted: list[str] | None
     ) -> LetterDraft:
-        refs = [(self.book.passage(p), p.text) for p in letter.passages]
-        return await self._write(
-            letter_prompt(
-                company=company,
-                letter=listed(refs),
-                filed_on=letter.filed_on,
-                wanted=wanted,
-            ),
-            LetterDraft,
-            lambda draft: letter_problems(draft, self.book),
-            "previous letter" if wanted is not None else "results letter",
+        refs = [self.book.passage(p) for p in letter.passages]
+        text = listed(zip(refs, (p.text for p in letter.passages), strict=True))
+        name = "previous letter" if wanted is not None else "results letter"
+
+        answers: list[MeasuresDraft] = []
+
+        def problems(draft: MeasuresDraft | OutlooksDraft) -> list[str]:
+            fixed = anchored(draft, refs, self.book)
+            if isinstance(fixed, MeasuresDraft):
+                answers.append(fixed)
+            return letter_problems(fixed, self.book)
+
+        if wanted != []:
+            await self._write(
+                measures_prompt(
+                    company=company,
+                    letter=text,
+                    filed_on=letter.filed_on,
+                    wanted=wanted,
+                ),
+                MeasuresDraft,
+                problems,
+                f"{name}: measures",
+                llm=self.copier,
+            )
+        outlook = await self._write(
+            outlook_prompt(company=company, letter=text, filed_on=letter.filed_on),
+            OutlooksDraft,
+            problems,
+            f"{name}: outlook",
             llm=self.copier,
+        )
+        return LetterDraft(
+            measures=merged(answers, self.book),
+            outlook=anchored(outlook, refs, self.book).outlook,
         )
 
     async def overview(
@@ -134,7 +164,7 @@ class SectionWriter:
     ) -> list[EconomicCatalyst]:
         prompt = catalysts_prompt(
             frame,
-            sheet.render("results", "lines", "measures", "outlook"),
+            sheet.render(),
             _changes_text(changes),
             self.passages(passages),
         )
@@ -248,7 +278,15 @@ class SectionWriter:
             found = self._checker(prompt)(draft)
             for text in draft.in_short:
                 found += reading_problems("in_short", text, prompt)
+            seen = analysis + "".join(
+                f"[{', '.join(u.why_open.refs)}]" for u in draft.uncertainties
+            )
+            for ref, text in sheet.tensions:
+                if not re.search(rf"\b{ref}\b", seen):
+                    found.append(f"nobody explains {ref}: {text}")
             for row in draft.watch:
+                if row.question > len(draft.uncertainties):
+                    found.append(f"watch: there is no question {row.question}")
                 if row.candidate is not None and row.candidate not in by_id:
                     found.append(f"watch: {row.candidate} is not in the list")
                 if row.candidate is None and (row.event is None or not row.refs):
@@ -259,8 +297,11 @@ class SectionWriter:
 
         draft = await self._write(prompt, ConclusionsDraft, problems, "conclusions")
         short = [t for s in draft.in_short if (t := repaired_reading(s, prompt))]
-        watch = self._watch(draft, by_id, report, prompt)
-        return short, self._kept(draft.uncertainties, prompt), watch
+        return (
+            short,
+            self._kept(draft.uncertainties, prompt),
+            self._watch(draft, by_id, report, prompt),
+        )
 
     def _watch(self, draft, by_id, report, prompt) -> list[WatchItem]:
         items: list[WatchItem] = []
@@ -270,6 +311,8 @@ class SectionWriter:
             worse = repaired_reading(row.if_worse, prompt)
             refs = [r for r in row.refs if self.book.get(r)]
             candidate = by_id.get(row.candidate or "")
+            asked = draft.uncertainties[: row.question]
+            question = asked[-1].question if len(asked) == row.question else None
             if better is None or worse is None:
                 self.notes.append("watch: dropped an item with unsupported meaning")
                 continue
@@ -277,6 +320,7 @@ class SectionWriter:
                 used.add(candidate.id)
                 items.append(
                     WatchItem(
+                        question=question,
                         measure=candidate.measure,
                         level=candidate.level,
                         if_better=better,
@@ -289,6 +333,7 @@ class SectionWriter:
             elif candidate is None and row.event and refs:
                 items.append(
                     WatchItem(
+                        question=question,
                         measure=clean(row.event),
                         level="An event, not a number.",
                         if_better=better,
@@ -393,15 +438,21 @@ def outlook_text(letter: LetterFigures) -> str:
     return "\n".join(rows) or "(the letter gives no numeric forecast)"
 
 
+def _sourced(fact: Fact) -> str:
+    return f"{fact.text} [{', '.join(fact.refs)}]"
+
+
 def _changes_text(changes: list[BusinessChange]) -> str:
-    return "\n".join(f"- {c.title}: {c.fact.text} {c.meaning}" for c in changes)
+    return "\n".join(
+        f"- {c.title}: {_sourced(c.fact)} Our reading: {c.meaning}" for c in changes
+    )
 
 
 def _plans_text(plans: list[ManagementPlan]) -> str:
     rows = []
     for plan in plans:
-        progress = f" So far: {plan.progress.text}" if plan.progress else ""
-        rows.append(f"- {plan.id}: {plan.plan.text}{progress}")
+        progress = f" So far: {_sourced(plan.progress)}" if plan.progress else ""
+        rows.append(f"- {plan.id}: {_sourced(plan.plan)}{progress}")
     return "\n".join(rows) or "(no concrete plan was found)"
 
 
@@ -413,15 +464,15 @@ def analysis_text(
     risks: list[EconomicRisk],
 ) -> str:
     """Everything found so far, for the last step."""
-    reasons = " ".join(f.text for f in overview.strength_reasons)
+    reasons = " ".join(_sourced(f) for f in overview.strength_reasons)
     moves = "\n".join(
-        f"- {c.title} ({c.direction.replace('_', ' ')}): {c.fact.text} {c.effect}"
+        f"- {c.title} ({c.direction.replace('_', ' ')}): {_sourced(c.fact)} {c.effect}"
         for c in catalysts
     )
     dangers = "\n".join(
         f"- {r.title}"
         + (f" (threatens {r.threatens_plan})" if r.threatens_plan else "")
-        + f": {r.fact.text} {r.effect}"
+        + f": {_sourced(r.fact)} {r.effect}"
         for r in risks
     )
     return (

@@ -591,6 +591,7 @@ def build_economic_thesis_graph(
             SecHtmlFilingParser(),
             get_filing_chunk_splitter(),
             letter_max_chars=settings.economic_letter_max_chars,
+            max_events=settings.economic_events,
         ),
         history=history,
         market_data=get_thesis_market_data_tool(),

@@ -14,6 +14,7 @@ from app.agents.asset_thesis.economic.trends import Compared, Trends
 from app.agents.asset_thesis.economic.words import (
     fiscal_year,
     money,
+    pace,
     per_share,
     points,
     quarter_name,
@@ -40,6 +41,7 @@ class FactSheet:
     """Sentences by topic; each is ``(ref, text)``."""
 
     results: list[tuple[str, str]] = field(default_factory=list)
+    tensions: list[tuple[str, str]] = field(default_factory=list)
     lines: list[tuple[str, str]] = field(default_factory=list)
     cash: list[tuple[str, str]] = field(default_factory=list)
     peers: list[tuple[str, str]] = field(default_factory=list)
@@ -49,6 +51,7 @@ class FactSheet:
     def render(self, *topics: str) -> str:
         names = {
             "results": "Results",
+            "tensions": "Figures that point in different directions",
             "lines": "Business lines",
             "cash": "Cash and debt",
             "peers": "Peers",
@@ -106,6 +109,7 @@ class SheetBuilder:
         sheet.lines = self._lines()
         sheet.cash = self._cash()
         sheet.peers = self._peers(peers)
+        sheet.tensions = self._tensions()
         return sheet
 
     # -- results ---------------------------------------------------------------
@@ -176,6 +180,7 @@ class SheetBuilder:
             row = self._margin_change(span, end, profit)
             if row:
                 rows.append(row)
+        rows += self._yardstick()
         rows += self._costs()
         rows += self._per_share()
         return rows
@@ -223,6 +228,29 @@ class SheetBuilder:
                 f"{share(before.without_one_offs)}, {points(change)}."
             )
         return self._fact(text, [*now.evidence_ids, *before.evidence_ids])
+
+    def _yardstick(self) -> list[tuple[str, str]]:
+        """Lets the reader size a lawsuit or a deal without any arithmetic."""
+        amounts, ids = [], []
+        for metric, name in (
+            ("revenue", "revenue"),
+            (self.trends.profit, self.profit_word),
+            ("operating_cash_flow", "cash from operations"),
+        ):
+            last = self.history.series(metric, "quarter")[:4]
+            if len(last) < 4 or len({f.old_basis for f in last}) > 1:
+                continue
+            amounts.append(f"{name} {money(sum(f.value for f in last))}")
+            ids += [e for f in last for e in f.evidence_ids]
+        if not amounts:
+            return []
+        return [
+            self._fact(
+                f"To judge the size of a deal, fine, or commitment: in the last twelve "
+                f"months {', '.join(amounts)}.",
+                ids,
+            )
+        ]
 
     def _costs(self) -> list[tuple[str, str]]:
         rows = []
@@ -325,6 +353,7 @@ class SheetBuilder:
             return []
         rows = []
         period = self.span_name(found[0].now)
+        overlap = self._internal_sales(found, total)
         for point in found:
             if not point.line.main and abs(point.now.value) < 0.01 * total:
                 continue
@@ -333,12 +362,17 @@ class SheetBuilder:
             if point.growth is not None:
                 text += f", {rate(point.growth)} from a year earlier"
                 if prior is not None:
-                    text += f" (the quarter before grew {rate(prior.growth or 0)})"
+                    text += (
+                        f" ({rate(prior.growth or 0)} the quarter before, so "
+                        f"{pace(point.growth, prior.growth or 0)})"
+                    )
             text += (
                 f", {share(point.now.value / total)} of all lines"
                 if point.line.main
                 else ", part of another line or too small to count"
             )
+            if point.line.main and overlap:
+                text += overlap
             text += self._line_profit(point)
             sources = [point.source, *([prior.source] if prior else [])]
             rows.append(
@@ -355,11 +389,7 @@ class SheetBuilder:
                 self._fact(
                     f"Where the change in revenue came from in {period}, against a "
                     f"year earlier: {parts}."
-                    + (
-                        " Sales between the lines are included."
-                        if self._has_internal_sales(total)
-                        else ""
-                    ),
+                    + (" Sales between the lines are included." if overlap else ""),
                     [],
                     [self._line_evidence(mains[0].source)],
                 )
@@ -424,7 +454,7 @@ class SheetBuilder:
             if spent:
                 free = flow.now.value - spent.value
                 text += (
-                    f" After {money(spent.value)} of capital spending, "
+                    f" After paying {money(spent.value)} of capital spending, "
                     f"{money(free)} was left."
                 )
                 ids += spent.evidence_ids
@@ -451,7 +481,12 @@ class SheetBuilder:
                 )
         balances = []
         ids = []
-        for metric, name in (("cash", "cash"), ("long_term_debt", "long-term debt")):
+        for metric, name in (
+            ("cash", "cash"),
+            ("short_term_investments", "short-term investments"),
+            ("debt_due_within_year", "debt due within a year"),
+            ("long_term_debt", "long-term debt"),
+        ):
             now = get(metric, "instant", self.trends.latest)
             before = get(metric, "instant", self.trends.year_end)
             if now:
@@ -493,9 +528,82 @@ class SheetBuilder:
             rows.append((self._book.figure(f"{text}.", peer.evidence), f"{text}."))
         return rows
 
-    def _has_internal_sales(self, total: float) -> bool:
-        revenue = self.history.get("revenue", "quarter", self.trends.latest)
-        return revenue is not None and total > 1.02 * revenue.value
+    def _internal_sales(self, points: list[LinePoint], total: float) -> str:
+        """Lines that sell to each other add up to more than the company."""
+        span: Span = "quarter" if points[0].now.days in _QUARTER else "year"
+        revenue = self.history.get("revenue", span, points[0].now.end)
+        if revenue is None or total <= 1.02 * revenue.value:
+            return ""
+        return (
+            f" (the lines sell to each other and add up to {money(total)}, more than "
+            f"the company's {money(revenue.value)})"
+        )
+
+    # -- tensions --------------------------------------------------------------
+
+    def _tensions(self) -> list[tuple[str, str]]:
+        """Pairs a reader would question; left alone, a model rarely notices."""
+        rows = []
+        span, end = self.trends.recent_span, self.trends.recent_end
+        margin = self.trends.margin(span, end)
+        before = self.trends.margin(span, end - _YEAR_AGO) if end else None
+        flow = self.trends.compared("operating_cash_flow", span, end)
+        eps = self.history.get("eps_diluted", span, end)
+        period = self.period(span, end) if end else ""
+        if margin and before and flow and flow.growth is not None:
+            up, cash_up = margin.profit > before.profit, flow.growth > 0
+            moved_much = abs(margin.profit - before.profit) > 0.03 * abs(before.profit)
+            if up != cash_up and moved_much and abs(flow.growth) > 0.03:
+                rows.append(
+                    self._fact(
+                        f"In {period} {self.profit_word} "
+                        f"{'rose' if up else 'fell'} to {money(margin.profit)} from "
+                        f"{money(before.profit)}, but cash from operations "
+                        f"{'rose' if cash_up else 'fell'} {share(abs(flow.growth))}.",
+                        [*margin.evidence_ids, *before.evidence_ids, *_ids(flow)],
+                    )
+                )
+        if margin and eps and (margin.profit > 0) != (eps.value > 0):
+            rows.append(
+                self._fact(
+                    f"In {period} {self.profit_word} was {money(margin.profit)}, but "
+                    f"earnings per share were {per_share(eps.value)}.",
+                    [*margin.evidence_ids, *eps.evidence_ids],
+                )
+            )
+        rows += self._quarter_steps()
+        return rows
+
+    def _quarter_steps(self) -> list[tuple[str, str]]:
+        """A year-on-year rise can hide a quarter weaker than the one before."""
+        rows = []
+        latest = self.trends.latest
+        if latest is None:
+            return rows
+        for metric, name in (
+            ("revenue", "revenue"),
+            (self.trends.profit, self.profit_word),
+        ):
+            pair = self.trends.compared(metric, "quarter", latest)
+            last = self.history.get(metric, "quarter", latest - timedelta(days=91))
+            if pair is None or pair.growth is None or last is None or last.value <= 0:
+                continue
+            step = pair.now.value / last.value - 1
+            if (
+                pair.growth > 0.03
+                and step < -0.03
+                and last.old_basis == (pair.now.old_basis)
+            ):
+                rows.append(
+                    self._fact(
+                        f"{name.capitalize()} in {self.quarter(latest)} was "
+                        f"{share(pair.growth)} above a year earlier but "
+                        f"{share(-step)} below {self.quarter(last.end)} "
+                        f"({money(last.value)}).",
+                        [*_ids(pair), *last.evidence_ids],
+                    )
+                )
+        return rows
 
     # -- words -----------------------------------------------------------------
 

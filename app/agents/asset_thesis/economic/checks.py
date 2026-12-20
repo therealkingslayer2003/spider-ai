@@ -22,6 +22,10 @@ from app.domain.schemas.economic_thesis import Fact
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _REF = re.compile(r"\s*[\[(]\s*[EFMW]\d+(?:\s*[,;]\s*[EFMW]\d+)*\s*[\])]")
 _BARE = re.compile(r"\b[EFW]\d{1,3}\b")
+# Filing tables put the currency sign in its own cell: "$ | 5,568".
+_SPLIT_DOLLAR = re.compile(r"\$\s*\|\s*(?=\d)")
+# A right in a contract is a fact: "Intel may elect to pay in shares".
+_OPTION = re.compile(r"\bmay (?=elect|choose|terminate|extend|be required)")
 _SIGNED = re.compile(r"(?<![\w.)])([+-]\d+(?:\.\d+)?)%")
 _ADVICE = re.compile(
     r"\b(?:undervalued|overvalued|fair value|buy the stock|price target|"
@@ -37,6 +41,7 @@ def clean(text: str) -> str:
 
 def number_problems(text: str, source: str) -> list[str]:
     """Percentages and dollar amounts in ``text`` that ``source`` does not print."""
+    source = _SPLIT_DOLLAR.sub("$", source)
     allowed = _printed_percentages(source)
     found = [f"{v:g}%" for v in unsupported_percentages(text, allowed)]
     return found + unsupported_dollars(text, source)
@@ -60,7 +65,7 @@ def fact_problems(name: str, fact: Fact, book: ReferenceBook) -> list[str]:
         problems.append(
             f"{name}: {', '.join(missing)} is not stated in {', '.join(fact.refs)}"
         )
-    if is_speculation(fact.text):
+    if is_speculation(_OPTION.sub("can ", fact.text)):
         problems.append(f"{name}: a fact cannot say what could or may happen")
     return problems + _wording(name, fact.text)
 

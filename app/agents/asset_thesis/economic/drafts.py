@@ -41,6 +41,7 @@ class RisksDraft(BaseModel):
 
 
 class WatchDraft(BaseModel):
+    question: int = Field(ge=1, le=3)
     candidate: Text | None
     event: Text | None
     refs: list[Text]

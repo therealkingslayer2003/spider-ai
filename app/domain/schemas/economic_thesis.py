@@ -109,6 +109,7 @@ class Uncertainty(BaseModel):
 
     question: Text
     why_open: Fact
+    reading: Text = Field(description="What we believe now.")
     holds_if: Text
     breaks_if: Text
 
@@ -116,6 +117,9 @@ class Uncertainty(BaseModel):
 class WatchItem(BaseModel):
     """One thing to check, with the number or event and what each result means."""
 
+    question: Text | None = Field(
+        default=None, description="The uncertainty this item helps to answer."
+    )
     measure: Text
     level: Text = Field(
         description="Written by code: the threshold and where it is now."

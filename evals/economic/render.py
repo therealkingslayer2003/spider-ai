@@ -70,7 +70,8 @@ def render(thesis: EconomicThesis) -> str:
             "",
             f"**{u.question}**",
             f"- Why open: {_fact(u.why_open)}",
-            f"- Our reading holds if: {u.holds_if}",
+            f"- Our reading: {u.reading}",
+            f"- It holds if: {u.holds_if}",
             f"- It breaks if: {u.breaks_if}",
         ]
     out += ["", "## 6. What to watch"]
@@ -78,6 +79,7 @@ def render(thesis: EconomicThesis) -> str:
         out += [
             "",
             f"**{w.measure}**",
+            *([f"- Answers: {w.question}"] if w.question else []),
             f"- Level: {w.level}{_refs(w.refs)}",
             f"- Better: {w.if_better}",
             f"- Worse: {w.if_worse}",
