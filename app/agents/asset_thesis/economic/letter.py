@@ -36,7 +36,7 @@ _STATEMENT = re.compile(
     r"cash flows?|cffo|cash from operations|operating activities|"
     r"r&d|mg&a|opex|capex|capital expenditures?|repurchases?|"
     r"repurchased|dividends?|debt|return on|commitments?|guarantees?|agreements?|"
-    r"investments?)\b",
+    r"investments?|leases?)\b",
     re.IGNORECASE,
 )
 _KINDS = {
