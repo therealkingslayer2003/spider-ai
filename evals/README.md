@@ -36,6 +36,37 @@ faithfulness) has its own flow in [`thesis/README.md`](thesis/README.md):
 .venv/bin/python -m evals.thesis.judge --run evals/reports/thesis_v1/<id>
 ```
 
+Plain-language SEC questions (36 on META, NVDA and ETSY) check whether the filing
+search puts the needed facts in the top passages. No model judges anything: each fact
+is a sentence copied from a filing, listed in
+[`sec_questions_v1.jsonl`](datasets/sec_questions_v1.jsonl) with a
+[review sheet](datasets/sec_questions_v1_review.md). It needs the pinned corpora of
+`sec_questions_v1.corpora.json` in the local database.
+
+```bash
+.venv/bin/python -m evals.sec_questions.run --run-id base
+# Compare a setting without editing .env
+SEC_ANALYST_RERANK_ENABLED=false \
+  .venv/bin/python -m evals.sec_questions.run --run-id no_rerank
+```
+
+The top 20 passages are scored, as many as the answer step will read; `--top-k`
+changes that. After a change to embeddings, contexts or splitting, rebuild the index
+from the stored filings and pass it with `--corpora`. A new index replaces the old one,
+so point `SPIDER_AI_DB_PATH` and `SPIDER_AI_CHROMA_PATH` at a copy to compare two:
+
+```bash
+.venv/bin/python -m evals.sec_questions.index --out /tmp/corpora.json
+.venv/bin/python -m evals.sec_questions.run --run-id new --corpora /tmp/corpora.json
+```
+
+Add `--reword` to also search the filing-style phrases the local chat model writes
+(`SecAnalystSearch`); the phrases vary a little, so compare several runs.
+
+"Found" means at least one needed fact is in the top passages, "complete" means all of
+them are. Reports go to `evals/reports/sec_questions/`. Tune on the default development
+questions; `--holdout` scores the held-out ones and is only for a final check.
+
 Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
 `EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog
 supplies the output location and corpus paths. Reviewed chunk mappings are

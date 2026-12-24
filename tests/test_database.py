@@ -168,6 +168,7 @@ async def test_database_initialization_creates_file_schema_and_pragmas(
             "snapshot_research_artifact",
             "filing_document_version",
             "filing_chunk",
+            "filing_chunk_context",
             "filing_corpus",
             "filing_corpus_document",
             "filing_corpus_chunk",
@@ -177,7 +178,7 @@ async def test_database_initialization_creates_file_schema_and_pragmas(
         assert foreign_keys == 1
         assert str(journal_mode).lower() == "wal"
         assert busy_timeout == 5000
-        assert applied_migrations == 6
+        assert applied_migrations == 7
         assert filing_chunk_columns["text"] == 1
         assert filing_chunk_columns["token_count"] == 1
         assert "ix_research_artifact_asset_created_at" in indexes

@@ -111,7 +111,7 @@ chunk maps were translated to the v5 index by recomputing IDs for those
 unchanged chunks (see `evals/datasets/thesis_rag_chunk_maps/README.md`).
 `FilingChunk.token_count` and overlap use text-only counts from the pinned
 Nomic v1.5 BERT tokenizer. The splitter and embedding adapter share one local
-counter. Document and query inputs use Nomic's `search_document:` and
+counter. With the Nomic embedding model, inputs use its `search_document:` and
 `search_query:` prefixes exactly once; embedding limits include the complete
 formatted text and BERT `[CLS]`/`[SEP]` tokens. Character limits also apply to
 the complete embedding input. Tokenizer and Ollama truncation are disabled, so
@@ -120,6 +120,73 @@ identity, pinned revision, counting rules, and chunk/embedding bounds. The
 embedding version also changed because indexed vectors now use task prefixes.
 Ready corpora are reused before parsing or embedding again; failed
 embedding/indexing can be retried under the same key.
+
+### Contextual retrieval
+
+Follows [Anthropic's contextual retrieval](https://www.anthropic.com/research/contextual-retrieval):
+a passage is indexed with a short text that says where it comes from.
+`FilingChunkContextualizer` (`contextualizer.py`) writes it for exhibit passages that
+have no heading, which are press releases and investor letters. Code writes the
+company, form and date; `THESIS_RAG_CONTEXT_MODEL` adds one sentence. Everything else
+already carries its section names.
+
+- The context is part of both the vector and the keyword search. It lives in
+  `FilingChunk.context` and `FilingEvidenceExcerpt.context`, never in `text`, because a
+  model wrote it: do not quote or cite it.
+- Contexts are saved per passage and version in `filing_chunk_context` (migration 007)
+  as they are written, so an interrupted run resumes. The version is part of the index
+  version, so changing the prompt or model builds a new index.
+- Cost: about 1.5 seconds per passage once, 26 to 81 passages for the test companies.
+- Differences from the article: it writes a context for every passage with the whole
+  filing in the prompt. A 10-K does not fit a local model's window and would take over
+  half an hour per company, so the model sees the start of the document and the
+  neighbouring passages. Adding only the filing facts to every passage did not help.
+
+### Embedding model
+
+The default is Voyage's open-weight
+[`voyage-4-nano`](https://huggingface.co/MongoDB/voyage-4-nano-GGUF) (Apache 2.0), run in
+Ollama 0.40.7 or newer. Voyage's larger models and Gemini embeddings are paid or
+online services. Install it once:
+
+```sh
+ollama pull hf.co/MongoDB/voyage-4-nano-GGUF:Q8_0
+ollama cp hf.co/MongoDB/voyage-4-nano-GGUF:Q8_0 voyage-4-nano:q8_0
+```
+
+If the pull fails with "no Location header", download `voyage-4-nano-Q8_0.gguf` from
+that page (SHA-256 `c6ed6cc898d50ae1a4492809affadc6c0d023f8ac05c07a37abe20c563152560`)
+and run `ollama create voyage-4-nano:q8_0 -f Modelfile` with `FROM ./voyage-4-nano-Q8_0.gguf`.
+
+`build_filing_embeddings` picks the prompts and options from the model name;
+`nomic-embed-text` still works. Passage sizes keep using the Nomic tokenizer below, so
+changing the embedding model does not re-cut the filings.
+
+### SEC analyst search
+
+`SecAnalystSearch` (`app/agents/sec_analyst/search.py`) runs fixed steps: reword the
+question, search every wording, merge by rank, rerank, keep `SEC_ANALYST_TOP_K` (20)
+passages. The reranker is
+[`gte-reranker-modernbert-base`](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base)
+(Apache 2.0, 151 MB) on the CPU, about 8 seconds per question for 60 candidates. It
+orders them alone (`SEC_ANALYST_RERANK_WEIGHT=1`): that puts the most needed facts in the
+top 20, while sharing the decision with the search order (0.5) suits a top 6. If it is
+missing or fails, the search order is kept and a warning is logged. Install it once:
+
+```sh
+.venv/bin/python - <<'PY'
+from huggingface_hub import snapshot_download
+from app.core.config import get_settings
+
+settings = get_settings()
+snapshot_download(
+    repo_id=settings.sec_analyst_rerank_model,
+    revision=settings.sec_analyst_rerank_model_revision,
+    cache_dir=str(settings.thesis_rag_tokenizer_cache_path),
+    allow_patterns=[settings.sec_analyst_rerank_model_file, "tokenizer.json"],
+)
+PY
+```
 
 ### Corpus reuse across research runs
 
@@ -265,7 +332,7 @@ without writing storage after tokenizer setup:
 ```
 
 Add `--index` to store and index it using the fixture's `as_of` time. This
-requires an installed Ollama embedding model (default `nomic-embed-text`) at
+requires an installed Ollama embedding model (default `voyage-4-nano:q8_0`) at
 `OLLAMA_BASE_URL`; set `OLLAMA_EMBEDDING_MODEL` and
 `OLLAMA_EMBEDDING_MODEL_REVISION` for the actual local model. Set
 `OLLAMA_EMBEDDING_BATCH_SIZE`, `OLLAMA_EMBEDDING_MAX_INPUT_CHARS`,
@@ -310,7 +377,7 @@ the temporary stores are removed after verification. A normal `--index` debug
 run records `existing_chunks`, `newly_processed_chunks`, and `cache_hit`, so a
 ready corpus is not mistaken for a fresh embedding run.
 `OLLAMA_EMBEDDING_EXPECTED_DIMENSIONS` sets the expected vector width for this
-verification (768 for the configured `nomic-embed-text` model).
+verification (1024 for the configured `voyage-4-nano` model).
 
 Parser `sec-html-v2` walks Inline XBRL wrappers and nested tables in reading
 order, records original DOM locations and table cell positions/spans, preserves
@@ -359,19 +426,21 @@ The baseline has three independently callable components under
 internal `FilingRetrievalRequest`: research ID, question, asset/CIK, the
 research `as_of`, selected corpus/index version, and `top_k`. It checks a ready
 corpus, its asset/issuer, that the corpus `as_of` is not after the research
-`as_of`, each document's publication time, and the current Nomic embedding
-version before dense search. The
+`as_of`, each document's publication time, and the current embedding and
+context versions before dense search. The
 per-corpus Chroma collection provides the scope filter; only returned IDs are
 batch-loaded as canonical SQL chunks. Retrieval does not rescan every indexed
 chunk on each query. Dense mode preserves ascending Chroma L2 distance. The
 configured `dense-lexical-v2` mode retrieves a bounded candidate set and
 reranks its canonical text by BM25 term frequency with plural normalization
 and a quarter-to-three-month query expansion. Dense rank remains a configurable
-prior (`THESIS_RAG_RETRIEVAL_DENSE_WEIGHT`, default 0.2) recorded in the ranking
+prior (`THESIS_RAG_RETRIEVAL_DENSE_WEIGHT`, default 0.7) recorded in the ranking
 version.
 The default candidate limit is 80, measured against the MA overview case where
 the relevant table ranked 67th in dense search. It returns the final `top_k` and
 retains each candidate's original distance.
+`THESIS_RAG_RETRIEVAL_SKIP_EXHIBITS` leaves legal 8-K attachments (contracts, notes,
+charters, opinions) out of the results; they stay indexed.
 `THESIS_RAG_RETRIEVAL_RERANK_ENABLED=false`
 reproduces the dense baseline; `THESIS_RAG_RETRIEVAL_CANDIDATE_K` controls the
 candidate set separately from `THESIS_RAG_RETRIEVAL_TOP_K`. Results include a
@@ -379,7 +448,7 @@ candidate set separately from `THESIS_RAG_RETRIEVAL_TOP_K`. Results include a
 source identity, section path, period, URL, and DOM locator. A ready corpus has
 indexed chunks; an empty dense-search response raises `NoVectorsFoundError` rather than
 missing evidence. Missing stores and version mismatches also raise errors.
-The Nomic adapter applies `search_query:` once and refuses truncation.
+The embedding adapter applies the model's query prompt once and refuses truncation.
 
 `SecFilingContextBuilder` deduplicates chunk IDs and whitespace-normalized
 text in rank order, then packs complete chunks. It assigns `E1`, `E2`, ...

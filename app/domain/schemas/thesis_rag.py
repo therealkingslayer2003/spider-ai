@@ -81,6 +81,8 @@ class FilingChunk(BaseModel):
     token_count: int = Field(gt=0)
     parser_version: Text
     splitter_version: Text
+    # Written for search, not filing text: never quote or cite it as evidence.
+    context: str = Field(default="", exclude=True)
 
 
 class FilingCorpusManifest(BaseModel):
@@ -148,6 +150,8 @@ class FilingEvidenceExcerpt(BaseModel):
     rank: int = Field(ge=1)
     chunk_id: Text
     text: Text
+    # Written for search, not filing text: never quote or cite it as evidence.
+    context: str = ""
     source: FilingEvidenceSource
     retrieval_distance: FiniteFloat | None = None
 

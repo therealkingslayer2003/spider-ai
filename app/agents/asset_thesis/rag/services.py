@@ -8,6 +8,7 @@ from time import perf_counter
 
 from app.agents.asset_thesis.rag.capabilities import (
     FilingChunkSplitter,
+    FilingContextWriter,
     FilingEmbeddingGenerator,
     FilingHtmlParser,
 )
@@ -47,11 +48,13 @@ class SecFilingIngestionService:
         parser: FilingHtmlParser,
         splitter: FilingChunkSplitter,
         embeddings: FilingEmbeddingGenerator,
+        contexts: FilingContextWriter | None = None,
     ) -> None:
         self._storage = storage
         self._parser = parser
         self._splitter = splitter
         self._embeddings = embeddings
+        self._contexts = contexts
 
     async def inspect_document(
         self, document: FilingDocument, raw_html: bytes
@@ -168,6 +171,7 @@ class SecFilingIngestionService:
             embedding_model_version=self._embeddings.version,
             parser_version=self._parser.version,
             splitter_version=self._splitter.version,
+            context_version=self._contexts.version if self._contexts else None,
         )
         corpus_id = make_corpus_id(
             asset=asset,
@@ -191,12 +195,16 @@ class SecFilingIngestionService:
             )
             return ready
         chunks: list[FilingChunk] = []
+        stored: list[FilingDocument] = []
         for (doc, raw), version in zip(selected, versions, strict=True):
             versioned = doc.model_copy(
                 update={"content_sha256": version.content_sha256}
             )
             _, prepared = await self.inspect_document(versioned, raw)
             chunks.extend(prepared)
+            stored.append(versioned)
+        if self._contexts is not None:
+            chunks = await self._contexts.contextualize(asset, stored, chunks)
         vectors = await self._embeddings.embed_chunks(chunks)
         if len(vectors) != len(chunks):
             raise RuntimeError("Embedding model returned an incomplete corpus")

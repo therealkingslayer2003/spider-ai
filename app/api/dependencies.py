@@ -34,8 +34,12 @@ from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
+from app.agents.asset_thesis.rag.contextualizer import FilingChunkContextualizer
 from app.agents.asset_thesis.rag.corpus_selector import SecFilingCorpusSelector
-from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
+from app.agents.asset_thesis.rag.embeddings import (
+    OllamaFilingEmbeddingGenerator,
+    build_filing_embeddings,
+)
 from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
 from app.agents.asset_thesis.rag.pipeline import SecFilingRagPipeline
 from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
@@ -56,12 +60,14 @@ from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
-from app.core.config import get_settings
+from app.agents.sec_analyst.search import SecAnalystSearch
+from app.core.config import Settings, get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.infrastructure.db.source_data_repository import SourceDataRepository
 from app.llm.base import BaseChatModelClient
 from app.llm.ollama_client import OllamaChatClient
+from app.llm.onnx_reranker import OnnxPassageReranker
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_catalysts_prompt_builder import (
     ThesisCatalystsPromptBuilder,
@@ -258,16 +264,35 @@ def get_nomic_token_counter() -> NomicTokenCounter:
 
 @cache
 def get_filing_embeddings() -> OllamaFilingEmbeddingGenerator:
+    return build_filing_embeddings(get_settings(), get_nomic_token_counter())
+
+
+@cache
+def get_filing_contextualizer() -> FilingChunkContextualizer | None:
     settings = get_settings()
-    return OllamaFilingEmbeddingGenerator(
-        model=settings.ollama_embedding_model,
-        base_url=settings.ollama_base_url,
-        model_revision=settings.ollama_embedding_model_revision,
-        batch_size=settings.ollama_embedding_batch_size,
-        max_input_chars=settings.ollama_embedding_max_input_chars,
-        max_input_tokens=settings.ollama_embedding_max_input_tokens,
-        token_counter=get_nomic_token_counter(),
+    if not settings.thesis_rag_context_enabled:
+        return None
+    return FilingChunkContextualizer(
+        SqlFilingMetadataRepository(get_database()),
+        OllamaChatClient(
+            reasoning=False,
+            model=settings.thesis_rag_context_model,
+            num_ctx=settings.thesis_rag_context_num_ctx,
+            num_predict=settings.thesis_rag_context_num_predict,
+        ),
+        model=settings.thesis_rag_context_model,
+        group_size=settings.thesis_rag_context_group_size,
+        max_chars=settings.thesis_rag_context_max_chars,
+        skip_exhibits=_skipped_exhibits(settings),
     )
+
+
+def _skipped_exhibits(settings: Settings) -> list[str]:
+    return [
+        item.strip()
+        for item in settings.thesis_rag_retrieval_skip_exhibits.split(",")
+        if item.strip()
+    ]
 
 
 @cache
@@ -279,8 +304,10 @@ def get_filing_vector_index() -> ChromaFilingVectorIndex:
 def get_filing_retrieval_service() -> SecFilingRetrievalService:
     """Independent RAG entry point; graph wiring follows in a later stage."""
     settings = get_settings()
+    metadata = SqlFilingMetadataRepository(get_database())
+    contextualizer = get_filing_contextualizer()
     return SecFilingRetrievalService(
-        SqlFilingMetadataRepository(get_database()),
+        metadata,
         get_filing_embeddings(),
         get_filing_vector_index(),
         reranker=(
@@ -306,6 +333,9 @@ def get_filing_retrieval_service() -> SecFilingRetrievalService:
             if settings.thesis_rag_retrieval_hybrid_enabled
             else None
         ),
+        skip_exhibits=_skipped_exhibits(settings),
+        contexts=metadata if contextualizer else None,
+        context_version=contextualizer.version if contextualizer else None,
     )
 
 
@@ -408,6 +438,7 @@ def get_filing_ingestion_service() -> SecFilingIngestionService:
         SecHtmlFilingParser(),
         get_filing_chunk_splitter(),
         get_filing_embeddings(),
+        get_filing_contextualizer(),
     )
 
 
@@ -627,3 +658,33 @@ def _copying_client() -> OllamaChatClient:
     """Reasoning off for a thinking model; others take no reasoning option."""
     thinks = get_settings().ollama_chat_reasoning is not None
     return OllamaChatClient(reasoning=False if thinks else None)
+
+
+@cache
+def get_sec_analyst_search() -> SecAnalystSearch:
+    settings = get_settings()
+    return SecAnalystSearch(
+        get_filing_retrieval_service(),
+        SqlFilingMetadataRepository(get_database()),
+        # Rewording is a copying-style task: thinking only adds time.
+        OllamaChatClient(reasoning=False),
+        phrases=settings.sec_analyst_phrases,
+        phrase_top_k=settings.sec_analyst_phrase_top_k,
+        question_weight=settings.sec_analyst_question_weight,
+        question_slots=settings.sec_analyst_question_slots,
+        reranker=(
+            OnnxPassageReranker(
+                model=settings.sec_analyst_rerank_model,
+                revision=settings.sec_analyst_rerank_model_revision,
+                file=settings.sec_analyst_rerank_model_file,
+                cache_dir=settings.thesis_rag_tokenizer_cache_path,
+                max_tokens=settings.sec_analyst_rerank_max_tokens,
+                batch_size=settings.sec_analyst_rerank_batch_size,
+                threads=settings.sec_analyst_rerank_threads,
+            )
+            if settings.sec_analyst_rerank_enabled
+            else None
+        ),
+        rerank_candidates=settings.sec_analyst_rerank_candidates,
+        rerank_weight=settings.sec_analyst_rerank_weight,
+    )

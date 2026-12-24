@@ -1,0 +1,14 @@
+{
+  "META": {
+    "corpus_id": "sec-corpus-d6ff98e0619bf038fc184f01ab5ac1fd6205813193d3974774d23f4e55ca4df3",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "NVDA": {
+    "corpus_id": "sec-corpus-b027935d65d1d76c427ffc351bd0198dbbf5b634307268b0c61d23980ab7c8b9",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "ETSY": {
+    "corpus_id": "sec-corpus-0ffb049d1443dc746845e3a6b820110eb2540f86b8f64bdb1bdd2b96e5efb37c",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  }
+}

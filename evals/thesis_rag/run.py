@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import uuid4
 
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
-from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
+from app.agents.asset_thesis.rag.embeddings import build_filing_embeddings
 from app.agents.asset_thesis.rag.reranking import (
     HybridFilingCandidateRanker,
     LexicalFilingReranker,
@@ -236,15 +236,7 @@ async def execute_from_args(args: argparse.Namespace) -> RunOutcome:
         corpus_id=args.corpus_id, index_version=args.index_version
     )
     counter = NomicTokenCounter(settings.thesis_rag_tokenizer_cache_path)
-    embeddings = OllamaFilingEmbeddingGenerator(
-        model=settings.ollama_embedding_model,
-        base_url=settings.ollama_base_url,
-        model_revision=settings.ollama_embedding_model_revision,
-        batch_size=settings.ollama_embedding_batch_size,
-        max_input_chars=settings.ollama_embedding_max_input_chars,
-        max_input_tokens=settings.ollama_embedding_max_input_tokens,
-        token_counter=counter,
-    )
+    embeddings = build_filing_embeddings(settings, counter)
     reranker = (
         LexicalFilingReranker(
             dense_weight=settings.thesis_rag_retrieval_dense_weight,

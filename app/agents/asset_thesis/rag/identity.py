@@ -72,9 +72,12 @@ def corpus_published_through(published: Iterable[datetime]) -> datetime:
 
 
 def make_index_version(
-    *, embedding_model_version: str, parser_version: str, splitter_version: str
+    *,
+    embedding_model_version: str,
+    parser_version: str,
+    splitter_version: str,
+    context_version: str | None = None,
 ) -> str:
-    return _key(
-        "sec-index",
-        [embedding_model_version, parser_version, splitter_version],
-    )
+    parts = [embedding_model_version, parser_version, splitter_version]
+    # Added only when used, so indexes without contexts keep their identity.
+    return _key("sec-index", [*parts, context_version] if context_version else parts)
