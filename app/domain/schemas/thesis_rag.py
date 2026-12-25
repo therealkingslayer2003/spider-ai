@@ -152,6 +152,8 @@ class FilingEvidenceExcerpt(BaseModel):
     text: Text
     # Written for search, not filing text: never quote or cite it as evidence.
     context: str = ""
+    # Unit of this filing's tables, for a table whose own heading is in another passage.
+    table_unit: str = ""
     source: FilingEvidenceSource
     retrieval_distance: FiniteFloat | None = None
 

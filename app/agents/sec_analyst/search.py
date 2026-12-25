@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.asset_thesis.rag.capabilities import FilingMetadataRepository
 from app.agents.asset_thesis.rag.retrieval import SecFilingRetrievalService
+from app.agents.sec_analyst.units import stated_units, table_units
 from app.domain.schemas.thesis_rag import (
     FilingEvidenceBundle,
     FilingEvidenceExcerpt,
@@ -81,7 +82,27 @@ class SecAnalystSearch:
 
     async def search(self, request: FilingRetrievalRequest) -> FilingEvidenceBundle:
         phrases = await self.reword(request)
-        return await self.search_wordings(request, phrases)
+        bundle = await self.search_wordings(request, phrases)
+        return await self.with_table_units(bundle)
+
+    async def with_table_units(
+        self, bundle: FilingEvidenceBundle
+    ) -> FilingEvidenceBundle:
+        """Name the unit for tables whose heading ended up in another passage."""
+        units = table_units(
+            await self._metadata.get_corpus_chunks(bundle.request.corpus.corpus_id)
+        )
+        excerpts = [
+            item.model_copy(
+                update={
+                    "table_unit": units.get(item.source.document.document_id, "")
+                    if "|" in item.text and not stated_units(item.text)
+                    else ""
+                }
+            )
+            for item in bundle.excerpts
+        ]
+        return bundle.model_copy(update={"excerpts": excerpts})
 
     async def reword(self, request: FilingRetrievalRequest) -> list[str]:
         """Filing-style phrases, or none when the model fails."""

@@ -6,6 +6,7 @@ import pytest
 
 from app.agents.sec_analyst.search import SearchPhrases, SecAnalystSearch, merge_by_rank
 from app.domain.schemas.thesis_rag import (
+    FilingChunk,
     FilingCorpusManifest,
     FilingCorpusVersion,
     FilingDocument,
@@ -99,6 +100,20 @@ class _Metadata:
             index_version="i",
             status="ready",
         )
+
+    async def get_corpus_chunks(self, corpus_id: str) -> list[FilingChunk]:
+        return [
+            FilingChunk(
+                chunk_id="heading",
+                document=VERSION,
+                text="(in thousands)",
+                position=0,
+                source_locator="body",
+                token_count=1,
+                parser_version="p",
+                splitter_version="s",
+            )
+        ]
 
     async def get_document(self, version: FilingDocumentVersion) -> FilingDocument:
         return FilingDocument(
@@ -223,3 +238,20 @@ async def test_a_failing_reranker_keeps_the_search_order() -> None:
     retrieval = _Retrieval({QUESTION: ["a", "b", "c", "d"]})
     bundle = await _reranked(retrieval, _Reranker(None)).search(_request(top_k=2))
     assert [e.chunk_id for e in bundle.excerpts] == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_a_table_without_its_heading_gets_the_filings_unit() -> None:
+    texts = ["Sales | 5,568", "(in millions) | Sales | 5", "Sales rose."]
+    bundle = FilingEvidenceBundle(
+        request=_request(),
+        parser_version="p",
+        splitter_version="s",
+        embedding_version="e",
+        excerpts=[
+            _excerpt(rank, text).model_copy(update={"text": text})
+            for rank, text in enumerate(texts, 1)
+        ],
+    )
+    result = await _search(_Retrieval({}), _Model([])).with_table_units(bundle)
+    assert [item.table_unit for item in result.excerpts] == ["thousands", "", ""]
