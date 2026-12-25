@@ -14,6 +14,7 @@ from app.agents.asset_snapshot.tools import (
     CompanyProfileTool,
 )
 from app.core.config import get_settings
+from app.core.progress import report_step
 from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.llm.base import BaseChatModelClient
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
@@ -28,6 +29,7 @@ async def ambiguous_asset_resolution_node(
 ) -> StockSnapshotState:
     request = state["request"]
     settings = get_settings()
+    report_step("Identifying the company")
     deterministic_asset = resolve_deterministic_asset(
         request.asset,
         request.asset_type,
@@ -110,6 +112,7 @@ async def company_profile_node(
                 asset,
                 request.asset_type.value,
             )
+        report_step("Reading the company profile")
         asset_profile_context = await tool.run(
             asset=asset,
             asset_type=request.asset_type,
@@ -142,6 +145,7 @@ async def company_peers_node(
         if settings.app_log_flow_steps:
             logger.info("stock.company_peers.start asset=%s", asset)
 
+        report_step("Looking up peers")
         company_peers_context = await tool.run(
             asset_profile_context=state.get("asset_profile_context"),
         )
@@ -174,6 +178,7 @@ async def company_fundamentals_node(
         if settings.app_log_flow_steps:
             logger.info("stock.company_fundamentals.start asset=%s", asset)
 
+        report_step("Reading the fundamentals")
         company_fundamentals_context = await tool.run(
             asset_profile_context=state.get("asset_profile_context"),
         )
@@ -227,6 +232,7 @@ async def generate_stock_snapshot_node(
         )
 
     try:
+        report_step("Writing the snapshot")
         snapshot = await llm.generate(prompt, response_schema=StockAssetSnapshot)
         if settings.app_log_flow_steps:
             logger.info(

@@ -14,6 +14,7 @@ from uuid import uuid4
 from app.agents.asset_thesis.rag.corpus_selector import SecFilingCorpusSelector
 from app.agents.sec_analyst.answer import SecAnswerWriter
 from app.agents.sec_analyst.search import SecAnalystSearch
+from app.core.progress import report_step
 from app.domain.schemas.sec_analyst import SecAnswer
 from app.domain.schemas.thesis_rag import FilingCorpusVersion, FilingRetrievalRequest
 from app.market_data.sec_edgar_provider import SecEdgarClient
@@ -62,6 +63,7 @@ class CompanyFilingsReader:
             known = self._known.get(ticker)
             if known is not None and now - known.as_of < self._max_age:
                 return known
+            report_step("Checking the latest SEC filings")
             cik = await self._sec.resolve_cik(ticker)
             if cik is None:
                 return None
@@ -119,6 +121,7 @@ class SecAnalyst:
                     sources=[],
                 ),
             )
+        report_step("Searching the filings")
         bundle = await self._search.search(
             FilingRetrievalRequest(
                 research_id=f"chat-{uuid4()}",
@@ -130,4 +133,5 @@ class SecAnalyst:
                 top_k=self._top_k,
             )
         )
+        report_step("Writing the answer")
         return CompanyAnswer(company.name, await self._writer.write(bundle))
