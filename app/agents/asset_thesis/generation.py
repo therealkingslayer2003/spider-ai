@@ -66,7 +66,7 @@ async def generate_section[T: BaseModel](
             draft = await _generate(llm, retry_prompt, schema, policy, stage)
         except _SCHEMA_ERRORS as retry_exc:
             raise ServiceError(
-                f"Thesis {stage} returned invalid structured output."
+                f"The {stage} step returned invalid structured output."
             ) from retry_exc
 
     unknown = evidence.unknown_labels(draft)
@@ -125,7 +125,7 @@ async def generate_checked[T: BaseModel](
     except _SCHEMA_ERRORS as exc:
         if draft is None:
             raise ServiceError(
-                f"Thesis {stage} returned invalid structured output."
+                f"The {stage} step returned invalid structured output."
             ) from exc
         notes.append(f"{stage}: retry failed validation; kept the first answer")
         return SectionGeneration(draft=draft, notes=notes)
@@ -147,7 +147,7 @@ async def _generate[T: BaseModel](
                 return await llm.generate(prompt, response_schema=schema)
         except _INFRA_ERRORS as exc:
             if attempt == policy.infra_retries:
-                raise ServiceError(f"Thesis {stage} model call failed.") from exc
+                raise ServiceError(f"The {stage} step model call failed.") from exc
             delay = policy.infra_backoff_seconds * 2**attempt
             logger.warning(
                 "thesis.generate.infra_retry stage=%s attempt=%d delay=%.1f",
