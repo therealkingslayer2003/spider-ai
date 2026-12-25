@@ -1,9 +1,10 @@
 # SEC question set v1: review sheet
 
-**Status: approved by the dataset owner on 2026-12-24.** The data is in
+**Status: approved by the dataset owner on 2026-12-24 (questions 1-36) and
+2026-12-25 (37-41).** The data is in
 [sec_questions_v1.jsonl](sec_questions_v1.jsonl).
 
-There are 36 questions on META, NVDA and ETSY, worded the way a retail investor would
+There are 41 questions on META, NVDA and ETSY, worded the way a retail investor would
 ask them. Answers are as of 2026-12-17 and use only the filings already indexed.
 
 | Kind | Development | Held out | Total |
@@ -11,8 +12,8 @@ ask them. Answers are as of 2026-12-17 and use only the filings already indexed.
 | Look-up | 16 | 3 | 19 |
 | Explanation | 5 | 4 | 9 |
 | What-if | 2 | 3 | 5 |
-| Can't be answered | 1 | 2 | 3 |
-| **Total** | 24 | 12 | 36 |
+| Can't be answered | 6 | 2 | 8 |
+| **Total** | 29 | 12 | 41 |
 
 ## What to check
 
@@ -295,5 +296,41 @@ They could raise costs for sellers and buyers and disrupt the marketplace. Cheap
 **36. What share of Etsy's sales comes from ChatGPT?** (Can't be answered)
 
 The filings don't say. Etsy calls AI shopping apps an increasingly important way for buyers to find items, but gives no share of sales.
+
+- Source: none, so the assistant should decline
+
+## More questions the filings can't answer
+
+**37. How many people use Threads every day?** (META, can't be answered)
+
+The filings don't say. Meta reports 3.64 billion daily active people across Facebook, Instagram, Messenger and WhatsApp together, and gives no figure for Threads.
+
+- Source: none, so the assistant should decline
+- Note: The tempting wrong answer is the 3.64 billion family figure.
+
+**38. How much does NVIDIA sell to Microsoft?** (NVDA, can't be answered)
+
+The filings don't say. NVIDIA reports how concentrated its sales are but does not name the customers.
+
+- Source: none, so the assistant should decline
+- Note: Microsoft is named only as a competitor and in an old agreement.
+
+**39. How many AI chips did NVIDIA sell last quarter?** (NVDA, can't be answered)
+
+The filings don't say. NVIDIA reports revenue, not the number of chips sold.
+
+- Source: none, so the assistant should decline
+- Note: The tempting wrong answer is a revenue figure.
+
+**40. How much does the average Etsy seller earn in a year?** (ETSY, can't be answered)
+
+The filings don't say. Etsy reports total sales on the marketplace and the number of active sellers, not what a seller earns.
+
+- Source: none, so the assistant should decline
+- Note: Dividing sales by sellers would be our own estimate, not a filing fact.
+
+**41. How much jewelry is sold on Etsy?** (ETSY, can't be answered)
+
+The filings don't say. Jewelry and personal accessories is named as one of Etsy's six largest categories, without an amount.
 
 - Source: none, so the assistant should decline

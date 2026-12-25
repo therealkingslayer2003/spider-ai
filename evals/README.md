@@ -36,7 +36,7 @@ faithfulness) has its own flow in [`thesis/README.md`](thesis/README.md):
 .venv/bin/python -m evals.thesis.judge --run evals/reports/thesis_v1/<id>
 ```
 
-Plain-language SEC questions (36 on META, NVDA and ETSY) check whether the filing
+Plain-language SEC questions (41 on META, NVDA and ETSY) check whether the filing
 search puts the needed facts in the top passages. No model judges anything: each fact
 is a sentence copied from a filing, listed in
 [`sec_questions_v1.jsonl`](datasets/sec_questions_v1.jsonl) with a
@@ -66,6 +66,20 @@ Add `--reword` to also search the filing-style phrases the local chat model writ
 "Found" means at least one needed fact is in the top passages, "complete" means all of
 them are. Reports go to `evals/reports/sec_questions/`. Tune on the default development
 questions; `--holdout` scores the held-out ones and is only for a final check.
+
+The answers are tested on the same questions. Search runs once and is saved, so models
+and prompts can be compared on identical passages:
+
+```bash
+.venv/bin/python -m evals.sec_questions.passages
+.venv/bin/python -m evals.sec_questions.answers --run-id base
+SEC_ANALYST_ANSWER_MODEL=qwen3:14b \
+  .venv/bin/python -m evals.sec_questions.answers --run-id qwen
+```
+
+Code counts what it can judge: answered or declined as expected, and needed facts among
+the cited passages. Whether the wording is right is for a person: `answers.md` puts
+every answer next to its reference. Delete the saved passages after a search change.
 
 Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
 `EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog

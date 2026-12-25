@@ -108,6 +108,6 @@ def test_a_question_needs_facts_unless_it_is_unanswerable():
 
 def test_the_dataset_loads_with_a_filing_set_for_every_company():
     questions = load_questions()
-    assert len(questions) == 36
+    assert len(questions) == 41
     assert sum(q.split == "holdout" for q in questions) == 12
     assert {q.asset for q in questions} == set(load_corpora())
