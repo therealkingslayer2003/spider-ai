@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     sec_analyst_rerank_max_tokens: int = Field(default=768, gt=0, le=8192)
     sec_analyst_rerank_batch_size: int = Field(default=8, gt=0)
     sec_analyst_rerank_threads: int = Field(default=6, gt=0)
+    # Writes the cited answer; reasoning None follows OLLAMA_CHAT_REASONING.
+    sec_analyst_answer_model: str = "gpt-oss:20b"
+    sec_analyst_answer_reasoning: bool | None = None
+    sec_analyst_filings_max_age_minutes: int = Field(default=60, gt=0)
     economic_letter_max_chars: int = Field(default=36000, gt=0)
     economic_passages_max_chars: int = Field(default=26000, gt=0)
     economic_new_passages_max_chars: int = Field(default=12000, gt=0)

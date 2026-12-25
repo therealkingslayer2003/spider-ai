@@ -1,7 +1,14 @@
+from datetime import date
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from app.agents.sec_analyst.analyst import CompanyAnswer
+from app.api.dependencies import get_chat_service
+from app.core.exceptions import ServiceError
+from app.domain.schemas.sec_analyst import AnswerFact, AnswerSource, SecAnswer
+from app.main import app
 from app.services.chat_service import ChatService
 
 
@@ -56,3 +63,61 @@ async def test_chat_calls_llm_exactly_once(mock_llm: AsyncMock) -> None:
     service = ChatService(llm_client=mock_llm)
     await service.chat(message="Hello")
     mock_llm.generate.assert_awaited_once()
+
+
+FILING_ANSWER = SecAnswer(
+    status="partial_evidence",
+    facts=[AnswerFact(text="Sales rose 5%.", sources=[1])],
+    reading="Demand could be recovering.",
+    missing="Sales by country.",
+    sources=[
+        AnswerSource(
+            number=1,
+            form="8-K",
+            exhibit="EX-99.1",
+            filed=date(2026, 10, 28),
+            section=None,
+            url="https://www.sec.gov/a.htm",
+            excerpt="Sales rose 5%.",
+        )
+    ],
+)
+
+
+async def test_company_question_is_answered_from_filings(mock_llm: AsyncMock) -> None:
+    analyst = AsyncMock()
+    analyst.answer.return_value = CompanyAnswer("Test Inc", FILING_ANSWER)
+    service = ChatService(mock_llm, analyst)
+    app.dependency_overrides[get_chat_service] = lambda: service
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            reply = await client.post(
+                "/api/v1/chat", json={"message": "Are sales up?", "asset": "TEST"}
+            )
+            analyst.answer.side_effect = ServiceError("SEC request failed")
+            failed = await client.post(
+                "/api/v1/chat", json={"message": "Are sales up?", "asset": "TEST"}
+            )
+    finally:
+        app.dependency_overrides.clear()
+    body = reply.json()
+    assert body["answer"] == (
+        "Sales rose 5%. [1]\n\n"
+        "Our reading: Demand could be recovering.\n\n"
+        "Not in the filings: Sales by country.\n\n"
+        "Sources:\n[1] 8-K EX-99.1, filed 2026-10-28: https://www.sec.gov/a.htm"
+    )
+    assert (body["company"], body["status"]) == ("Test Inc", "partial_evidence")
+    assert body["sources"][0]["excerpt"] == "Sales rose 5%."
+    assert (failed.status_code, failed.json()["detail"]) == (502, "SEC request failed")
+    mock_llm.generate.assert_not_awaited()
+
+
+async def test_asset_without_sec_filings_uses_plain_chat(mock_llm: AsyncMock) -> None:
+    analyst = AsyncMock()
+    analyst.answer.return_value = None
+    result = await ChatService(mock_llm, analyst).chat("Outlook?", asset="XYZQ")
+    assert result["answer"] == "Test answer"
+    assert "sources" not in result

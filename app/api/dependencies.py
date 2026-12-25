@@ -60,6 +60,8 @@ from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
+from app.agents.sec_analyst.analyst import CompanyFilingsReader, SecAnalyst
+from app.agents.sec_analyst.answer import SecAnswerWriter
 from app.agents.sec_analyst.search import SecAnalystSearch
 from app.core.config import Settings, get_settings
 from app.infrastructure.db.database import Database
@@ -211,7 +213,11 @@ def get_graph_runner(
 def get_chat_service(
     llm_client: OllamaChatClient = Depends(get_ollama_client),
 ) -> ChatService:
-    return ChatService(llm_client=llm_client)
+    return ChatService(
+        llm_client=llm_client,
+        analyst=get_sec_analyst(),
+        analyst_model=get_settings().sec_analyst_answer_model,
+    )
 
 
 def get_asset_snapshot_service(
@@ -374,8 +380,11 @@ def get_filing_chat_token_counter() -> ChatTokenCounter:
 
 @cache
 def get_filing_context_builder() -> SecFilingContextBuilder:
+    return _context_builder(get_filing_chat_token_counter())
+
+
+def _context_builder(counter: ChatTokenCounter) -> SecFilingContextBuilder:
     settings = get_settings()
-    counter = get_filing_chat_token_counter()
     margin = settings.thesis_rag_generation_safety_margin_tokens
     if counter.count_kind == "estimated":
         margin = max(
@@ -687,4 +696,36 @@ def get_sec_analyst_search() -> SecAnalystSearch:
         ),
         rerank_candidates=settings.sec_analyst_rerank_candidates,
         rerank_weight=settings.sec_analyst_rerank_weight,
+    )
+
+
+@cache
+def get_sec_answer_writer() -> SecAnswerWriter:
+    settings = get_settings()
+    model = settings.sec_analyst_answer_model
+    counter = (
+        get_filing_chat_token_counter()
+        if model == settings.ollama_chat_model
+        else EstimatedChatTokenCounter(model)
+    )
+    return SecAnswerWriter(
+        OllamaChatClient(model=model, reasoning=settings.sec_analyst_answer_reasoning),
+        _context_builder(counter),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_sec_analyst() -> SecAnalyst:
+    settings = get_settings()
+    sec = get_sec_client()
+    return SecAnalyst(
+        CompanyFilingsReader(
+            sec,
+            SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
+            max_age=timedelta(minutes=settings.sec_analyst_filings_max_age_minutes),
+        ),
+        get_sec_analyst_search(),
+        get_sec_answer_writer(),
+        top_k=settings.sec_analyst_top_k,
     )

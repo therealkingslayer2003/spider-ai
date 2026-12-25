@@ -188,6 +188,25 @@ snapshot_download(
 PY
 ```
 
+### SEC analyst answers
+
+`SecAnswerWriter` (`app/agents/sec_analyst/answer.py`) packs the 20 passages (about
+6,000 tokens) and asks `SEC_ANALYST_ANSWER_MODEL` once for four things: facts with the
+passages that state them, a reading, whether the question was answered, and what is
+missing. `checks.py` then tests the draft. A fact must cite supplied passages, and those
+passages must print every amount, percentage and count in it (after rounding and table
+units); it may mention the share price only if they do. Problems go back to the model
+once. What still fails is removed, and an answer that lost its main fact becomes
+`partial_evidence`. Years are checked as well, so a guessed due date is
+caught. The checks cover figures, not meaning: a fact can cite a real passage and still
+describe it wrongly, for example by naming the wrong year for a figure. A second model
+call that compared facts with their passages was tried and left out: it added about 11
+seconds and spoiled about as many facts as it fixed.
+
+Most tables in the 10-K and 10-Q lose their "(in thousands)" line when the filing is
+split. `units.py` reads the unit a filing uses throughout and gives it to those tables,
+for the model and for the check.
+
 ### Corpus reuse across research runs
 
 The corpus ID is `sha256(asset, issuer CIK, sorted (document_id, content_sha256),

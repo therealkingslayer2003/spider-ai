@@ -354,7 +354,7 @@ the previous contract. Smaller prompts alone do not prove quality improvement. S
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET`  | `/api/v1/health` | Health check |
-| `POST` | `/api/v1/chat` | Open-ended asset research chat |
+| `POST` | `/api/v1/chat` | Cited answers from a company's SEC filings, or open-ended chat |
 | `POST` | `/api/v1/asset/snapshot` | Generate a short or long structured asset profile |
 
 ### Health check
@@ -387,10 +387,15 @@ client error instead of falling through to stock logic.
 curl -X POST http://localhost:8000/api/v1/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "message": "Give me a research-style overview of NVIDIA.",
+    "message": "What profit margin does NVIDIA expect next quarter?",
     "asset": "NVDA"
   }'
 ```
+
+With a US ticker in `asset`, chat answers from the company's SEC filings, cites the
+passage behind each fact and says when the filings do not give the answer. The first
+question about a company indexes its filings and takes a few minutes. Leave `asset` out
+for a general question; that answer has no sources.
 
 ## Project Structure
 

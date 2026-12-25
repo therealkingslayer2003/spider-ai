@@ -33,7 +33,7 @@ Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
 ## Main components
 
 - **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](app/api/v1/endpoints).
-- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` calls the LLM client directly.
+- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
 - **Asset Snapshot agent**: `app/agents/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
 - **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
 - **Schemas**: Pydantic models in `app/domain/schemas/` define request/response models and normalized provider context.
@@ -108,10 +108,19 @@ and `data_scope`.
 - `POST /api/v1/chat` — main chat endpoint. Expected JSON shape:
 
 ```json
-{ "message": "<user question>", "asset": "<optional asset id>" }
+{ "message": "<user question>", "asset": "<optional US ticker>" }
 ```
 
-Response model: `{ "answer": "<text>", "model": "<model-name>" }`.
+With a ticker the SEC lists, the answer comes from the company's latest 10-K, the 10-Q
+after it and recent 8-Ks. `answer` is the whole reply as text. The same content is also
+split into fields: `company`, `status` (`answered`, `partial_evidence` or
+`insufficient_evidence`), `facts` (each with source numbers), `reading` (our
+explanation, not a filing fact), `missing`, and `sources` (form, filing date, section,
+SEC link and the passage itself). The first question about a company also indexes its
+filings, which takes a few minutes; SEC or model failures return 502.
+
+Without a ticker, or with one the SEC does not list, only `answer` and `model` are set
+and the text comes from the model alone.
 
 Note: `/chat` without the `/api/v1` prefix will return 404. The chat endpoint expects `POST`, not `GET`.
 
