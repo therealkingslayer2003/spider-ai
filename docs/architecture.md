@@ -30,9 +30,23 @@ Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
                              -> validated snapshot persistence -> SQLite
 ```
 
+The terminal interface takes the same path without HTTP:
+
+```
+app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.py)
+    /snapshot -> AssetSnapshotService -> ... as above
+    /sec      -> SecAnalyst (company filings -> search -> cited answer)
+```
+
 ## Main components
 
 - **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](app/api/v1/endpoints).
+- **Terminal interface**: `app/cli/` is a Textual chat with two features, Asset Snapshot and the SEC analyst.
+  - `commands.py` turns a typed line into an action and lists the slash commands; `app.py` is the screen and runs one request at a time; `blocks.py` lays out results; `theme.py` and `app.tcss` hold the grayscale palette and styles.
+  - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
+  - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
+  - A new feature needs a command, an action, a `Research` method and a block.
+- **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.
 - **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
 - **Asset Snapshot agent**: `app/agents/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
 - **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
@@ -776,6 +790,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 
 - `app/main.py` — application factory and entrypoint
 - `app/api/v1/router.py` — API router mounting
+- `app/cli/*.py` — terminal interface (`python -m app.cli`; `scripts/spider-ai` from any folder)
 - `app/api/v1/endpoints/*.py` — endpoints (health, chat, asset snapshot)
 - `app/agents/asset_snapshot/router/*.py` — top-level Asset Snapshot router graph
 - `app/agents/asset_snapshot/stock/*.py` — implemented stock snapshot subgraph

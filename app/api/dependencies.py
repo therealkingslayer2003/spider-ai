@@ -226,6 +226,22 @@ def get_asset_snapshot_service(
     return AssetSnapshotService(graph_runner=graph_runner)
 
 
+def build_asset_snapshot_service() -> AssetSnapshotService:
+    """The same service without a request, for callers outside FastAPI."""
+    subgraph = get_stock_snapshot_subgraph(
+        profile_tool=get_profile_tool(),
+        company_peers_tool=get_company_peers_tool(),
+        company_fundamentals_tool=get_company_fundamentals_tool(),
+        prompt_builder=get_stock_prompt_builder(),
+        llm_client=get_ollama_client(),
+    )
+    router_graph = get_asset_snapshot_router_graph(
+        stock_snapshot_subgraph=subgraph,
+        persistence_service=get_snapshot_artifact_persistence_service(),
+    )
+    return get_asset_snapshot_service(get_graph_runner(router_graph))
+
+
 @cache
 def get_asset_thesis_graph() -> AssetThesisGraph:
     return AssetThesisGraph(

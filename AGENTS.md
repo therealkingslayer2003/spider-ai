@@ -12,6 +12,7 @@ Current status:
 - **Economic thesis** (`app/agents/asset_thesis/economic/`, contract `app/domain/schemas/economic_thesis.py`): the six-section replacement for the stance thesis, without a forecast or a stance: the business and its type, what is changing, catalysts, management's plans and the risks to them, open questions, and what to watch. Code writes every figure as a numbered sentence (`F1`: `sheet.py`, `trends.py`, `letter.py`), the stock label (`label.py`), conflicts between figures, and the watch levels (`watch.py`); passages are `E1`. The model fills one section per call (`sections.py`), `checks.py` verifies each number against its reference with one retry, and an unsupported item is dropped alone. US companies with a 10-K only; banks, insurers, and foreign filers are refused. Not wired to a route or saved yet: run it with `python -m evals.economic.run`.
 - **Thesis SEC-filing RAG** (`app/agents/asset_thesis/rag/`): storage, explicit-document ingestion, retrieval, context packing, generation, and the isolated `SecFilingRagGraph` work and are tested, but are not wired into routes or the analysis subgraphs. `SecFilingCorpusSelector` selects a run's filings and indexes them through `ingest_documents`.
 - **SEC analyst** (`app/agents/sec_analyst/`): answers a question about one company from its filings; behind chat when `asset` is a US ticker. Fixed steps, no graph: `CompanyFilingsReader` finds and indexes the current filings, `SecAnalystSearch` rewords the question, searches every wording, merges by rank and reranks to 20 passages, `SecAnswerWriter` makes one model call (`SEC_ANALYST_ANSWER_MODEL`) and one retry, and `checks.py` drops any fact whose figures its cited passages do not print. Press-release passages are indexed with a model-written context (`rag/contextualizer.py`); that text is for search only, never evidence. Measured with `python -m evals.sec_questions.run --reword` (search) and `evals.sec_questions.passages` then `evals.sec_questions.answers` (answers); never use `--holdout` while tuning.
+- **Terminal interface** (`app/cli/`): a Textual chat with `/snapshot` and `/sec`, in process over the services from `dependencies.py`. Black, white and grays only. Long steps name themselves with `report_step` (`app/core/progress.py`). It logs to `data/cli.log`; never print from code it runs.
 
 ## Commands
 
@@ -20,6 +21,8 @@ Python ≥3.12 via `uv`. Copy `.env.example` to `.env`; model calls need local O
 ```bash
 uv sync                                  # add --group eval for Thesis RAG evals
 uv run uvicorn app.main:app --reload     # http://localhost:8000/docs
+make cli                                 # terminal chat, without the API
+make install-cli                         # once; then `spider-ai` anywhere
 make lint | make lint-fix | make format | make format-check
 make test                                # uv run pytest
 uv run pytest tests/test_nodes.py::test_name -vv
@@ -38,6 +41,7 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 | --- | --- |
 | `app/api/v1/` | Routes, HTTP contracts, exception-to-status mapping. |
 | `app/api/dependencies.py` | Composition root: construct and inject services, graphs, tools, providers, and persistence. |
+| `app/cli/` | Terminal interface: commands, screen, result layout, and its link to the services. |
 | `app/services/` | Application use cases and persistence transaction orchestration. |
 | `app/agents/<feature>/` | Runner, graphs, state, nodes, and feature helpers. Snapshot separates `router/` from `stock/`. |
 | `app/agents/asset_snapshot/tools/` | Capability interfaces for nodes; provider fallback, enrichment, and normalized-result caching. |

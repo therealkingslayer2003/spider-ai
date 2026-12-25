@@ -66,6 +66,7 @@ subgraph is implemented today.
 ### Implemented
 
 - FastAPI backend
+- Terminal interface for Asset Snapshot and the SEC analyst
 - Local LLM integration through Ollama
 - LangChain `ChatOllama` client
 - LangGraph Asset Snapshot workflow
@@ -112,6 +113,31 @@ subgraph is implemented today.
    ```
 
 6. Open interactive docs: http://localhost:8000/docs
+
+## Terminal Interface
+
+A chat in the terminal over the same services; the API does not need to run. Ollama
+does.
+
+```bash
+make install-cli    # once: adds the spider-ai command
+spider-ai           # from any folder
+```
+
+The command is a link to this folder. If the folder moves, delete the link (`which spider-ai`)
+and run `make install-cli` again. `make cli` starts the same chat without installing.
+
+| Type | To |
+|------|----|
+| `/snapshot NVDA` | Get the business, peers, drivers and risks of a stock |
+| `/sec NVDA` | Choose a company, then just type questions about its SEC filings |
+| `/sec NVDA Why did margins fall?` | Choose it and ask at once |
+| `/help`, `/clear`, `/exit` | Show the commands, clear the chat, leave |
+
+After a snapshot, questions go to that company too. A running request lists its steps;
+`esc` stops it. The first question about a company downloads and indexes its filings,
+which can take minutes. Sources open in the browser on a click. Logs go to
+`data/cli.log` (`SPIDER_AI_CLI_LOG_PATH`).
 
 ## Local Research Persistence
 
@@ -403,6 +429,7 @@ for a general question; that answer has no sources.
 app/
   main.py               # FastAPI app factory
   api/v1/               # HTTP layer — routers and endpoints
+  cli/                  # Terminal interface over the same services
   agents/               # Agent packages, including Asset Snapshot graphs/tools
   core/                 # Config, logging, exceptions
   domain/schemas/       # Pydantic request/response models
