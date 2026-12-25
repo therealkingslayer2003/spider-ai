@@ -4,6 +4,8 @@ import asyncio
 import logging
 import shutil
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 from time import monotonic
 
 from textual import on
@@ -26,9 +28,11 @@ from app.cli.commands import (
     matching,
     parse,
 )
-from app.cli.logo import logo
+from app.cli.logo import BIG, SMALL, Logo
 from app.cli.research import Research
+from app.cli.setup import Setup
 from app.cli.theme import GRAY, LIGHT, SPIDER_THEME, WHITE
+from app.cli.trust import TrustedFolders, TrustScreen
 from app.core.exceptions import ServiceError
 from app.core.progress import progress_listener
 
@@ -37,21 +41,55 @@ _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _EXIT_WINDOW_SECONDS = 2.0
 
 
-class Header(Horizontal):
+@dataclass(frozen=True)
+class Session:
+    """Where the chat was started and with which files and models."""
+
+    env_file: Path
+    folder: Path
+    trusted: TrustedFolders
+    snapshot_model: str
+    filings_model: str
+
+
+class Header(Vertical):
+    """Stays above the chat: large on an empty chat, small once there is a talk."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__()
+        self._session = session
+
     def compose(self) -> ComposeResult:
-        yield Static(logo(), id="logo")
-        with Vertical(id="welcome"):
-            yield Static("spider-ai", classes="title")
-            yield Static("Local stock research")
-            yield Static(
-                Content.assemble(
-                    ("/snapshot NVDA", WHITE),
-                    ("  stock overview\n", GRAY),
-                    ("/sec NVDA", WHITE),
-                    ("       filing questions", GRAY),
-                ),
-                classes="gap",
-            )
+        with Horizontal(classes="big"):
+            yield Logo(BIG, classes="big")
+            with Vertical(classes="welcome"):
+                yield Static("spider-ai", classes="name")
+                yield Static("Local stock research")
+                yield Static(
+                    Content.assemble(
+                        ("/snapshot NVDA", WHITE),
+                        ("  stock overview\n", GRAY),
+                        ("/sec NVDA", WHITE),
+                        ("       filing Q&A", GRAY),
+                    ),
+                    classes="gap",
+                )
+                yield Static(self._details(), classes="details gap")
+        with Horizontal(classes="small"):
+            yield Logo(SMALL, classes="small")
+            with Vertical(classes="welcome"):
+                yield Static("spider-ai", classes="name")
+                yield Static(self._details(), classes="details")
+
+    def _details(self) -> Content:
+        session = self._session
+        return Content.assemble(
+            ("Snapshots  ", GRAY),
+            (f"{session.snapshot_model}\n", LIGHT),
+            ("Filings    ", GRAY),
+            (f"{session.filings_model}\n", LIGHT),
+            (_short(session.folder), GRAY),
+        )
 
 
 class Working(Static):
@@ -125,21 +163,29 @@ class ChatInput(Input):
     ]
 
 
-class SpiderApp(App[None]):
+class SpiderApp(App[dict[str, str]]):
+    """Returns the settings ``/setup`` saved, for a restart with them."""
+
     CSS_PATH = "app.tcss"
     TITLE = "spider-ai"
     ENABLE_COMMAND_PALETTE = False
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (80, "-wide")]
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (24, "-tall")]
     BINDINGS = [Binding("ctrl+c", "interrupt", show=False, priority=True)]
 
     company: reactive[str | None] = reactive(None)
 
-    def __init__(self, research: Research) -> None:
+    def __init__(
+        self, research: Research, session: Session, *, welcome: str | None = None
+    ) -> None:
         super().__init__()
         # Before the stylesheet is read, which uses the theme's names.
         self.register_theme(SPIDER_THEME)
         self.theme = SPIDER_THEME.name
         self._research = research
+        self._session = session
+        self._welcome = welcome
+        self._setup: Setup | None = None
         self._startup: asyncio.Task[None] | None = None
         self._request: Worker[None] | None = None
         self._history: list[str] = []
@@ -147,8 +193,8 @@ class SpiderApp(App[None]):
         self._exit_asked_at = float("-inf")
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="chat", can_focus=False):
-            yield Header()
+        yield Header(self._session)
+        yield VerticalScroll(id="chat", can_focus=False)
         yield CommandMenu(id="menu")
         with Horizontal(id="prompt"):
             yield Static("❯", id="prompt-mark")
@@ -157,34 +203,68 @@ class SpiderApp(App[None]):
             yield Static(id="where", markup=False)
             yield Static("/ commands · esc stop · ctrl+c exit", id="keys")
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         self.query_one(CommandMenu).display = False
         self.query_one(ChatInput).focus()
+        if self._session.trusted.trusts(self._session.folder):
+            await self._open()
+        else:
+            self.push_screen(TrustScreen(self._session.folder), self._trust_answered)
+
+    async def _trust_answered(self, trusted: bool | None) -> None:
+        # Only a yes is saved: a saved no would lock the user out of the folder.
+        if not trusted:
+            self.exit()
+            return
+        try:
+            self._session.trusted.add(self._session.folder)
+        except OSError as exc:
+            logger.warning("cli.trust_not_saved reason=%s", exc.strerror)
+            self.notify("The answer could not be saved, so it will be asked again.")
+        await self._open()
+
+    async def _open(self) -> None:
         # The chat is usable at once; the first request waits for this if it must.
         self._startup = asyncio.create_task(self._research.start())
+        if self._welcome:
+            await self._add(blocks.note(self._welcome))
 
     async def on_unmount(self) -> None:
         if self._startup is not None:
             await asyncio.gather(self._startup, return_exceptions=True)
         await self._research.close()
 
-    def watch_company(self, company: str | None) -> None:
-        if company:
+    def watch_company(self) -> None:
+        self._show_state()
+
+    def _show_state(self) -> None:
+        """Say below and inside the input what a typed line will be used for."""
+        company = self.company
+        if self._setup is not None and (item := self._setup.current) is not None:
+            where = f"Setup {self._setup.progress} · enter keeps · esc cancels"
+            placeholder = item.prompt
+        elif company:
             where = f"Asking about {company} · SEC filings"
             placeholder = f"Ask about {company}'s filings"
         else:
             where, placeholder = "No company chosen", "Type / for commands"
         self.query_one("#where", Static).update(where)
+        self.query_one("#keys").display = self._setup is None
         self.query_one(ChatInput).placeholder = placeholder
 
     # Input
 
     @on(Input.Changed, "#input")
     def _offer_commands(self, event: Input.Changed) -> None:
-        self.query_one(CommandMenu).commands = matching(event.value)
+        self.query_one(CommandMenu).commands = (
+            [] if self._setup is not None else matching(event.value)
+        )
 
     @on(Input.Submitted, "#input")
     async def _submit(self, event: Input.Submitted) -> None:
+        if self._setup is not None:
+            await self._answer_setup(self._setup, event.value)
+            return
         line = event.value.strip()
         if not line:
             return
@@ -236,8 +316,71 @@ class SpiderApp(App[None]):
     async def _control(self, action: Control, line: str) -> None:
         if action.name == "clear":
             await self.query_one("#chat").query(blocks.Block).remove()
+            self.query_one(Header).remove_class("-talking")
+        elif action.name == "setup":
+            await self._start_setup(line)
         else:
             await self._add(blocks.question(line), blocks.help_block())
+
+    # Setup
+
+    async def _start_setup(self, line: str) -> None:
+        self._setup = Setup(self._session.env_file)
+        await self._add(
+            blocks.question(line),
+            blocks.note(
+                "Your keys are saved only in the .env file on this computer. They are "
+                "not shown in the chat or sent to the language model."
+            ),
+        )
+        await self._ask_setup(self._setup)
+
+    async def _ask_setup(self, setup: Setup) -> None:
+        item = setup.current
+        assert item is not None
+        self.query_one(ChatInput).password = item.secret
+        self._show_state()
+        await self._add(
+            blocks.setup_block(item, setup.progress, is_set=setup.is_set(item))
+        )
+
+    async def _answer_setup(self, setup: Setup, value: str) -> None:
+        # Not _remember: a key must not come back with the arrow keys.
+        self.query_one(ChatInput).value = ""
+        if problem := setup.answer(value):
+            await self._add(blocks.failure(problem), scroll=False)
+        elif setup.current is not None:
+            await self._ask_setup(setup)
+        else:
+            await self._finish_setup(setup)
+
+    async def _finish_setup(self, setup: Setup) -> None:
+        self._leave_setup()
+        try:
+            saved = setup.save()
+        except OSError as exc:
+            # Only the reason: the message must never carry a value.
+            logger.error("cli.setup_save_failed reason=%s", exc.strerror)
+            await self._add(
+                blocks.failure(f"The .env file could not be written: {exc.strerror}."),
+                scroll=False,
+            )
+            return
+        if saved:
+            self.exit(saved)
+        else:
+            await self._add(blocks.note("Nothing changed."), scroll=False)
+
+    def _leave_setup(self) -> None:
+        self._setup = None
+        field = self.query_one(ChatInput)
+        field.value = ""
+        field.password = False
+        self._show_state()
+
+    async def _cancel_setup(self) -> None:
+        self._leave_setup()
+        await self._add(blocks.note("Setup cancelled. Nothing changed."), scroll=False)
 
     # One request
 
@@ -282,6 +425,7 @@ class SpiderApp(App[None]):
         """Add to the chat; a new question goes to the top, its answer below it."""
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(*entries)
+        self.query_one(Header).add_class("-talking")
         if scroll:
             self._latest = entries[0]
         self.call_after_refresh(
@@ -301,6 +445,8 @@ class SpiderApp(App[None]):
         if menu.commands:
             menu.move(step)
             return
+        if self._setup is not None:
+            return
         position = self._history_position + step
         if not 0 <= position <= len(self._history):
             return
@@ -316,8 +462,10 @@ class SpiderApp(App[None]):
             field.value = f"/{command.name}{' ' if command.arguments else ''}"
             field.cursor_position = len(field.value)
 
-    def action_stop(self) -> None:
-        if self._request is not None:
+    async def action_stop(self) -> None:
+        if self._setup is not None:
+            await self._cancel_setup()
+        elif self._request is not None:
             self._request.cancel()
         else:
             self.query_one(ChatInput).value = ""
@@ -329,8 +477,11 @@ class SpiderApp(App[None]):
         else:
             chat.scroll_page_down(animate=False)
 
-    def action_interrupt(self) -> None:
+    async def action_interrupt(self) -> None:
         """Copy a selection, else stop, else clear the line, else exit on the second."""
+        if isinstance(self.screen, TrustScreen):
+            self.exit()
+            return
         field = self.query_one(ChatInput)
         if selected := self.screen.get_selected_text():
             self.copy_to_clipboard(selected)
@@ -340,6 +491,8 @@ class SpiderApp(App[None]):
             self._request.cancel()
         elif field.value:
             field.value = ""
+        elif self._setup is not None:
+            await self._cancel_setup()
         elif monotonic() - self._exit_asked_at < _EXIT_WINDOW_SECONDS:
             self.exit()
         else:
@@ -351,6 +504,11 @@ class SpiderApp(App[None]):
         # The macOS Terminal ignores the escape code that other terminals copy with.
         if pbcopy := shutil.which("pbcopy"):
             subprocess.run([pbcopy], input=text.encode(), check=False)
+
+
+def _short(folder: Path) -> str:
+    home = Path.home()
+    return f"~/{folder.relative_to(home)}" if home in folder.parents else str(folder)
 
 
 def _duration(seconds: float) -> str:

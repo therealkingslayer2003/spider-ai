@@ -1,19 +1,23 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pytest
 from textual.widgets import Input, Static
 
-from app.cli import theme
-from app.cli.app import CommandMenu, SpiderApp, Working
+from app.cli.app import CommandMenu, Header, SpiderApp, Working
 from app.cli.blocks import Block, SourceLink
-from app.cli.logo import _PIXELS, logo
+from app.cli.logo import BIG, SMALL, Logo, logo, pixels
 from app.core.exceptions import ServiceError
-from tests.cli.samples import SNAPSHOT, FakeResearch
+from tests.cli.samples import SNAPSHOT, FakeResearch, session
 
 
 @asynccontextmanager
-async def _chat(research: FakeResearch, size: tuple[int, int] = (100, 40)):
-    app = SpiderApp(research)
+async def _chat(
+    research: FakeResearch,
+    size: tuple[int, int] = (100, 40),
+    env_file: Path = Path("/nonexistent/.env"),
+):
+    app = SpiderApp(research, session(env_file))
     async with app.run_test(size=size) as pilot:
         yield app, pilot
 
@@ -160,7 +164,7 @@ async def test_clear_keeps_the_logo_and_ctrl_c_exits_on_the_second() -> None:
         await _send(app, pilot, "/help")
         await _send(app, pilot, "/clear")
         assert not app.query(Block)
-        assert app.query_one("#logo", Static)
+        assert app.query_one(".logo.big").region.height == 13
         await pilot.press("ctrl+c")
         assert app.is_running and app._exit is False
         await pilot.press("ctrl+c")
@@ -185,10 +189,42 @@ async def test_only_grays_are_drawn() -> None:
     assert all(c.red == c.green == c.blue for c in colours), colours
 
 
-def test_logo_fits_its_box_and_needs_two_shades_in_a_character() -> None:
-    lines = logo().plain.split("\n")
-    assert len(lines) == 13 and {len(line) for line in lines} == {40}
-    for top, bottom in zip(_PIXELS[::2], _PIXELS[1::2], strict=True):
+async def test_the_spider_moves_unless_animations_are_off() -> None:
+    for level, moves in (("full", True), ("none", False)):
+        app = SpiderApp(FakeResearch(), session())
+        app.animation_level = level
+        async with app.run_test(size=(100, 40)) as pilot:
+            spider = app.query(Logo).first()
+            seen = set()
+            for _ in range(20):
+                seen.add(str(spider.render()))
+                await pilot.pause(0.06)
+        assert (len(seen) > 1) is moves
+
+
+@pytest.mark.parametrize("pose", BIG.poses)
+@pytest.mark.parametrize(("art", "width", "height"), [(BIG, 40, 13), (SMALL, 14, 5)])
+def test_every_pose_fits_its_box_with_two_shades_in_a_character(
+    art, width, height, pose
+) -> None:
+    lines = logo(art, pose).plain.split("\n")
+    assert len(lines) == height and {len(line) for line in lines} == {width}
+    rows = pixels(art, pose)
+    for top, bottom in zip(rows[::2], rows[1::2], strict=True):
         for x in range(0, len(top), 2):
             assert len(set(top[x : x + 2] + bottom[x : x + 2])) <= 2
-    assert theme.SPIDER_THEME.background == "#000000"
+
+
+@pytest.mark.parametrize("size", [(80, 24), (60, 24), (100, 18)])
+async def test_header_with_the_models_stays_while_the_chat_scrolls(size) -> None:
+    async with _chat(FakeResearch(), size) as (app, pilot):
+        await _send(app, pilot, "/snapshot TEST")
+        await pilot.press("pagedown", "pagedown", "pagedown")
+        await pilot.pause()
+        assert app.query_one("#chat").scroll_y > 0
+        spider = app.query_one(".logo.small")
+        assert spider.region.y == 1 and spider.region.height == 5
+        assert app.query_one(Header).region.height == 6
+        details = str(app.query_one("Header > .small .details", Static).render())
+        assert "snapshot:14b" in details and "filings:20b" in details
+        assert "/work" in details

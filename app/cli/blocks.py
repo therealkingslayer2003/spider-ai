@@ -10,6 +10,7 @@ from textual.widgets import Link, Static
 
 from app.agents.sec_analyst.analyst import CompanyAnswer
 from app.cli.commands import COMMANDS
+from app.cli.setup import SetupField
 from app.cli.theme import GRAY, LIGHT, WHITE
 from app.domain.schemas.asset_snapshot import (
     PeerRelationship,
@@ -99,6 +100,14 @@ def help_block() -> Block:
         ),
         classes="note",
     )
+
+
+def setup_block(item: SetupField, progress: str, *, is_set: bool) -> Block:
+    state = "already set, enter keeps it" if is_set else "not set, enter skips it"
+    title = Content.assemble(
+        (item.title, f"bold {WHITE}"), (f"  {progress} · {state}", GRAY)
+    )
+    return Block(text(title), text(item.purpose), classes="result")
 
 
 def snapshot_block(snapshot: StockAssetSnapshot) -> Block:

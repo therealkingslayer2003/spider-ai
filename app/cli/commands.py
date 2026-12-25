@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-CommandName = Literal["snapshot", "sec", "help", "clear", "exit"]
+CommandName = Literal["snapshot", "sec", "setup", "help", "clear", "exit"]
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,7 @@ class Command:
 COMMANDS = (
     Command("snapshot", "TICKER", "Business, peers, drivers and risks of a stock"),
     Command("sec", "TICKER [question]", "Ask about a company's SEC filings"),
+    Command("setup", "", "Add your API keys"),
     Command("help", "", "Show what you can do"),
     Command("clear", "", "Clear the chat"),
     Command("exit", "", "Leave"),
@@ -52,7 +53,7 @@ class Ask:
 
 @dataclass(frozen=True)
 class Control:
-    name: Literal["help", "clear", "exit"]
+    name: Literal["setup", "help", "clear", "exit"]
 
 
 Action = Snapshot | ChooseCompany | Ask | Control

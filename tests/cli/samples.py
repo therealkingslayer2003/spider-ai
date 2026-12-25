@@ -2,8 +2,11 @@
 
 import asyncio
 from datetime import date
+from pathlib import Path
+from unittest.mock import MagicMock
 
 from app.agents.sec_analyst.analyst import CompanyAnswer
+from app.cli.app import Session
 from app.core.progress import report_step
 from app.domain.schemas.asset_snapshot import (
     AssetType,
@@ -116,3 +119,18 @@ class FakeResearch:
         await self._release.wait()
         if self._error is not None:
             raise self._error
+
+
+def session(
+    env_file: Path = Path("/nonexistent/.env"),
+    folder: Path = Path("/work"),
+    trusted=None,
+) -> Session:
+    """A session in a folder that is trusted unless a test brings its own list."""
+    return Session(
+        env_file=env_file,
+        folder=folder,
+        trusted=trusted or MagicMock(trusts=lambda _: True),
+        snapshot_model="snapshot:14b",
+        filings_model="filings:20b",
+    )

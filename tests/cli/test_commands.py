@@ -42,6 +42,6 @@ def test_a_line_that_cannot_run_says_why(line: str, part: str) -> None:
 
 
 def test_commands_are_offered_only_while_the_name_is_typed() -> None:
-    assert [command.name for command in matching("/s")] == ["snapshot", "sec"]
-    assert len(matching("/")) == 5
+    assert [command.name for command in matching("/s")] == ["snapshot", "sec", "setup"]
+    assert len(matching("/")) == 6
     assert matching("/sec NVDA") == matching("sec") == []

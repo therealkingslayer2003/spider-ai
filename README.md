@@ -125,14 +125,23 @@ spider-ai           # from any folder
 ```
 
 The command is a link to this folder. If the folder moves, delete the link (`which spider-ai`)
-and run `make install-cli` again. `make cli` starts the same chat without installing.
+and run `make install-cli` again. `make cli` starts the same chat without installing. `TEXTUAL_ANIMATIONS=none` keeps the spider still.
 
 | Type | To |
 |------|----|
 | `/snapshot NVDA` | Get the business, peers, drivers and risks of a stock |
 | `/sec NVDA` | Choose a company, then just type questions about its SEC filings |
 | `/sec NVDA Why did margins fall?` | Choose it and ask at once |
+| `/setup` | Add the SEC contact and API keys |
 | `/help`, `/clear`, `/exit` | Show the commands, clear the chat, leave |
+
+`/setup` asks for the SEC contact, the FMP key and the LangSmith key one by one. Keys
+are hidden while you type and go only into `.env`, readable by your user alone. The
+chat then restarts with them; cancelling with `esc` changes nothing.
+
+In a new folder the chat first asks whether you trust it. A yes is saved in
+`~/.spider-ai/trusted_folders.json` and covers the folders inside; a no exits and is not
+saved.
 
 After a snapshot, questions go to that company too. A running request lists its steps;
 `esc` stops it. The first question about a company downloads and indexes its filings,

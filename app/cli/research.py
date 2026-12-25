@@ -61,6 +61,10 @@ class LocalResearch:
 
     async def ask(self, question: str, ticker: str) -> CompanyAnswer | None:
         settings = get_settings()
+        if not (settings.sec_user_agent or "").strip():
+            raise ServiceError(
+                "The SEC needs to know who is asking. Add your contact with /setup."
+            )
         models = [
             settings.ollama_chat_model,
             settings.sec_analyst_answer_model,

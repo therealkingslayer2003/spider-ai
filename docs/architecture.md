@@ -44,6 +44,8 @@ app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.p
 - **Terminal interface**: `app/cli/` is a Textual chat with two features, Asset Snapshot and the SEC analyst.
   - `commands.py` turns a typed line into an action and lists the slash commands; `app.py` is the screen and runs one request at a time; `blocks.py` lays out results; `theme.py` and `app.tcss` hold the grayscale palette and styles.
   - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
+  - `setup.py` holds the `/setup` fields and writes `.env` in one go at the end. The app then returns the saved values and `__main__.py` replaces the process, because settings and services are cached. Values never reach the chat, the input history or the log.
+  - `trust.py` asks once per launch folder and remembers a yes in the user's home (`SPIDER_AI_TRUST_PATH`). Nothing reads files from that folder yet; a feature that does must rely on this answer.
   - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
   - A new feature needs a command, an action, a `Research` method and a block.
 - **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.

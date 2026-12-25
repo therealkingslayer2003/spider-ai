@@ -2,11 +2,22 @@ Screen { background: $background; color: $foreground; }
 
 #chat { height: 1fr; padding: 1 2 0 2; scrollbar-size-vertical: 1; }
 
-Header { height: auto; margin-bottom: 1; }
-#logo { width: 40; height: 13; margin-right: 2; }
-#welcome { width: 1fr; height: auto; margin-top: 4; }
-.-narrow Header { layout: vertical; }
-.-narrow #welcome { width: 100%; margin-top: 1; }
+Header { height: auto; padding: 1 2 0 2; }
+Header > Horizontal { height: auto; }
+Header > .small { display: none; }
+Header.-talking > .big, .-narrow Header > .big, .-short Header > .big { display: none; }
+Header.-talking > .small, .-narrow Header > .small, .-short Header > .small {
+    display: block;
+}
+.logo.big { width: 40; height: 13; margin-right: 2; }
+.logo.small { width: 14; height: 5; margin-right: 2; }
+.welcome { width: 1fr; height: auto; }
+.big > .welcome { margin-top: 2; }
+.name { color: $strong; text-style: bold; }
+.details { text-wrap: nowrap; text-overflow: ellipsis; }
+
+TrustScreen { padding: 1 2; }
+#trust { height: auto; max-width: 80; }
 
 Block { height: auto; margin-bottom: 1; max-width: 104; }
 Working { height: auto; margin-bottom: 1; padding: 0 1; }
@@ -22,7 +33,6 @@ Row { height: auto; }
 .result { padding: 0 1; }
 
 .title { margin-bottom: 1; }
-#welcome > .title { color: $strong; text-style: bold; margin-bottom: 0; }
 .heading { color: $strong; text-style: bold; margin-top: 1; }
 .quiet { color: $quiet; }
 .warning { color: $strong; text-style: bold; }
