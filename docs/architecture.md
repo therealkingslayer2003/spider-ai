@@ -30,10 +30,26 @@ Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
                              -> validated snapshot persistence -> SQLite
 ```
 
+The terminal interface takes the same path without HTTP:
+
+```
+app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.py)
+    /snapshot -> AssetSnapshotService -> ... as above
+    /sec      -> SecAnalyst (company filings -> search -> cited answer)
+```
+
 ## Main components
 
 - **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](app/api/v1/endpoints).
-- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` calls the LLM client directly.
+- **Terminal interface**: `app/cli/` is a Textual chat with two features, Asset Snapshot and the SEC analyst.
+  - `commands.py` turns a typed line into an action and lists the slash commands; `app.py` is the screen and runs one request at a time; `blocks.py` lays out results; `theme.py` and `app.tcss` hold the grayscale palette and styles.
+  - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
+  - `setup.py` holds the `/setup` fields and writes `.env` in one go at the end. The app then returns the saved values and `__main__.py` replaces the process, because settings and services are cached. Values never reach the chat, the input history or the log.
+  - `trust.py` asks once per launch folder and remembers a yes in the user's home (`SPIDER_AI_TRUST_PATH`). Nothing reads files from that folder yet; a feature that does must rely on this answer.
+  - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
+  - A new feature needs a command, an action, a `Research` method and a block.
+- **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.
+- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
 - **Asset Snapshot agent**: `app/agents/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
 - **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
 - **Schemas**: Pydantic models in `app/domain/schemas/` define request/response models and normalized provider context.
@@ -108,10 +124,19 @@ and `data_scope`.
 - `POST /api/v1/chat` — main chat endpoint. Expected JSON shape:
 
 ```json
-{ "message": "<user question>", "asset": "<optional asset id>" }
+{ "message": "<user question>", "asset": "<optional US ticker>" }
 ```
 
-Response model: `{ "answer": "<text>", "model": "<model-name>" }`.
+With a ticker the SEC lists, the answer comes from the company's latest 10-K, the 10-Q
+after it and recent 8-Ks. `answer` is the whole reply as text. The same content is also
+split into fields: `company`, `status` (`answered`, `partial_evidence` or
+`insufficient_evidence`), `facts` (each with source numbers), `reading` (our
+explanation, not a filing fact), `missing`, and `sources` (form, filing date, section,
+SEC link and the passage itself). The first question about a company also indexes its
+filings, which takes a few minutes; SEC or model failures return 502.
+
+Without a ticker, or with one the SEC does not list, only `answer` and `model` are set
+and the text comes from the model alone.
 
 Note: `/chat` without the `/api/v1` prefix will return 404. The chat endpoint expects `POST`, not `GET`.
 
@@ -119,6 +144,21 @@ Thesis Mode runs at `POST /api/v1/asset/thesis`: `AssetThesisService` invokes
 `AssetThesisGraphRunner`, which runs `AssetThesisGraph` and returns a validated
 `StockAssetThesis`; the service then saves it. See [Thesis Mode v1](thesis_mode_v1.md)
 for the contract and [the workflow](thesis_langgraph_workflow.md) for the graph.
+
+`EconomicThesisGraph` (`app/agents/asset_thesis/economic/`) is its intended
+replacement and is not behind a route yet. It reuses issuer lookup, Company Facts,
+and filing retrieval, then runs one model call per section:
+
+```text
+resolve_issuer -> index_filings | read_recent | load_history | load_calendar
+  -> load_peers -> write_facts -> read_letters -> write_overview -> write_changes
+  -> write_catalysts -> write_plans -> write_risks -> write_conclusions -> assemble
+```
+
+Code computes every figure and writes it as a numbered sentence (`F1`); filing
+passages are `E1`. A section's facts must match the references they cite, and its
+readings may only use numbers the prompt contains. `generate_checked` retries once
+with the problems listed and then drops only the items that still fail.
 
 ## Asset Snapshot workflow
 
@@ -752,6 +792,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 
 - `app/main.py` — application factory and entrypoint
 - `app/api/v1/router.py` — API router mounting
+- `app/cli/*.py` — terminal interface (`python -m app.cli`; `scripts/spider-ai` from any folder)
 - `app/api/v1/endpoints/*.py` — endpoints (health, chat, asset snapshot)
 - `app/agents/asset_snapshot/router/*.py` — top-level Asset Snapshot router graph
 - `app/agents/asset_snapshot/stock/*.py` — implemented stock snapshot subgraph

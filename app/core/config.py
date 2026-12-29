@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -8,6 +9,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 def default_database_path() -> Path:
     project_root = Path(__file__).resolve().parents[2]
     return project_root / "data" / "spider-ai.db"
+
+
+def default_cli_log_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "data" / "cli.log"
 
 
 def default_sec_filings_path() -> Path:
@@ -35,6 +40,11 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     spider_ai_db_path: Path = Field(default_factory=default_database_path)
+    spider_ai_cli_log_path: Path = Field(default_factory=default_cli_log_path)
+    # In the home folder, so the answers outlive a project folder.
+    spider_ai_trust_path: Path = Field(
+        default_factory=lambda: Path.home() / ".spider-ai" / "trusted_folders.json"
+    )
     spider_ai_sec_filings_path: Path = Field(default_factory=default_sec_filings_path)
     spider_ai_chroma_path: Path = Field(default_factory=default_chroma_path)
     thesis_rag_tokenizer_cache_path: Path = Field(
@@ -46,24 +56,35 @@ class Settings(BaseSettings):
     thesis_rag_chat_tokenizer_model: str = "qwen3:14b"
     thesis_rag_chat_tokenizer_id: str = "Qwen/Qwen3-14B"
     thesis_rag_chat_tokenizer_revision: str = "40c069824f4251a91eefaf281ebe4c544efd3e18"
-    ollama_embedding_model: str = "nomic-embed-text"
-    ollama_embedding_model_revision: str = "local-v1"
+    ollama_embedding_model: str = "voyage-4-nano:q8_0"
+    ollama_embedding_model_revision: str = "q8_0-c6ed6cc8"
     ollama_embedding_batch_size: int = Field(default=32, gt=0)
-    ollama_embedding_expected_dimensions: int = Field(default=768, gt=0)
+    ollama_embedding_expected_dimensions: int = Field(default=1024, gt=0)
     ollama_embedding_max_input_chars: int = Field(default=1600, gt=0)
     ollama_embedding_max_input_tokens: int = Field(default=450, gt=0)
+    ollama_embedding_num_ctx: int = Field(default=4096, gt=0)
     thesis_rag_chunk_max_chars: int = Field(default=1600, ge=200)
     thesis_rag_chunk_max_tokens: int = Field(default=450, ge=50)
     thesis_rag_chunk_overlap_tokens: int = Field(default=40, ge=0)
+    # Index a short written context with press-release passages, which have no heading.
+    thesis_rag_context_enabled: bool = True
+    thesis_rag_context_model: str = "qwen3.5:latest"
+    thesis_rag_context_num_ctx: int = Field(default=8192, gt=0)
+    thesis_rag_context_num_predict: int = Field(default=1200, gt=0)
+    thesis_rag_context_group_size: int = Field(default=6, gt=0)
+    thesis_rag_context_max_chars: int = Field(default=600, gt=0)
     thesis_rag_retrieval_top_k: int = Field(default=6, gt=0)
     thesis_rag_retrieval_candidate_k: int = Field(default=80, gt=0)
     thesis_rag_retrieval_rerank_enabled: bool = True
-    thesis_rag_retrieval_dense_weight: float = Field(default=0.2, ge=0, le=1)
+    thesis_rag_retrieval_dense_weight: float = Field(default=0.7, ge=0, le=1)
     thesis_rag_retrieval_hybrid_enabled: bool = True
     thesis_rag_retrieval_facet_diversity_enabled: bool = True
     thesis_rag_retrieval_numeric_table_bonus: float = Field(default=0.15, ge=0, le=1)
     thesis_rag_retrieval_lexical_k: int = Field(default=80, gt=0)
-    thesis_rag_retrieval_fusion_dense_weight: float = Field(default=0.2, ge=0, le=1)
+    thesis_rag_retrieval_fusion_dense_weight: float = Field(default=0.5, ge=0, le=1)
+    # 8-K attachments left out of search: underwriting, charter, notes, opinions,
+    # and contracts. The 8-K itself says what was signed.
+    thesis_rag_retrieval_skip_exhibits: str = "EX-1,EX-3,EX-4,EX-5,EX-10"
     thesis_rag_retrieval_fusion_rrf_k: int = Field(default=60, gt=0)
     thesis_rag_generation_reserved_output_tokens: int = Field(default=2048, gt=0)
     thesis_rag_generation_safety_margin_tokens: int = Field(default=128, ge=0)
@@ -103,6 +124,45 @@ class Settings(BaseSettings):
         default=0.01, ge=0, lt=0.1
     )
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
+    sec_analyst_phrases: int = Field(default=3, ge=0)
+    sec_analyst_reword_model: str = "granite4.2:3b"
+    sec_analyst_reword_can_think: bool = True
+    sec_analyst_reword_num_ctx: int = Field(default=4096, gt=0)
+    sec_analyst_reword_num_predict: int = Field(default=512, gt=0)
+    sec_analyst_top_k: int = Field(default=20, gt=0)
+    sec_analyst_phrase_top_k: int = Field(default=80, gt=0)
+    sec_analyst_question_weight: float = Field(default=2, gt=0)
+    sec_analyst_question_slots: int = Field(default=3, ge=0)
+    sec_analyst_opinion_question_passages: int = Field(default=4, ge=0)
+    sec_analyst_rerank_enabled: bool = True
+    sec_analyst_rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
+    sec_analyst_rerank_model_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
+    sec_analyst_rerank_model_file: str = "onnx/model_int8.onnx"
+    sec_analyst_rerank_candidates: int = Field(default=60, gt=0)
+    sec_analyst_rerank_weight: float = Field(default=0.3, ge=0, le=1)
+    sec_analyst_rerank_max_tokens: int = Field(default=768, gt=0, le=8192)
+    sec_analyst_rerank_batch_size: int = Field(default=8, gt=0)
+    sec_analyst_rerank_threads: int = Field(default=6, gt=0)
+    sec_analyst_table_label_filings: int = Field(default=64, gt=0)
+    # Writes the cited answer; reasoning None follows OLLAMA_CHAT_REASONING.
+    sec_analyst_answer_model: str = "gpt-oss:20b"
+    sec_analyst_answer_reasoning: bool | None = None
+    # The answer model reads each cited figure's passage again. Levels suit gpt-oss;
+    # other thinking models take true or false.
+    sec_analyst_check_figures: bool = True
+    sec_analyst_check_figures_reasoning: (
+        bool | Literal["low", "medium", "high"] | None
+    ) = "low"
+    sec_analyst_filings_max_age_minutes: int = Field(default=60, gt=0)
+    economic_letter_max_chars: int = Field(default=36000, gt=0)
+    economic_passages_max_chars: int = Field(default=26000, gt=0)
+    economic_new_passages_max_chars: int = Field(default=12000, gt=0)
+    economic_letter_excerpt_max_chars: int = Field(default=10000, gt=0)
+    economic_fast_growth: float = Field(default=0.2, gt=0)
+    economic_cyclical_drop: float = Field(default=0.1, gt=0, lt=1)
+    economic_peer_candidates: int = Field(default=8, ge=0)
+    economic_peers: int = Field(default=4, ge=0)
+    economic_events: int = Field(default=4, ge=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -111,7 +171,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("ollama_chat_reasoning", "llm_trace_dir", mode="before")
+    @field_validator(
+        "ollama_chat_reasoning",
+        "sec_analyst_check_figures_reasoning",
+        "llm_trace_dir",
+        mode="before",
+    )
     @classmethod
     def empty_as_none(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value

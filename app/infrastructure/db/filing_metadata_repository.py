@@ -1,10 +1,11 @@
 """SQL persistence for reusable SEC document versions and corpus selections."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.asset_thesis.rag.identity import (
@@ -23,6 +24,7 @@ from app.domain.schemas.thesis_rag import (
 )
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.models import (
+    FilingChunkContextModel,
     FilingChunkModel,
     FilingCorpusChunkModel,
     FilingCorpusDocumentModel,
@@ -47,13 +49,16 @@ class SqlFilingMetadataRepository:
             key = (document.document_id, document.content_sha256)
             existing = await session.get(FilingDocumentModel, key)
             if existing is not None:
-                if (
-                    FilingDocument.model_validate_json(existing.document_json)
-                    != document
-                ):
+                stored = FilingDocument.model_validate_json(existing.document_json)
+                same_type = {"exhibit_type": document.exhibit_type}
+                if stored.model_copy(update=same_type) != document:
                     raise ValueError(
                         "Conflicting SEC document metadata for the same version"
                     )
+                # Earlier versions guessed the type from the filename; the type
+                # the SEC lists replaces that guess. Chunks only refer to the ID.
+                if document.exhibit_type not in (None, stored.exhibit_type):
+                    existing.document_json = document.model_dump_json()
                 return
             session.add(
                 FilingDocumentModel(
@@ -84,6 +89,8 @@ class SqlFilingMetadataRepository:
                 raise ValueError(
                     "Filing chunk ID does not match its content and versions"
                 )
+            # Contexts are saved on their own, per context version.
+            chunk = chunk.model_copy(update={"context": ""})
             if chunk.chunk_id in unique and unique[chunk.chunk_id] != chunk:
                 raise ValueError("Conflicting filing chunks share an ID")
             unique[chunk.chunk_id] = chunk
@@ -111,6 +118,47 @@ class SqlFilingMetadataRepository:
                         ),
                     )
                 )
+
+    async def get_contexts(
+        self, chunk_ids: Sequence[str], context_version: str
+    ) -> dict[str, str]:
+        await self._database.initialize()
+        found: dict[str, str] = {}
+        async with self._database.session_factory() as session:
+            for start in range(0, len(chunk_ids), 500):
+                rows = await session.execute(
+                    select(
+                        FilingChunkContextModel.chunk_id,
+                        FilingChunkContextModel.context,
+                    ).where(
+                        FilingChunkContextModel.context_version == context_version,
+                        FilingChunkContextModel.chunk_id.in_(
+                            chunk_ids[start : start + 500]
+                        ),
+                    )
+                )
+                found.update((chunk_id, context) for chunk_id, context in rows)
+        return found
+
+    async def save_contexts(
+        self, contexts: Mapping[str, str], context_version: str
+    ) -> None:
+        """Save new contexts; one already saved keeps its first wording."""
+        if not contexts:
+            return
+        await self._database.initialize()
+        async with self._database.session_factory() as session, session.begin():
+            await session.execute(
+                insert(FilingChunkContextModel).on_conflict_do_nothing(),
+                [
+                    {
+                        "chunk_id": chunk_id,
+                        "context_version": context_version,
+                        "context": context,
+                    }
+                    for chunk_id, context in contexts.items()
+                ],
+            )
 
     async def save_manifest(self, manifest: FilingCorpusManifest) -> None:
         if manifest.status == "ready":
@@ -374,11 +422,11 @@ class SqlFilingMetadataRepository:
                     ).all()
                 )
             for start in range(0, len(orphaned), 500):
-                await session.execute(
-                    delete(FilingChunkModel).where(
-                        FilingChunkModel.chunk_id.in_(orphaned[start : start + 500])
+                batch = orphaned[start : start + 500]
+                for chunk_model in (FilingChunkContextModel, FilingChunkModel):
+                    await session.execute(
+                        delete(chunk_model).where(chunk_model.chunk_id.in_(batch))
                     )
-                )
             return FilingCorpusCleanup(
                 removed_corpora=removed, deleted_chunks=len(orphaned)
             )

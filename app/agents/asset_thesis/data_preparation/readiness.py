@@ -31,7 +31,7 @@ def build_prepared_data(
     market: PreparedMarketData | None,
     expectations: PreparedExpectations | None = None,
 ) -> PreparedThesisData:
-    corpus = _corpus_reference(entity, selection)
+    corpus = corpus_reference(entity, selection)
     eligibility_reason = ineligibility_reason(entity, financials)
     gaps = [
         *selection.gaps,
@@ -100,7 +100,7 @@ def ineligibility_reason(
     return None
 
 
-def _corpus_reference(
+def corpus_reference(
     entity: SecEntity, selection: CorpusSelection
 ) -> PreparedFilingCorpus | None:
     manifest = selection.manifest

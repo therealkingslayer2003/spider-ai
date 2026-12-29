@@ -1,6 +1,7 @@
 import asyncio
 import re
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,6 +12,12 @@ from app.core.exceptions import ServiceError
 from app.domain.schemas.thesis_data import SecEntity
 
 PERIODIC_FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A"})
+
+
+@dataclass(frozen=True)
+class FilingExhibit:
+    url: str
+    exhibit_type: str
 
 
 class SecSourceNotFoundError(Exception):
@@ -128,18 +135,21 @@ class SecEdgarClient:
         """Filing HTML as published, without SEC's per-response edge script."""
         return strip_sec_edge_script(await self._get(url))
 
-    async def html_exhibits(self, cik: str, accession: str) -> list[str]:
+    async def html_exhibits(self, cik: str, accession: str) -> list[FilingExhibit]:
+        """HTML exhibits with the document type the SEC assigned to each.
+
+        The type comes from the filing's index page: a results letter may be
+        named ``q326shareholderletter.htm``, which says nothing about EX-99.1.
+        """
         base = archive_base(cik, accession)
         try:
-            index = await self._get(f"{base}/index.json")
+            page = await self._get(f"{base}/{accession}-index.htm")
         except SecSourceNotFoundError:
             return []
-        items = index.get("directory", {}).get("item", [])
         return [
-            f"{base}/{item['name']}"
-            for item in items
-            if str(item.get("name", "")).lower().endswith((".htm", ".html"))
-            and re.search(r"ex(?:hibit)?[-_ x]?\d", str(item.get("name", "")).lower())
+            FilingExhibit(url=f"{base}/{name}", exhibit_type=kind)
+            for name, kind in parse_filing_index(page)
+            if kind.startswith("EX-") and name.lower().endswith((".htm", ".html"))
         ]
 
 
@@ -163,6 +173,25 @@ def strip_sec_edge_script(raw: bytes) -> bytes:
         return raw
     head = _SEC_EDGE_SCRIPT.sub(b"", raw[:end], count=1)
     return head + raw[end:]
+
+
+_INDEX_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.IGNORECASE | re.DOTALL)
+_INDEX_CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.IGNORECASE | re.DOTALL)
+_INDEX_LINK = re.compile(r'href="[^"]*/([^"/]+)"', re.IGNORECASE)
+
+
+def parse_filing_index(page: bytes) -> list[tuple[str, str]]:
+    """(file name, SEC document type) rows of a filing's index page."""
+    rows = []
+    for row in _INDEX_ROW.findall(page.decode("utf-8", "replace")):
+        cells = _INDEX_CELL.findall(row)
+        link = _INDEX_LINK.search(row)
+        # Columns: sequence, description, document, type, size.
+        if len(cells) >= 4 and link is not None:
+            kind = re.sub(r"<[^>]+>|&nbsp;", " ", cells[3]).strip()
+            if kind:
+                rows.append((link[1], kind))
+    return rows
 
 
 def _columnar_rows(columns: dict[str, list[Any]]) -> list[dict[str, Any]]:
@@ -230,4 +259,13 @@ def select_filings(rows: list[dict[str, Any]], as_of: datetime) -> dict[str, Any
         for row in eligible
         if row.get("form") == "8-K" and row["filingDate"] >= cutoff.isoformat()
     ]
+    # The latest results announcement stays relevant until the next one.
+    results = next((row for row in eligible if is_results_filing(row)), None)
+    if results is not None and results not in events:
+        events.append(results)
     return {"latest_10k": annual, "subsequent_10q": quarter, "recent_8k": events}
+
+
+def is_results_filing(row: dict[str, Any]) -> bool:
+    """An 8-K that announces results (Item 2.02)."""
+    return row.get("form") == "8-K" and "2.02" in str(row.get("items") or "")

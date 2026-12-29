@@ -66,6 +66,7 @@ subgraph is implemented today.
 ### Implemented
 
 - FastAPI backend
+- Terminal interface for Asset Snapshot and the SEC analyst
 - Local LLM integration through Ollama
 - LangChain `ChatOllama` client
 - LangGraph Asset Snapshot workflow
@@ -112,6 +113,40 @@ subgraph is implemented today.
    ```
 
 6. Open interactive docs: http://localhost:8000/docs
+
+## Terminal Interface
+
+A chat in the terminal over the same services; the API does not need to run. Ollama
+does.
+
+```bash
+make install-cli    # once: adds the spider-ai command
+spider-ai           # from any folder
+```
+
+The command is a link to this folder. If the folder moves, delete the link (`which spider-ai`)
+and run `make install-cli` again. `make cli` starts the same chat without installing. `TEXTUAL_ANIMATIONS=none` keeps the spider still.
+
+| Type | To |
+|------|----|
+| `/snapshot NVDA` | Get the business, peers, drivers and risks of a stock |
+| `/sec NVDA` | Choose a company, then just type questions about its SEC filings |
+| `/sec NVDA Why did margins fall?` | Choose it and ask at once |
+| `/setup` | Add the SEC contact and API keys |
+| `/help`, `/clear`, `/exit` | Show the commands, clear the chat, leave |
+
+`/setup` asks for the SEC contact, the FMP key and the LangSmith key one by one. Keys
+are hidden while you type and go only into `.env`, readable by your user alone. The
+chat then restarts with them; cancelling with `esc` changes nothing.
+
+In a new folder the chat first asks whether you trust it. A yes is saved in
+`~/.spider-ai/trusted_folders.json` and covers the folders inside; a no exits and is not
+saved.
+
+After a snapshot, questions go to that company too. A running request lists its steps;
+`esc` stops it. The first question about a company downloads and indexes its filings,
+which can take minutes. Sources open in the browser on a click. Logs go to
+`data/cli.log` (`SPIDER_AI_CLI_LOG_PATH`).
 
 ## Local Research Persistence
 
@@ -354,7 +389,7 @@ the previous contract. Smaller prompts alone do not prove quality improvement. S
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET`  | `/api/v1/health` | Health check |
-| `POST` | `/api/v1/chat` | Open-ended asset research chat |
+| `POST` | `/api/v1/chat` | Cited answers from a company's SEC filings, or open-ended chat |
 | `POST` | `/api/v1/asset/snapshot` | Generate a short or long structured asset profile |
 
 ### Health check
@@ -387,10 +422,15 @@ client error instead of falling through to stock logic.
 curl -X POST http://localhost:8000/api/v1/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "message": "Give me a research-style overview of NVIDIA.",
+    "message": "What profit margin does NVIDIA expect next quarter?",
     "asset": "NVDA"
   }'
 ```
+
+With a US ticker in `asset`, chat answers from the company's SEC filings, cites the
+passage behind each fact and says when the filings do not give the answer. The first
+question about a company indexes its filings and takes a few minutes. Leave `asset` out
+for a general question; that answer has no sources.
 
 ## Project Structure
 
@@ -398,6 +438,7 @@ curl -X POST http://localhost:8000/api/v1/chat \
 app/
   main.py               # FastAPI app factory
   api/v1/               # HTTP layer — routers and endpoints
+  cli/                  # Terminal interface over the same services
   agents/               # Agent packages, including Asset Snapshot graphs/tools
   core/                 # Config, logging, exceptions
   domain/schemas/       # Pydantic request/response models

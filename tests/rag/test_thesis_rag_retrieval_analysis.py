@@ -434,6 +434,41 @@ async def test_retrieval_enforces_scope_and_preserves_rank_with_one_content_read
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exhibit", "expected"),
+    [
+        # EX-1 covers EX-1.1 but not EX-10, and never hides a filing's own text.
+        ("EX-1.1", ["chunk-0", "chunk-2"]),
+        ("EX-10.1", ["chunk-1", "chunk-0"]),
+        (None, ["chunk-1", "chunk-0"]),
+    ],
+)
+async def test_skipped_exhibits_leave_room_for_other_passages(
+    exhibit: str | None, expected: list[str]
+) -> None:
+    legal = VERSION.model_copy(update={"document_id": "legal"})
+
+    class Metadata(_Metadata):
+        async def get_document(self, version: FilingDocumentVersion) -> FilingDocument:
+            if version == legal:
+                return _document(document_id="legal", exhibit_type=exhibit)
+            return self.document
+
+    metadata, index = Metadata(), _Index()
+    metadata.manifest = metadata.manifest.model_copy(
+        update={"documents": [VERSION, legal]}
+    )
+    metadata.chunks[1] = metadata.chunks[1].model_copy(update={"document": legal})
+    index.matches.append(FilingVectorMatch(chunk_id="chunk-2", distance=0.9))
+    service = SecFilingRetrievalService(
+        metadata, _Embeddings(), index, skip_exhibits=["EX-1"]
+    )
+    result = await service.retrieve(_request())
+    assert [item.chunk_id for item in result.excerpts] == expected
+    assert service.ranking_version == "dense-v1+skip-EX-1"
+
+
+@pytest.mark.asyncio
 async def test_reranking_prefers_matching_metric_and_period_after_dense_search() -> (
     None
 ):
@@ -829,7 +864,7 @@ async def test_retrieval_rejects_wrong_scope_future_filing_and_embedding_version
         await service.retrieve(_request())
     metadata.document = _document()
     embeddings.version = "changed-weights"
-    with pytest.raises(ValueError, match="embedding configuration"):
+    with pytest.raises(ValueError, match="embedding or context settings"):
         await service.retrieve(_request())
     assert not embeddings.queries and index.calls == 0
     assert metadata.chunk_reads == []

@@ -29,6 +29,28 @@ class FilingChunkSplitter(Protocol):
     async def split(self, document: ParsedFilingDocument) -> list[FilingChunk]: ...
 
 
+class FilingContextStore(Protocol):
+    async def get_contexts(
+        self, chunk_ids: Sequence[str], context_version: str
+    ) -> dict[str, str]: ...
+
+    async def save_contexts(
+        self, contexts: Mapping[str, str], context_version: str
+    ) -> None: ...
+
+
+class FilingContextWriter(Protocol):
+    @property
+    def version(self) -> str: ...
+
+    async def contextualize(
+        self,
+        asset: str,
+        documents: Sequence[FilingDocument],
+        chunks: Sequence[FilingChunk],
+    ) -> list[FilingChunk]: ...
+
+
 class FilingEmbeddingGenerator(Protocol):
     @property
     def version(self) -> str: ...

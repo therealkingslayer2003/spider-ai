@@ -15,17 +15,34 @@ logger = logging.getLogger(__name__)
 
 
 class OllamaChatClient(BaseChatModelClient):
-    def __init__(self) -> None:
-        self._settings = get_settings()
+    def __init__(
+        self,
+        *,
+        reasoning: bool | str | None = None,
+        model: str | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
+        can_think: bool = True,
+    ) -> None:
+        """The chat model from ``.env`` unless a task names its own.
 
-        self._model_name = self._settings.ollama_chat_model
+        ``reasoning=False`` suits copying tasks, where thinking only adds time.
+        Models with levels, such as gpt-oss, also take "low", "medium" or "high".
+        ``can_think=False`` leaves the option out: Ollama rejects it for models
+        without a thinking switch.
+        """
+        self._settings = get_settings()
+        if reasoning is None:
+            reasoning = self._settings.ollama_chat_reasoning
+
+        self._model_name = model or self._settings.ollama_chat_model
         self._llm = ChatOllama(
-            model=self._settings.ollama_chat_model,
+            model=self._model_name,
             base_url=self._settings.ollama_base_url,
             temperature=self._settings.ollama_temperature,
-            num_ctx=self._settings.ollama_num_ctx,
-            num_predict=self._settings.ollama_num_predict,
-            reasoning=self._settings.ollama_chat_reasoning,
+            num_ctx=num_ctx or self._settings.ollama_num_ctx,
+            num_predict=num_predict or self._settings.ollama_num_predict,
+            reasoning=reasoning if can_think else None,
         )
 
     @overload

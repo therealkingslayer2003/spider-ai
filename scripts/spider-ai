@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start the terminal interface from any folder. `make install-cli` links to this file.
+# The project folder comes first: .env and the data paths in it are relative to it.
+export SPIDER_AI_FOLDER="$PWD"
+cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+exec uv run --quiet python -m app.cli "$@"

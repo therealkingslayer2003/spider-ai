@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
-from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
+from app.agents.asset_thesis.rag.embeddings import build_filing_embeddings
 from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
 from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
 from app.agents.asset_thesis.rag.services import SecFilingIngestionService
@@ -77,15 +77,7 @@ async def prepare(
     if not grouped:
         raise ValueError("No cases matched the selected assets")
     counter = NomicTokenCounter(settings.thesis_rag_tokenizer_cache_path)
-    embeddings = OllamaFilingEmbeddingGenerator(
-        model=settings.ollama_embedding_model,
-        base_url=settings.ollama_base_url,
-        model_revision=settings.ollama_embedding_model_revision,
-        batch_size=settings.ollama_embedding_batch_size,
-        max_input_chars=settings.ollama_embedding_max_input_chars,
-        max_input_tokens=settings.ollama_embedding_max_input_tokens,
-        token_counter=counter,
-    )
+    embeddings = build_filing_embeddings(settings, counter)
     database = Database(db_path)
     metadata = SqlFilingMetadataRepository(database)
     index = ChromaFilingVectorIndex(chroma_path)

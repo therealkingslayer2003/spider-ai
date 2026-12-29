@@ -7,7 +7,9 @@ backoff retries. There are no other loops.
 """
 
 import asyncio
+import inspect
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -65,7 +67,7 @@ async def generate_section[T: BaseModel](
             draft = await _generate(llm, retry_prompt, schema, policy, stage)
         except _SCHEMA_ERRORS as retry_exc:
             raise ServiceError(
-                f"Thesis {stage} returned invalid structured output."
+                f"The {stage} step returned invalid structured output."
             ) from retry_exc
 
     unknown = evidence.unknown_labels(draft)
@@ -93,6 +95,61 @@ async def generate_section[T: BaseModel](
     return SectionGeneration(draft=draft, notes=notes)
 
 
+async def generate_checked[T: BaseModel](
+    llm: BaseChatModelClient,
+    prompt: str,
+    schema: type[T],
+    problems: Callable[[T], list[str] | Awaitable[list[str]]],
+    retry_prompt: Callable[[str, list[str]], str],
+    *,
+    stage: str,
+    policy: GenerationPolicy,
+    worth: Callable[[T], tuple[int, ...]] | None = None,
+) -> SectionGeneration[T]:
+    """Generate a draft; when code finds problems, retry once with the list.
+
+    A second draft without problems is returned. Otherwise the draft worth more after
+    the caller's repairs is, or, without ``worth``, the one with fewer problems.
+    ``problems`` may be async, for a check that asks a model itself.
+    """
+    notes: list[str] = []
+    try:
+        draft = await _generate(llm, prompt, schema, policy, stage)
+        found = await _found(problems, draft)
+    except _SCHEMA_ERRORS as exc:
+        logger.warning("thesis.generate.schema_retry stage=%s error=%s", stage, exc)
+        draft, found = None, [f"The answer did not match the fields: {exc}"]
+    if not found and draft is not None:
+        return SectionGeneration(draft=draft)
+    notes.append(f"{stage}: retried ({'; '.join(found)})")
+    try:
+        second = await _generate(
+            llm, retry_prompt(prompt, found), schema, policy, stage
+        )
+    except _SCHEMA_ERRORS as exc:
+        if draft is None:
+            raise ServiceError(
+                f"The {stage} step returned invalid structured output."
+            ) from exc
+        notes.append(f"{stage}: retry failed validation; kept the first answer")
+        return SectionGeneration(draft=draft, notes=notes)
+    left = await _found(problems, second)
+    if draft is None or not left:
+        draft = second
+    elif worth is not None:
+        draft = second if worth(second) >= worth(draft) else draft
+    elif len(left) <= len(found):
+        draft = second
+    return SectionGeneration(draft=draft, notes=notes)
+
+
+async def _found[T: BaseModel](
+    problems: Callable[[T], list[str] | Awaitable[list[str]]], draft: T
+) -> list[str]:
+    found = problems(draft)
+    return await found if inspect.isawaitable(found) else found
+
+
 async def _generate[T: BaseModel](
     llm: BaseChatModelClient,
     prompt: str,
@@ -106,7 +163,7 @@ async def _generate[T: BaseModel](
                 return await llm.generate(prompt, response_schema=schema)
         except _INFRA_ERRORS as exc:
             if attempt == policy.infra_retries:
-                raise ServiceError(f"Thesis {stage} model call failed.") from exc
+                raise ServiceError(f"The {stage} step model call failed.") from exc
             delay = policy.infra_backoff_seconds * 2**attempt
             logger.warning(
                 "thesis.generate.infra_retry stage=%s attempt=%d delay=%.1f",

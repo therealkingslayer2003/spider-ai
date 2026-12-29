@@ -24,14 +24,22 @@ from app.agents.asset_thesis.data_preparation.tools import (
     ExpectationsTool,
     MarketDataTool,
 )
+from app.agents.asset_thesis.economic.data import FinancialHistoryTool, PeersTool
+from app.agents.asset_thesis.economic.filings import RecentFilingsReader
+from app.agents.asset_thesis.economic.graph import EconomicThesisGraph, PassageLimits
+from app.agents.asset_thesis.economic.label import LabelPolicy
 from app.agents.asset_thesis.generation import GenerationPolicy
 from app.agents.asset_thesis.graph import AssetThesisGraph
 from app.agents.asset_thesis.overview import ThesisAssetOverviewGraph
 from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
 from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
 from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
+from app.agents.asset_thesis.rag.contextualizer import FilingChunkContextualizer
 from app.agents.asset_thesis.rag.corpus_selector import SecFilingCorpusSelector
-from app.agents.asset_thesis.rag.embeddings import OllamaFilingEmbeddingGenerator
+from app.agents.asset_thesis.rag.embeddings import (
+    OllamaFilingEmbeddingGenerator,
+    build_filing_embeddings,
+)
 from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
 from app.agents.asset_thesis.rag.pipeline import SecFilingRagPipeline
 from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
@@ -48,15 +56,23 @@ from app.agents.asset_thesis.rag.splitter import (
     SplitterSettings,
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
+from app.agents.asset_thesis.rag.table_labels import FilingTableLabeller
 from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
-from app.core.config import get_settings
+from app.agents.sec_analyst.analyst import CompanyFilingsReader, SecAnalyst
+from app.agents.sec_analyst.answer import SecAnswerWriter
+from app.agents.sec_analyst.figure_reader import FigureReader
+from app.agents.sec_analyst.links import PassageLinker
+from app.agents.sec_analyst.search import PassageReranker, SecAnalystSearch
+from app.core.config import Settings, get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.infrastructure.db.source_data_repository import SourceDataRepository
+from app.llm.base import BaseChatModelClient
 from app.llm.ollama_client import OllamaChatClient
+from app.llm.onnx_reranker import OnnxPassageReranker
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 from app.llm.prompts.thesis_catalysts_prompt_builder import (
     ThesisCatalystsPromptBuilder,
@@ -200,13 +216,33 @@ def get_graph_runner(
 def get_chat_service(
     llm_client: OllamaChatClient = Depends(get_ollama_client),
 ) -> ChatService:
-    return ChatService(llm_client=llm_client)
+    return ChatService(
+        llm_client=llm_client,
+        analyst=get_sec_analyst(),
+        analyst_model=get_settings().sec_analyst_answer_model,
+    )
 
 
 def get_asset_snapshot_service(
     graph_runner: AssetSnapshotGraphRunner = Depends(get_graph_runner),
 ) -> AssetSnapshotService:
     return AssetSnapshotService(graph_runner=graph_runner)
+
+
+def build_asset_snapshot_service() -> AssetSnapshotService:
+    """The same service without a request, for callers outside FastAPI."""
+    subgraph = get_stock_snapshot_subgraph(
+        profile_tool=get_profile_tool(),
+        company_peers_tool=get_company_peers_tool(),
+        company_fundamentals_tool=get_company_fundamentals_tool(),
+        prompt_builder=get_stock_prompt_builder(),
+        llm_client=get_ollama_client(),
+    )
+    router_graph = get_asset_snapshot_router_graph(
+        stock_snapshot_subgraph=subgraph,
+        persistence_service=get_snapshot_artifact_persistence_service(),
+    )
+    return get_asset_snapshot_service(get_graph_runner(router_graph))
 
 
 @cache
@@ -253,16 +289,35 @@ def get_nomic_token_counter() -> NomicTokenCounter:
 
 @cache
 def get_filing_embeddings() -> OllamaFilingEmbeddingGenerator:
+    return build_filing_embeddings(get_settings(), get_nomic_token_counter())
+
+
+@cache
+def get_filing_contextualizer() -> FilingChunkContextualizer | None:
     settings = get_settings()
-    return OllamaFilingEmbeddingGenerator(
-        model=settings.ollama_embedding_model,
-        base_url=settings.ollama_base_url,
-        model_revision=settings.ollama_embedding_model_revision,
-        batch_size=settings.ollama_embedding_batch_size,
-        max_input_chars=settings.ollama_embedding_max_input_chars,
-        max_input_tokens=settings.ollama_embedding_max_input_tokens,
-        token_counter=get_nomic_token_counter(),
+    if not settings.thesis_rag_context_enabled:
+        return None
+    return FilingChunkContextualizer(
+        SqlFilingMetadataRepository(get_database()),
+        OllamaChatClient(
+            reasoning=False,
+            model=settings.thesis_rag_context_model,
+            num_ctx=settings.thesis_rag_context_num_ctx,
+            num_predict=settings.thesis_rag_context_num_predict,
+        ),
+        model=settings.thesis_rag_context_model,
+        group_size=settings.thesis_rag_context_group_size,
+        max_chars=settings.thesis_rag_context_max_chars,
+        skip_exhibits=_skipped_exhibits(settings),
     )
+
+
+def _skipped_exhibits(settings: Settings) -> list[str]:
+    return [
+        item.strip()
+        for item in settings.thesis_rag_retrieval_skip_exhibits.split(",")
+        if item.strip()
+    ]
 
 
 @cache
@@ -274,8 +329,10 @@ def get_filing_vector_index() -> ChromaFilingVectorIndex:
 def get_filing_retrieval_service() -> SecFilingRetrievalService:
     """Independent RAG entry point; graph wiring follows in a later stage."""
     settings = get_settings()
+    metadata = SqlFilingMetadataRepository(get_database())
+    contextualizer = get_filing_contextualizer()
     return SecFilingRetrievalService(
-        SqlFilingMetadataRepository(get_database()),
+        metadata,
         get_filing_embeddings(),
         get_filing_vector_index(),
         reranker=(
@@ -301,6 +358,9 @@ def get_filing_retrieval_service() -> SecFilingRetrievalService:
             if settings.thesis_rag_retrieval_hybrid_enabled
             else None
         ),
+        skip_exhibits=_skipped_exhibits(settings),
+        contexts=metadata if contextualizer else None,
+        context_version=contextualizer.version if contextualizer else None,
     )
 
 
@@ -339,8 +399,11 @@ def get_filing_chat_token_counter() -> ChatTokenCounter:
 
 @cache
 def get_filing_context_builder() -> SecFilingContextBuilder:
+    return _context_builder(get_filing_chat_token_counter())
+
+
+def _context_builder(counter: ChatTokenCounter) -> SecFilingContextBuilder:
     settings = get_settings()
-    counter = get_filing_chat_token_counter()
     margin = settings.thesis_rag_generation_safety_margin_tokens
     if counter.count_kind == "estimated":
         margin = max(
@@ -401,17 +464,24 @@ def get_filing_ingestion_service() -> SecFilingIngestionService:
             get_filing_vector_index(),
         ),
         SecHtmlFilingParser(),
-        SecFilingChunkSplitter(
-            SplitterSettings(
-                max_tokens=settings.thesis_rag_chunk_max_tokens,
-                max_chars=settings.thesis_rag_chunk_max_chars,
-                overlap_tokens=settings.thesis_rag_chunk_overlap_tokens,
-                embedding_max_tokens=settings.ollama_embedding_max_input_tokens,
-                embedding_max_chars=settings.ollama_embedding_max_input_chars,
-            ),
-            get_nomic_token_counter(),
-        ),
+        get_filing_chunk_splitter(),
         get_filing_embeddings(),
+        get_filing_contextualizer(),
+    )
+
+
+@cache
+def get_filing_chunk_splitter() -> SecFilingChunkSplitter:
+    settings = get_settings()
+    return SecFilingChunkSplitter(
+        SplitterSettings(
+            max_tokens=settings.thesis_rag_chunk_max_tokens,
+            max_chars=settings.thesis_rag_chunk_max_chars,
+            overlap_tokens=settings.thesis_rag_chunk_overlap_tokens,
+            embedding_max_tokens=settings.ollama_embedding_max_input_tokens,
+            embedding_max_chars=settings.ollama_embedding_max_input_chars,
+        ),
+        get_nomic_token_counter(),
     )
 
 
@@ -559,4 +629,178 @@ def get_thesis_freshness_policy() -> FreshnessPolicy:
         min_reaction=settings.thesis_freshness_min_reaction,
         caught_up_share=settings.thesis_freshness_caught_up_share,
         volatility_days=settings.thesis_freshness_volatility_days,
+    )
+
+
+def build_economic_thesis_graph(
+    llm: BaseChatModelClient, copier: BaseChatModelClient
+) -> EconomicThesisGraph:
+    """The economic thesis with chosen model clients; not behind a route yet.
+
+    ``copier`` only copies numbers out of results letters.
+    """
+    settings = get_settings()
+    sec = get_sec_client()
+    history = FinancialHistoryTool(sec, get_source_data_repository())
+    return EconomicThesisGraph(
+        sec=sec,
+        corpus_selector=SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
+        recent_filings=RecentFilingsReader(
+            sec,
+            SecHtmlFilingParser(),
+            get_filing_chunk_splitter(),
+            letter_max_chars=settings.economic_letter_max_chars,
+            max_events=settings.economic_events,
+        ),
+        history=history,
+        market_data=get_thesis_market_data_tool(),
+        peers=PeersTool(
+            get_optional_fmp_provider(),
+            sec,
+            history,
+            max_candidates=settings.economic_peer_candidates,
+            max_peers=settings.economic_peers,
+        ),
+        retriever=get_thesis_section_retriever(),
+        llm=llm,
+        copier=copier,
+        label_policy=LabelPolicy(
+            fast_growth=settings.economic_fast_growth,
+            cyclical_drop=settings.economic_cyclical_drop,
+        ),
+        limits=PassageLimits(
+            passages=settings.economic_passages_max_chars,
+            new=settings.economic_new_passages_max_chars,
+            letter=settings.economic_letter_excerpt_max_chars,
+        ),
+        policy=get_thesis_generation_policy(),
+    )
+
+
+@cache
+def get_economic_thesis_graph() -> EconomicThesisGraph:
+    return build_economic_thesis_graph(OllamaChatClient(), _copying_client())
+
+
+def _copying_client() -> OllamaChatClient:
+    """Reasoning off for a thinking model; others take no reasoning option."""
+    thinks = get_settings().ollama_chat_reasoning is not None
+    return OllamaChatClient(reasoning=False if thinks else None)
+
+
+@cache
+def get_sec_passage_reranker() -> OnnxPassageReranker | None:
+    settings = get_settings()
+    if not settings.sec_analyst_rerank_enabled:
+        return None
+    return OnnxPassageReranker(
+        model=settings.sec_analyst_rerank_model,
+        revision=settings.sec_analyst_rerank_model_revision,
+        file=settings.sec_analyst_rerank_model_file,
+        cache_dir=settings.thesis_rag_tokenizer_cache_path,
+        max_tokens=settings.sec_analyst_rerank_max_tokens,
+        batch_size=settings.sec_analyst_rerank_batch_size,
+        threads=settings.sec_analyst_rerank_threads,
+    )
+
+
+def build_sec_reword_client(model: str, *, can_think: bool) -> OllamaChatClient:
+    """A small model with a small window: the prompt is short, the reply shorter."""
+    settings = get_settings()
+    return OllamaChatClient(
+        # Rewording is a copying-style task: thinking only adds time.
+        reasoning=False,
+        can_think=can_think,
+        model=model,
+        num_ctx=settings.sec_analyst_reword_num_ctx,
+        num_predict=settings.sec_analyst_reword_num_predict,
+    )
+
+
+@cache
+def get_filing_table_labeller() -> FilingTableLabeller:
+    settings = get_settings()
+    return FilingTableLabeller(
+        FileRawFilingStore(settings.spider_ai_sec_filings_path),
+        SqlFilingMetadataRepository(get_database()),
+        SecHtmlFilingParser(),
+        max_documents=settings.sec_analyst_table_label_filings,
+    )
+
+
+def build_sec_analyst_search(
+    llm: BaseChatModelClient, reranker: PassageReranker | None
+) -> SecAnalystSearch:
+    settings = get_settings()
+    return SecAnalystSearch(
+        get_filing_retrieval_service(),
+        SqlFilingMetadataRepository(get_database()),
+        llm,
+        phrases=settings.sec_analyst_phrases,
+        phrase_top_k=settings.sec_analyst_phrase_top_k,
+        question_weight=settings.sec_analyst_question_weight,
+        question_slots=settings.sec_analyst_question_slots,
+        opinion_question_passages=settings.sec_analyst_opinion_question_passages,
+        reranker=reranker,
+        rerank_candidates=settings.sec_analyst_rerank_candidates,
+        rerank_weight=settings.sec_analyst_rerank_weight,
+        table_labeller=get_filing_table_labeller(),
+    )
+
+
+@cache
+def get_sec_analyst_search() -> SecAnalystSearch:
+    settings = get_settings()
+    return build_sec_analyst_search(
+        build_sec_reword_client(
+            settings.sec_analyst_reword_model,
+            can_think=settings.sec_analyst_reword_can_think,
+        ),
+        get_sec_passage_reranker(),
+    )
+
+
+@cache
+def get_sec_answer_writer() -> SecAnswerWriter:
+    settings = get_settings()
+    model = settings.sec_analyst_answer_model
+    counter = (
+        get_filing_chat_token_counter()
+        if model == settings.ollama_chat_model
+        else EstimatedChatTokenCounter(model)
+    )
+    return SecAnswerWriter(
+        OllamaChatClient(model=model, reasoning=settings.sec_analyst_answer_reasoning),
+        _context_builder(counter),
+        policy=get_thesis_generation_policy(),
+        figures=(
+            FigureReader(
+                OllamaChatClient(
+                    model=model, reasoning=settings.sec_analyst_check_figures_reasoning
+                )
+            )
+            if settings.sec_analyst_check_figures
+            else None
+        ),
+    )
+
+
+@cache
+def get_sec_analyst() -> SecAnalyst:
+    settings = get_settings()
+    sec = get_sec_client()
+    return SecAnalyst(
+        CompanyFilingsReader(
+            sec,
+            SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
+            max_age=timedelta(minutes=settings.sec_analyst_filings_max_age_minutes),
+        ),
+        get_sec_analyst_search(),
+        get_sec_answer_writer(),
+        top_k=settings.sec_analyst_top_k,
+        links=PassageLinker(
+            FileRawFilingStore(settings.spider_ai_sec_filings_path),
+            SqlFilingMetadataRepository(get_database()),
+            SecHtmlFilingParser(),
+        ),
     )

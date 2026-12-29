@@ -492,6 +492,31 @@ async def test_separate_corpus_versions_do_not_mix_vector_results(
 
 
 @pytest.mark.asyncio
+async def test_the_secs_exhibit_type_replaces_a_stored_guess(tmp_path: Path) -> None:
+    database = Database(tmp_path / "filings.db")
+    metadata = SqlFilingMetadataRepository(database)
+    try:
+        stored = await FileRawFilingStore(tmp_path / "raw").save(
+            document("release.htm"), b"<html>A</html>"
+        )
+        guessed = stored.model_copy(update={"exhibit_type": "EX-51"})
+        listed = stored.model_copy(update={"exhibit_type": "EX-99.1"})
+        await metadata.upsert_document(guessed)
+        await metadata.upsert_document(listed)
+        # A caller that does not know the type leaves the stored one alone.
+        await metadata.upsert_document(stored.model_copy(update={"exhibit_type": None}))
+
+        async with database.session_factory() as session:
+            row = await session.get(
+                FilingDocumentModel, (stored.document_id, stored.content_sha256)
+            )
+            assert row is not None
+            assert '"exhibit_type":"EX-99.1"' in row.document_json
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
 async def test_raw_and_sql_reject_conflicting_versions(tmp_path: Path) -> None:
     database = Database(tmp_path / "filings.db")
     metadata = SqlFilingMetadataRepository(database)

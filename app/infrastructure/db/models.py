@@ -190,6 +190,14 @@ class FilingChunkModel(Base):
     chunk_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class FilingChunkContextModel(Base):
+    __tablename__ = "filing_chunk_context"
+
+    chunk_id: Mapped[str] = mapped_column(String, primary_key=True)
+    context_version: Mapped[str] = mapped_column(String, primary_key=True)
+    context: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class FilingCorpusModel(Base):
     __tablename__ = "filing_corpus"
 

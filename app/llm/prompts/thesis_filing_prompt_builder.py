@@ -52,8 +52,10 @@ class ThesisFilingPromptBuilder:
             f"published={source.published_at.date()}; "
             f"report_period_end={source.report_period_end or '-'}; "
             f"section={' > '.join(source.section_path) or '-'}"
-            f"{'; exhibit=' + source.exhibit_type if source.exhibit_type else ''}\n"
-            f"{item.text}"
+            f"{'; exhibit=' + source.exhibit_type if source.exhibit_type else ''}"
+            f"{'; table amounts in ' + item.table_unit if item.table_unit else ''}\n"
+            f"{item.table_title + chr(10) if item.table_title else ''}"
+            f"{item.labelled_text or item.text}"
         )
 
     def build(

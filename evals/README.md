@@ -36,6 +36,481 @@ faithfulness) has its own flow in [`thesis/README.md`](thesis/README.md):
 .venv/bin/python -m evals.thesis.judge --run evals/reports/thesis_v1/<id>
 ```
 
+The SEC analyst has three separate tests. They never share a score, a report folder or
+a trace:
+
+| `--set` | Questions | Written by | Use |
+| --- | --- | --- | --- |
+| `v2` | 40, of which 8 must be declined | Claude, for this project | spent on 2026-12-26 |
+| `financebench` | 52 selected from [FinanceBench](https://huggingface.co/datasets/PatronusAI/financebench) | its authors | run once: 33 of 52 fully right |
+| `secque` | 30 selected from [SECQUE](https://huggingface.co/datasets/nogabenyoash/SecQue) | its authors | run once: 22 of 30 fully right |
+
+`v1` is the tuning set. The two benchmarks are described in
+[Two public benchmarks](#two-public-benchmarks).
+
+Plain-language SEC questions (41 on META, NVDA and ETSY) check whether the filing
+search puts the needed facts in the top passages. No model judges anything: each fact
+is a sentence copied from a filing, listed in
+[`sec_questions_v1.jsonl`](datasets/sec_questions_v1.jsonl) with a
+[review sheet](datasets/sec_questions_v1_review.md). It needs the pinned corpora of
+`sec_questions_v1.corpora.json` in the local database.
+
+```bash
+.venv/bin/python -m evals.sec_questions.run --run-id base
+# Compare a setting without editing .env
+SEC_ANALYST_RERANK_ENABLED=false \
+  .venv/bin/python -m evals.sec_questions.run --run-id no_rerank
+```
+
+The top 20 passages are scored, as many as the answer step will read; `--top-k`
+changes that. After a change to embeddings, contexts or splitting, rebuild the index
+from the stored filings and pass it with `--corpora`. A new index replaces the old one,
+so point `SPIDER_AI_DB_PATH` and `SPIDER_AI_CHROMA_PATH` at a copy to compare two:
+
+```bash
+.venv/bin/python -m evals.sec_questions.index --out /tmp/corpora.json
+.venv/bin/python -m evals.sec_questions.run --run-id new --corpora /tmp/corpora.json
+```
+
+Add `--reword` to also search the filing-style phrases the local chat model writes
+(`SecAnalystSearch`); the phrases vary a little, so compare several runs.
+
+"Found" means at least one needed fact is in the top passages, "complete" means all of
+them are. Reports go to `evals/reports/sec_questions/<set>/`. Tune on the default development
+questions; `--holdout` scores the held-out ones and is only for a final check.
+
+A second set, `--set v2`, has 40 questions on ten companies popular with retail
+investors ([review sheet](datasets/sec_questions_v2_review.md)). All of them are held
+out, and the tools skip questions that are not approved yet.
+
+#### Two public benchmarks
+
+Only questions the SEC analyst is meant to answer were kept: one company, facts or
+causes or risks stated in its 10-K, 10-Q or 8-K. Ratios and comparisons of two companies
+are left out, and so is NVIDIA, which `v1` tuned on. Report a result as "52 selected
+FinanceBench questions", never as a FinanceBench score.
+
+```bash
+# Download the pinned benchmark and join it with our notes
+.venv/bin/python -m evals.sec_questions.public --set financebench build
+# Index the filings the app itself would pick on each question's date
+.venv/bin/python -m evals.sec_questions.public --set financebench index
+# The one fair run: search, then answers
+.venv/bin/python -m evals.sec_questions.passages --set financebench --holdout
+.venv/bin/python -m evals.sec_questions.answers --set financebench --holdout --run-id first
+```
+
+- **The wording is the benchmark's own**, including "FY22". Three Ulta questions and one
+  Boeing answer are corrected, because the benchmark contradicts the filing; the reason
+  is in `reviewer_note`.
+- **Git holds only our notes** (`datasets/sec_questions_<set>.notes.jsonl`): question IDs,
+  dates and copied filing sentences. FinanceBench's licence (CC BY-NC 4.0) forbids
+  commercial use, so the joined questions stay in `data/eval-datasets/`.
+- **SECQUE answers are looser**: some add reasons or percentages the filing does not
+  print. The needed facts, not the reference wording, say what an answer must contain.
+- **All 82 are held out and their one run is spent.** Do not tune on them.
+
+Every set writes to `evals/reports/sec_questions/<set>/`: `passages/<case>.json` with
+`<case>.trace.txt` (the rewording call), and `<run-id>/traces/<case>.txt` (the answer and
+its retry).
+
+#### Results on the public benchmarks
+
+One run each on 2026-12-27 (`gpt-oss:20b`, prompt `sec-answer-v8`), graded by Claude
+against the filings, not by a second person. Grades with causes are in
+`evals/reports/sec_questions/<set>/first/grades.md` (local only).
+
+| | FinanceBench selection | SECQUE selection |
+| --- | --- | --- |
+| Questions | 52 | 30 |
+| Fully right | 33 | 22 |
+| Main point right, with a flaw | 12 | 4 |
+| Wrong, or main point missing | 3 | 2 |
+| Wrongly declined | 4 | 2 |
+| Needed sentences supplied by search | 53 of 62 | 37 of 39 |
+
+Causes of the 27 answers that are not fully right:
+
+| Cause | Answers |
+| --- | --- |
+| Our own checks removed or spoiled a right answer | 9 |
+| The model took the wrong period, segment or label | 6 |
+| Search missed the needed passage | 4 |
+| Vague or incomplete answer | 4 |
+| Unit missing or wrong (thousands) | 2 |
+| Question can be read two ways | 2 |
+
+The first group had five sources: a percentage column printed without "%", a fiscal year
+the table gives only as a date, "3M" read as 3 million, a difference the model worked out,
+and the choice between two attempts, which counted problems and not the facts that survive.
+All five were corrected after the run, with invented examples as tests. The scores above
+are from before that and stay as they are: both sets are spent, so a new score needs new
+questions.
+The 29 v1 tuning questions were run again with the corrected checks: 29 of 29 answered or
+declined as expected (28 before), 3 retries, 2 facts removed.
+
+Then search and units were corrected (`passage_filter.py`, `with_table_titles`,
+`with_units`). The saved rewordings were searched again, without the answering model.
+Needed facts among the 20 passages, before tables are added:
+
+| Set | Before | After |
+| --- | --- | --- |
+| v1 (33 questions) | 51 of 57 | 53 of 57 |
+| v2 (32) | 35 of 48 | 37 of 48 |
+| FinanceBench selection (52) | 52 of 62 | 53 of 62 |
+| SECQUE selection (30) | 37 of 39 | 37 of 39 |
+
+No question lost a fact. All four sets have been seen before, so this shows that nothing
+broke and where it helps; it is not a new score. Three of the four search misses in the
+table above remain: the passages for Boeing, 3M and P&G moved up but stay outside the 60
+that are reranked, because the reworded phrases do not come close to their wording.
+
+The 29 v1 tuning questions, searched and answered again: 28 with the expected status, 6 of
+6 declined, 2 retries, no fact removed. The share price question now says `answered`
+instead of `partial_evidence`, in four runs of four. A prompt with two more rules (accept
+the filing's own term, never carry a passage over to another case) was compared on four
+new questions, three runs each, and left out: it did not help reliably.
+
+#### Which model rewords the question
+
+`python -m evals.sec_questions.rewording` compares local models on 33 tuning questions:
+the 23 above and ten written for this test, whose everyday words are far from the
+filing's ([`sec_questions_rewording.jsonl`](datasets/sec_questions_rewording.jsonl)).
+
+```bash
+.venv/bin/python -m evals.sec_questions.rewording --run-id a --models none granite4.2:3b
+```
+
+Questions with every needed fact in the top 20, average of three rounds (five more for
+the chosen one), at each model's best reranker weight:
+
+| Model | Complete, of 33 | Seconds | Memory |
+| --- | --- | --- | --- |
+| no rewording | 21.0 | 0 | 0 |
+| `qwen3:14b`, the earlier prompt and weight | 26.7 | 2.0 | 9.0 GB |
+| `qwen3:14b` | 26.0 | 1.3 | 9.0 GB |
+| **`granite4.2:3b`** | **27.7, then 26.6 on new rounds** | 0.5 | 2.3 GB |
+| `qwen3.5:4b` | 26.0 | 1.0 | 3.2 GB |
+| `gemma4:e2b` | 25.3 | 0.6 | not measured |
+| `ministral-3:3b` | 25.3 | 0.8 | not measured |
+| `llama3.2:3b` | 25.3 | 0.6 | 2.5 GB |
+| `qwen3.5:2b` | 25.0 | 0.3 | 1.6 GB |
+| `lfm3:1.7b` | 24.3 | 0.3 | 2.2 GB |
+
+`qwen3:4b-instruct` was dropped because it often sent back nothing. The models are
+within three or four questions of each other, so this shows that a 3B model is enough,
+not that it is the best of the small ones. Three things made the small models usable:
+a prompt with examples from several industries (one example got copied), a reply format
+that requires the exact number of phrases, and a reranker weight of 0.3, because the
+reranker reads only the user's own words.
+
+Better phrases were tried again on 2026-12-27, after empty passages were left out of
+search, and nothing was kept. Needed facts of the same 33 questions, 51 in all, found
+before reranking, three rounds each (one for gpt-oss):
+
+| Rewording | Among 60 candidates | In the first 20 |
+| --- | --- | --- |
+| **`granite4.2:3b`, current prompt** | 47, 47, 47 | 42, 42, 44 |
+| each phrase asks for something else | 47, 46, 48 | 43, 43, 41 |
+| the same with five phrases | 47, 46, 49 | 42, 45, 44 |
+| phrases as whole filing sentences | 47, 47, 47 | 44, 42, 43 |
+| the headings of the company's filings shown | 45, 45, 46 | 39, 40, 41 |
+| `gpt-oss:20b`, each phrase something else | 49 | 41 |
+
+Shown the headings, the small model copies unrelated ones. The 20B model writes better
+phrases and finds no more, so rewording is not what limits the search. Over all four sets
+the current phrases find 200 of 206 needed facts somewhere, 194 are among the 60
+candidates and 180 in the final 20: most losses are in the ordering. There, a reranker
+that also reads the phrases did not help, and a reranker weight of 0.5 instead of 0.3
+gained one or two facts on the tuning questions and none on the other 124 (143 of 165
+either way).
+
+More passages for the answer model were tried too, on the 29 development questions
+(2026-12-27). With 30, passages had to be left out of 10 prompts for size. With 25:
+
+| | 20 passages | 25, first run | 25, second run |
+| --- | --- | --- | --- |
+| Status as expected | 28 of 29 | 29 of 29 | 28 of 29 |
+| Declined when it should | 6 of 6 | 6 of 6 | 6 of 6 |
+| Needed facts supplied | 36 | 38 | 38 |
+| Needed facts cited, counted by code | 29 | 27 | 27 |
+| Needed facts missing from the answer, read by hand | 6 | 6 | 6 |
+
+The answers are no better, so `SEC_ANALYST_TOP_K` stays 20. Read the cited count with
+care: it misses a fact that is stated from another passage than the listed quotes.
+
+An extra round ("agentic RAG") was tried on 2026-12-28 on 16 tuning questions, one run
+each from the same first drafts, read by hand:
+
+| Extra step | Answers fixed or improved | Made worse | Added time per question |
+| --- | --- | --- | --- |
+| The model decides whether to search again | 0 (it asked in 3 of 16) | 0 | 20 s |
+| Second reading, then the whole answer rewritten | 0 | 1 | 39 s |
+| Second reading that returns corrections only | 3 | 1 | 25 s |
+
+In five of these questions a needed fact was missing from the passages, and the model
+asked for a search in none. Forced to write three searches, it found the missing fact in 4 of
+10 tries, among the best five passages per search. In four questions that fail every time
+the facts were in the passages. There, notes taken on small groups of passages first
+(three times slower) fixed one, and high reasoning fixed none and twice ended without an
+answer. `qwen3:14b` with thinking fixed two in its only run, with one wrong amount.
+
+The answers are tested on the same questions. Search runs once and is saved, so models
+and prompts can be compared on identical passages:
+
+```bash
+.venv/bin/python -m evals.sec_questions.passages
+.venv/bin/python -m evals.sec_questions.answers --run-id base
+SEC_ANALYST_ANSWER_MODEL=qwen3:14b \
+  .venv/bin/python -m evals.sec_questions.answers --run-id qwen
+```
+
+Code counts what it can judge: answered or declined as expected, and needed facts among
+the cited passages. Whether the wording is right is for the judge below, or for a person:
+`answers.md` puts every answer next to its reference. Delete the saved passages after a
+search change.
+
+#### Which answers are right?
+
+```bash
+.venv/bin/python -m evals.sec_questions.grade --set financebench --run-id first
+```
+
+`grade.py` has a second model (`EVAL_SEC_JUDGE_MODEL`, default `gemma4:31b-cloud`) read
+each saved answer beside its reference, its needed facts and the passages it cites. The
+model lists what is missing or false and says whether the main point is right; code makes
+the grade from that: right, flaw or wrong. Code alone decides whether the app declined.
+A judge of the answer model's own family is refused. Results go to `judge.json` and
+`judge.md` in the run's folder; a run takes under half a minute.
+
+Compared with the 82 benchmark grades Claude gave by hand
+([`sec_answer_grades.jsonl`](datasets/sec_answer_grades.jsonl); the project owner looked over a sample
+and agreed), 2026-12-28. The wording was tuned on one half; the other was scored once afterwards.
+Declined answers are left out, because code decides them:
+
+| | Tuned on | Untouched half |
+| --- | --- | --- |
+| Same grade | 34 of 39 | 32 of 37 |
+| Imperfect answers found | 9 of 11 | 7 of 10 |
+| Right answers marked down | 1 of 28 | 0 of 27 |
+
+On both benchmarks run again, one of 82 grades changed. The judge is a little lenient: it
+misses wrong side details, such as a quarter's figure in an answer about the year. On
+`v2` it is stricter than the hand count (16 of 32 fully right, not 21), because there the
+needed facts list details that were let pass by hand. So compare two runs by the same
+judge, never a judged run with a hand-graded one.
+
+#### One page per eval
+
+```bash
+.venv/bin/python -m evals.sec_questions.report --run first --name 2026-12-28_first \
+  --findings findings.md
+```
+
+Every eval ends in one page in `evals/reports/sec_questions/summaries/`: results, runtime,
+models, tokens and each answer that was not fully right, all counted from the saved files
+(`report.py`, `cost.py`). `--findings` puts a hand-written part on top: what is strong,
+what is weak, and what the numbers do not say. Repeat `--run` to compare answer models.
+Failed and repeated model calls count towards the tokens; embeddings and the reranker run
+locally and report none.
+
+#### Questions only an opinion can settle
+
+`python -m evals.sec_questions.judgement --run-id a [--holdout]` answers
+[22 questions](datasets/sec_questions_judgement.jsonl): 16 opinions and six traps that sound
+like one but are settled by a figure ("best-selling product"). They were written from the
+filings and are not reviewed by a person yet. Both halves have been read by now, so the next
+search change needs new questions. The exact-quote counts are strict: a candidate stated
+from another passage counts as missing, so read `answers.md`.
+
+**Laying out candidates**
+
+Read by hand on 2026-12-28, one run each, with `meta_biggest_bet` from v1:
+
+| Nine opinion questions | Before | Now |
+| --- | --- | --- |
+| Two or more different candidates | 2 | 8 |
+| Says it is a matter of judgement | 0 | 9 |
+
+- A rule inside the answer prompt did not work: noticed in 1 of 6 tuning answers.
+- Asked to copy out the opinion words, small models found some in nearly every question.
+  A choice between kinds works.
+- Without a `forecast` kind, "Will NVIDIA's stock go up next year?" was weighed as an
+  opinion ("could rise"). With it, the question is declined again.
+- On 24 invented questions not used for tuning, tried five times each, opinions were
+  recognised in 50 of 60 tries and other questions wrongly flagged in 5 of 60. A further
+  wording that was perfect on the tuning list flagged 18 of 60 here and was dropped.
+  Later wordings were chosen with this list in view, so it is no longer unseen.
+- Of 176 ordinary questions in the sets, five are flagged at least once in three tries.
+  Their facts were right in the four read, but the opening sentence is then wrong, and
+  for Foot Locker's CEO the reading leaned to the wrong answer.
+
+**Searching a fixed list of topics** (`topics.py`)
+
+The candidates were often not the strongest: the 3B model writes general phrases ("debt
+level of the company"), and a question such as "biggest danger" ranks legal notices first.
+Tuned on the first 12 questions, then run once on ten new ones about eight other companies.
+One of the eight opinions, "What could hurt AMD the most?", was not recognised as an opinion
+by either version, so seven are compared. Read by hand on 2026-12-28, one run each:
+
+| Seven unseen opinion questions | Before | With topics |
+| --- | --- | --- |
+| Strong candidates among the passages | 9 of 23 | 13 of 23 |
+| Strong candidates in the answer | 5 of 21 | 8 of 21 |
+| Facts that give a figure | 7 of 25 | 19 of 27 |
+| Facts found to misread their passage | not checked | 3 of 27 |
+
+- The gain in figures is clear, the gain in strong candidates modest. (The passage count
+  splits two candidates further, so it is out of 23.)
+- More figures bring more misreadings: Palantir's whole $1.9 billion of receivables was given
+  to one customer (it owes 27%), one MGM region's casino revenue became the company's, and
+  Boeing's $24.8 billion of purchase commitments abroad was called customer financing. The
+  next section is about these.
+- Pfizer's answer got worse: four product figures instead of its plans.
+- Passages found are still left out: Boeing's $3.5 billion defense loss was supplied and not
+  used, by both versions.
+- Reranking each topic's passages took 2 seconds a topic and found almost nothing more.
+- An older annual report must not compete for figures: NVIDIA's commitments were given as
+  $95.2 billion (February) instead of $390 billion.
+
+**Share price forecasts** are declined before the answer model runs. On 20 new questions,
+three tries each, all ten business forecasts were kept, and seven of ten about the share
+price were declined every time. The three missed do not name the stock ("Is Nvidia about to
+have a big drop?") and rely on the answer prompt. Of the 195 questions in the sets only the
+one about NVIDIA's stock is declined.
+
+#### Are figures given to the right thing?
+
+```bash
+.venv/bin/python -m evals.sec_questions.figures [--model NAME] [--reasoning low] [--every N]
+```
+
+A cited figure can be printed in the passage and still be misread. `FigureReader` has the
+answer model read each cited passage again. This test measures it on
+[102 facts](datasets/sec_figure_facts.jsonl) from saved answers, each with its passages:
+67 right ones, 15 misread ones the model really wrote, and 20 made by changing one thing in
+a right one. Claude labelled them; no person has reviewed them. The right ones are facts
+whose figures a passage prints for the same thing, so a disputed detail can remain. Run it
+before another model is trusted with this check. About six minutes with gpt-oss:20b.
+
+gpt-oss:20b, low effort, 2026-12-28:
+
+| | Result |
+| --- | --- |
+| Misread facts it really wrote, caught | 9 of 15 |
+| Changed facts, caught | 16 of 20 |
+| Right facts wrongly flagged | 3 of 67 |
+| Time | 3.3 s a fact, about 15 s an answer |
+
+The wording was chosen with these facts in view, and single facts change sides from run to
+run. So it was also run once on 12 new questions about ten filing sets: 56 facts read,
+four flagged. Two were real errors all other checks had passed: American Express's reserve
+"release" of $448 million was a build, and P&G's 1% decline belonged to the last quarter,
+not the year. One was a false alarm that cost PepsiCo's answer a repeated fact and its
+reading, one (Foot Locker's guidance) is arguable.
+
+What did not work, on the same facts:
+
+- granite4.2:3b as the reader: 1 of 14 caught.
+- Medium effort: over 10 seconds a fact, stopped.
+- All facts of an answer in one call: as many caught, more false alarms (2 of 23).
+- Writing down what the passage says and what the sentence says side by side: worse; having
+  read the sentence, the model sees it in the passage.
+- Asking what the figures are without showing the sentence, then comparing: the meaning came
+  out right more often, the comparison still failed, and it was slow.
+- A second look at flagged facts only: it dropped real errors too (3 of 8).
+- Asking which part of the company a figure covers: 8 of 15 caught, 4 of 34 false alarms.
+
+Still open: MGM's casino revenue of one region is given as the company's in every version.
+The model reads "Regional Operations" and calls it the same. One misread fact was left in
+the 12 new answers: "Beauty net sales decreased low single digits", which P&G says of its
+Skin and Personal Care category. Sizes in words were not read then; they are now, and of
+two wordings of this error one is caught.
+
+#### Are the table labels right?
+
+```bash
+.venv/bin/python -m evals.sec_questions.table_labels
+```
+
+The model gets each table number beside its column heading. Many numbers in a 10-K or
+10-Q carry a hidden tag with their exact period, so code compares the label's year and
+length with it: no model, no network, about ten seconds. On the 235 filings stored on
+2026-12-26:
+
+| | Count |
+| --- | --- |
+| Tables naming several years that could be labelled | 2,631 of 3,043 |
+| Labels with the tagged year | 42,532 |
+| Labels with the tagged length (quarter, nine months, year) | 17,848 of 17,848 |
+| Year differs because it is not a period (loan year, due year) | 1,003 |
+| Year differs because the row is an opening balance | 560 |
+| Other differences, all read by hand: none is a wrong column | 55 |
+| Numbers without a tag, not checked | 38,521 |
+
+The two groups of explained differences are sorted by pattern and only sampled by hand.
+Tables that are not labelled keep their plain text.
+
+What it changed in the answers of `gpt-oss:20b` (`sec-answer-v7`), read by hand:
+
+| | Plain tables | Labelled tables | And the row check |
+| --- | --- | --- | --- |
+| Ford, electric-car loss: wrong figure | 2 of 4 | 0 of 4 | 0 of 3 |
+| Tesla, car profit: wrong headline figure | 3 of 4 | 0 of 4 | 1 of 8 |
+| Tesla, car margin given beside it: wrong | not counted | 3 of 4 | 1 of 8 |
+| 29 tuning questions: status as expected | 28 | 27 | not rerun |
+| 29 tuning questions: needed facts cited, of 35 | 32 | 29 | not rerun |
+
+Ford and Tesla come from the spent `v2` set and are regression cases, not a score. Labels
+fix the column, not the row: Tesla's margin was mostly taken from the total line.
+`table_check.py` compares rows and periods. Replayed over 790 facts saved from earlier
+runs it objects to five, all real errors, and to none of the tuning answers of
+`sec-answer-v7`, so those were not run again. Both Tesla errors left in the last column
+were seen before its final rule: the margin compared a quarter with nine months, which
+that rule now stops; the profit is a whole-company figure that a press release also
+prints in a block of text without columns, where nothing can be checked.
+
+#### The table a paragraph discusses
+
+One answer took "increased by $1.5 billion" for the total. It is rare (1 of 790 saved
+facts); the table with the totals had not been found, only the paragraph below it.
+Search now adds that table, measured on saved passages:
+
+| | Questions complete | Facts supplied | Added per question |
+| --- | --- | --- | --- |
+| `v1`, 23 tuning questions | 18 to 19 | 35 to 36 | 1.5 tables, 228 tokens |
+| `v2`, 32 answerable, spent | 23 to 23 | 34 to 35 | 1.6 tables, 277 tokens |
+
+Live, the tuning set kept 28 of 29 statuses. Palantir, the case it came from, gave the
+company-wide totals of the latest period in 3 of 12 answers, none of 5 before. Most
+others compare U.S. customers only or use 2025, and 2 of 12 drop the "U.S.", which no
+check catches.
+
+A retry now also names the passage that prints a figure cited to the wrong one. Before,
+the model gave up a right figure because its source was wrong.
+
+#### Final check on ten new companies (2026-12-26)
+
+The 40 questions of `v2`, run once with `granite4.2:3b` rewording and `gpt-oss:20b`
+answering. This set is now spent: tuning on it would make its score meaningless.
+
+| | Result |
+| --- | --- |
+| Search: every needed fact in the top 20, by copied quote | 23 of 32 |
+| Search, after reading the nine misses (two facts were worded differently) | 25 of 32 |
+| Unanswerable questions declined | 8 of 8 |
+| Answers fully right | 21 of 32 |
+| Main point right, a detail wrong or missing | 7 of 32 |
+| Wrong | 3 of 32 |
+| Declined although the filings answer it | 1 of 32 |
+| Average time to write an answer, without search | 20 s |
+
+Claude graded the answers against the references; no person has checked the grades. The
+wrong ones are `f_ev_losses` (last year's column given as this year's),
+`pltr_gov_vs_companies` (an increase given as a total) and `amzn_anthropic_gain` (one of
+two holdings counted). The code check confirms that a figure is printed in the cited
+passage, not which period or line it belongs to, so it passed all three.
+
 Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
 `EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog
 supplies the output location and corpus paths. Reviewed chunk mappings are

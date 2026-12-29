@@ -77,6 +77,11 @@ def _terms(text: str) -> list[str]:
     ]
 
 
+def _search_text(chunk: FilingChunk) -> str:
+    # A context already names the section.
+    return f"{chunk.text} {chunk.context or ' '.join(chunk.section_path)}"
+
+
 def _query_terms(question: str) -> list[str]:
     terms = _terms(question)
     if any(re.fullmatch(r"q[1-4]", term) for term in terms):
@@ -110,13 +115,7 @@ class LexicalFilingReranker:
         if not query or len(dense_matches) < 2:
             return list(dense_matches)
         counts = [
-            Counter(
-                _terms(
-                    chunks[item.chunk_id].text
-                    + " "
-                    + " ".join(chunks[item.chunk_id].section_path)
-                )
-            )
+            Counter(_terms(_search_text(chunks[item.chunk_id])))
             for item in dense_matches
         ]
         count = len(dense_matches)
@@ -216,11 +215,7 @@ class HybridFilingCandidateRanker:
                 corpus_chunks,
             )
             if query_terms.intersection(
-                _terms(
-                    corpus_chunks[item.chunk_id].text
-                    + " "
-                    + " ".join(corpus_chunks[item.chunk_id].section_path)
-                )
+                _terms(_search_text(corpus_chunks[item.chunk_id]))
             )
         ][: self._lexical_k]
         scores: dict[str, float] = {}
