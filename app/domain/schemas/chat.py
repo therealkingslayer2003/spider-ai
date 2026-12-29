@@ -18,6 +18,7 @@ class ChatResponse(BaseModel):
     model: str
     company: str | None = None
     status: AnswerStatus | None = None
+    judgement: str | None = None
     facts: list[AnswerFact] = Field(default_factory=list)
     reading: str | None = None
     missing: str | None = None

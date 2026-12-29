@@ -9,7 +9,7 @@ from app.api.dependencies import get_chat_service
 from app.core.exceptions import ServiceError
 from app.domain.schemas.sec_analyst import AnswerFact, AnswerSource, SecAnswer
 from app.main import app
-from app.services.chat_service import ChatService
+from app.services.chat_service import ChatService, answer_text
 
 
 @pytest.fixture
@@ -113,6 +113,15 @@ async def test_company_question_is_answered_from_filings(mock_llm: AsyncMock) ->
     assert body["sources"][0]["excerpt"] == "Sales rose 5%."
     assert (failed.status_code, failed.json()["detail"]) == (502, "SEC request failed")
     mock_llm.generate.assert_not_awaited()
+
+
+async def test_a_judgement_is_said_before_the_facts() -> None:
+    said = "The filings do not settle this."
+    fact = AnswerFact(candidate="Growth", text="Sales rose 5%.", sources=[1])
+    text = answer_text(
+        FILING_ANSWER.model_copy(update={"judgement": said, "facts": [fact]})
+    )
+    assert text.startswith(f"{said}\n\nGrowth: Sales rose 5%. [1]")
 
 
 async def test_asset_without_sec_filings_uses_plain_chat(mock_llm: AsyncMock) -> None:

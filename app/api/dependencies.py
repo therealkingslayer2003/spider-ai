@@ -56,13 +56,16 @@ from app.agents.asset_thesis.rag.splitter import (
     SplitterSettings,
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
+from app.agents.asset_thesis.rag.table_labels import FilingTableLabeller
 from app.agents.asset_thesis.risks import ThesisRisksGraph
 from app.agents.asset_thesis.runner import AssetThesisGraphRunner
 from app.agents.asset_thesis.section_retrieval import SectionRetriever
 from app.agents.asset_thesis.synthesis import ThesisSynthesisService
 from app.agents.sec_analyst.analyst import CompanyFilingsReader, SecAnalyst
 from app.agents.sec_analyst.answer import SecAnswerWriter
-from app.agents.sec_analyst.search import SecAnalystSearch
+from app.agents.sec_analyst.figure_reader import FigureReader
+from app.agents.sec_analyst.links import PassageLinker
+from app.agents.sec_analyst.search import PassageReranker, SecAnalystSearch
 from app.core.config import Settings, get_settings
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
@@ -670,32 +673,74 @@ def _copying_client() -> OllamaChatClient:
 
 
 @cache
-def get_sec_analyst_search() -> SecAnalystSearch:
+def get_sec_passage_reranker() -> OnnxPassageReranker | None:
+    settings = get_settings()
+    if not settings.sec_analyst_rerank_enabled:
+        return None
+    return OnnxPassageReranker(
+        model=settings.sec_analyst_rerank_model,
+        revision=settings.sec_analyst_rerank_model_revision,
+        file=settings.sec_analyst_rerank_model_file,
+        cache_dir=settings.thesis_rag_tokenizer_cache_path,
+        max_tokens=settings.sec_analyst_rerank_max_tokens,
+        batch_size=settings.sec_analyst_rerank_batch_size,
+        threads=settings.sec_analyst_rerank_threads,
+    )
+
+
+def build_sec_reword_client(model: str, *, can_think: bool) -> OllamaChatClient:
+    """A small model with a small window: the prompt is short, the reply shorter."""
+    settings = get_settings()
+    return OllamaChatClient(
+        # Rewording is a copying-style task: thinking only adds time.
+        reasoning=False,
+        can_think=can_think,
+        model=model,
+        num_ctx=settings.sec_analyst_reword_num_ctx,
+        num_predict=settings.sec_analyst_reword_num_predict,
+    )
+
+
+@cache
+def get_filing_table_labeller() -> FilingTableLabeller:
+    settings = get_settings()
+    return FilingTableLabeller(
+        FileRawFilingStore(settings.spider_ai_sec_filings_path),
+        SqlFilingMetadataRepository(get_database()),
+        SecHtmlFilingParser(),
+        max_documents=settings.sec_analyst_table_label_filings,
+    )
+
+
+def build_sec_analyst_search(
+    llm: BaseChatModelClient, reranker: PassageReranker | None
+) -> SecAnalystSearch:
     settings = get_settings()
     return SecAnalystSearch(
         get_filing_retrieval_service(),
         SqlFilingMetadataRepository(get_database()),
-        # Rewording is a copying-style task: thinking only adds time.
-        OllamaChatClient(reasoning=False),
+        llm,
         phrases=settings.sec_analyst_phrases,
         phrase_top_k=settings.sec_analyst_phrase_top_k,
         question_weight=settings.sec_analyst_question_weight,
         question_slots=settings.sec_analyst_question_slots,
-        reranker=(
-            OnnxPassageReranker(
-                model=settings.sec_analyst_rerank_model,
-                revision=settings.sec_analyst_rerank_model_revision,
-                file=settings.sec_analyst_rerank_model_file,
-                cache_dir=settings.thesis_rag_tokenizer_cache_path,
-                max_tokens=settings.sec_analyst_rerank_max_tokens,
-                batch_size=settings.sec_analyst_rerank_batch_size,
-                threads=settings.sec_analyst_rerank_threads,
-            )
-            if settings.sec_analyst_rerank_enabled
-            else None
-        ),
+        opinion_question_passages=settings.sec_analyst_opinion_question_passages,
+        reranker=reranker,
         rerank_candidates=settings.sec_analyst_rerank_candidates,
         rerank_weight=settings.sec_analyst_rerank_weight,
+        table_labeller=get_filing_table_labeller(),
+    )
+
+
+@cache
+def get_sec_analyst_search() -> SecAnalystSearch:
+    settings = get_settings()
+    return build_sec_analyst_search(
+        build_sec_reword_client(
+            settings.sec_analyst_reword_model,
+            can_think=settings.sec_analyst_reword_can_think,
+        ),
+        get_sec_passage_reranker(),
     )
 
 
@@ -712,6 +757,15 @@ def get_sec_answer_writer() -> SecAnswerWriter:
         OllamaChatClient(model=model, reasoning=settings.sec_analyst_answer_reasoning),
         _context_builder(counter),
         policy=get_thesis_generation_policy(),
+        figures=(
+            FigureReader(
+                OllamaChatClient(
+                    model=model, reasoning=settings.sec_analyst_check_figures_reasoning
+                )
+            )
+            if settings.sec_analyst_check_figures
+            else None
+        ),
     )
 
 
@@ -728,4 +782,9 @@ def get_sec_analyst() -> SecAnalyst:
         get_sec_analyst_search(),
         get_sec_answer_writer(),
         top_k=settings.sec_analyst_top_k,
+        links=PassageLinker(
+            FileRawFilingStore(settings.spider_ai_sec_filings_path),
+            SqlFilingMetadataRepository(get_database()),
+            SecHtmlFilingParser(),
+        ),
     )

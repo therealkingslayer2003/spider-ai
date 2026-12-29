@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from app.agents.asset_thesis.rag.corpus_selector import SecFilingCorpusSelector
 from app.agents.sec_analyst.answer import SecAnswerWriter
+from app.agents.sec_analyst.links import PassageLinker
 from app.agents.sec_analyst.search import SecAnalystSearch
 from app.domain.schemas.sec_analyst import SecAnswer
 from app.domain.schemas.thesis_rag import FilingCorpusVersion, FilingRetrievalRequest
@@ -95,11 +96,13 @@ class SecAnalyst:
         writer: SecAnswerWriter,
         *,
         top_k: int,
+        links: PassageLinker | None = None,
     ) -> None:
         self._filings = filings
         self._search = search
         self._writer = writer
         self._top_k = top_k
+        self._links = links
 
     async def answer(self, question: str, ticker: str) -> CompanyAnswer | None:
         """None when the ticker is not an SEC registrant."""
@@ -130,4 +133,7 @@ class SecAnalyst:
                 top_k=self._top_k,
             )
         )
-        return CompanyAnswer(company.name, await self._writer.write(bundle))
+        answer = await self._writer.write(bundle)
+        if self._links is not None:
+            answer = await self._links.link(answer, bundle)
+        return CompanyAnswer(company.name, answer)

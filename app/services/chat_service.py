@@ -49,6 +49,7 @@ class ChatService:
             "model": self._analyst_model or get_settings().ollama_chat_model,
             "company": result.company,
             "status": answer.status,
+            "judgement": answer.judgement,
             "facts": answer.facts,
             "reading": answer.reading,
             "missing": answer.missing,
@@ -59,11 +60,15 @@ class ChatService:
 def answer_text(answer: SecAnswer) -> str:
     """The whole answer as text, with source numbers after each fact."""
     facts = [
-        f"{fact.text} {''.join(f'[{number}]' for number in fact.sources)}"
+        (f"{fact.candidate}: " if fact.candidate else "")
+        + f"{fact.text} {''.join(f'[{number}]' for number in fact.sources)}"
         for fact in answer.facts
     ]
-    missing = f"Not in the filings: {answer.missing}" if answer.missing else None
-    parts = ["\n".join(facts)]
+    missing = answer.missing
+    if missing and not missing.startswith("The filings"):
+        missing = f"Not in the filings: {missing}"
+    parts = [answer.judgement] if answer.judgement else []
+    parts.append("\n".join(facts))
     if answer.reading:
         parts.append(f"Our reading: {answer.reading}")
     if answer.status == "insufficient_evidence":
