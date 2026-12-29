@@ -462,6 +462,10 @@ class SecFilingChunkSplitter:
         continuation_marker = False
 
         def emit(value: str, locator: str, path: list[str]) -> None:
+            token_count = self._token_counter.count_text(value)
+            if not token_count:
+                # A lone invisible character, such as U+FEFF, is no text to search.
+                return
             if not self._fits(value):
                 raise ValueError("A filing chunk exceeds configured limits")
             position = len(chunks)
@@ -480,7 +484,7 @@ class SecFilingChunkSplitter:
                     section_path=path.copy(),
                     position=position,
                     source_locator=locator,
-                    token_count=self._token_counter.count_text(value),
+                    token_count=token_count,
                     parser_version=document.parser_version,
                     splitter_version=self.version,
                 )

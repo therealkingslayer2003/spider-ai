@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -115,22 +116,34 @@ class Settings(BaseSettings):
     )
     thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
     sec_analyst_phrases: int = Field(default=3, ge=0)
+    sec_analyst_reword_model: str = "granite4.2:3b"
+    sec_analyst_reword_can_think: bool = True
+    sec_analyst_reword_num_ctx: int = Field(default=4096, gt=0)
+    sec_analyst_reword_num_predict: int = Field(default=512, gt=0)
     sec_analyst_top_k: int = Field(default=20, gt=0)
     sec_analyst_phrase_top_k: int = Field(default=80, gt=0)
     sec_analyst_question_weight: float = Field(default=2, gt=0)
     sec_analyst_question_slots: int = Field(default=3, ge=0)
+    sec_analyst_opinion_question_passages: int = Field(default=4, ge=0)
     sec_analyst_rerank_enabled: bool = True
     sec_analyst_rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
     sec_analyst_rerank_model_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
     sec_analyst_rerank_model_file: str = "onnx/model_int8.onnx"
     sec_analyst_rerank_candidates: int = Field(default=60, gt=0)
-    sec_analyst_rerank_weight: float = Field(default=1, ge=0, le=1)
+    sec_analyst_rerank_weight: float = Field(default=0.3, ge=0, le=1)
     sec_analyst_rerank_max_tokens: int = Field(default=768, gt=0, le=8192)
     sec_analyst_rerank_batch_size: int = Field(default=8, gt=0)
     sec_analyst_rerank_threads: int = Field(default=6, gt=0)
+    sec_analyst_table_label_filings: int = Field(default=64, gt=0)
     # Writes the cited answer; reasoning None follows OLLAMA_CHAT_REASONING.
     sec_analyst_answer_model: str = "gpt-oss:20b"
     sec_analyst_answer_reasoning: bool | None = None
+    # The answer model reads each cited figure's passage again. Levels suit gpt-oss;
+    # other thinking models take true or false.
+    sec_analyst_check_figures: bool = True
+    sec_analyst_check_figures_reasoning: (
+        bool | Literal["low", "medium", "high"] | None
+    ) = "low"
     sec_analyst_filings_max_age_minutes: int = Field(default=60, gt=0)
     economic_letter_max_chars: int = Field(default=36000, gt=0)
     economic_passages_max_chars: int = Field(default=26000, gt=0)
@@ -149,7 +162,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("ollama_chat_reasoning", "llm_trace_dir", mode="before")
+    @field_validator(
+        "ollama_chat_reasoning",
+        "sec_analyst_check_figures_reasoning",
+        "llm_trace_dir",
+        mode="before",
+    )
     @classmethod
     def empty_as_none(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value

@@ -310,3 +310,8 @@ async def test_graph_single_generation_and_controlled_failure_without_rerunning_
     profile_tool.run.assert_awaited_once()
     peers_tool.run.assert_awaited_once()
     fundamentals_tool.run.assert_awaited_once()
+
+
+def test_a_model_without_a_thinking_switch_gets_no_thinking_option() -> None:
+    assert OllamaChatClient(reasoning=False)._llm.reasoning is False
+    assert OllamaChatClient(reasoning=False, can_think=False)._llm.reasoning is None

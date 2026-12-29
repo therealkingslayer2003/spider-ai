@@ -131,6 +131,12 @@ class FilingRetrievalRequest(BaseModel):
     as_of: AwareDatetime
     corpus: FilingCorpusVersion
     top_k: int = Field(gt=0)
+    judgement: bool = Field(
+        default=False, description="Only an opinion can settle the question"
+    )
+    share_price_forecast: bool = Field(
+        default=False, description="It asks what the share price will do"
+    )
 
 
 class FilingEvidenceSource(BaseModel):
@@ -152,8 +158,12 @@ class FilingEvidenceExcerpt(BaseModel):
     text: Text
     # Written for search, not filing text: never quote or cite it as evidence.
     context: str = ""
-    # Unit of this filing's tables, for a table whose own heading is in another passage.
+    # The table's own title and unit, when splitting left them in another passage.
+    table_title: str = ""
     table_unit: str = ""
+    # The same passage with every table number beside its column heading, for the model
+    # and the figure check. Quote ``text``: it is what the filing prints.
+    labelled_text: str = ""
     source: FilingEvidenceSource
     retrieval_distance: FiniteFloat | None = None
 

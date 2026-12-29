@@ -453,3 +453,29 @@ async def test_layout_table_with_prose_header_splits_as_prose() -> None:
     assert joined.count("Intro marker.") == 1
     assert all(len(chunk.text) <= splitter().settings.max_chars for chunk in chunks)
     assert any("tr:nth-of-type" in chunk.source_locator for chunk in chunks)
+
+
+@pytest.mark.asyncio
+async def test_a_lone_invisible_character_is_not_a_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Best Buy's August 2023 press release has a paragraph of only U+FEFF.
+    raw = (
+        "<html><body><p>We sell electronics.</p>"
+        "<table><tr><td>Stores</td><td>969</td></tr></table>"
+        "<p>\ufeff</p></body></html>"
+    ).encode()
+    parsed = await SecHtmlFilingParser().parse(_document(raw), raw)
+
+    counter = token_counter()
+    real_count = counter.count_text
+    # The real tokenizer drops the character; the fake one counts it as a word.
+    monkeypatch.setattr(
+        counter, "count_text", lambda text: real_count(text.replace("\ufeff", ""))
+    )
+
+    chunks = await splitter(counter).split(parsed)
+
+    assert any("We sell electronics." in chunk.text for chunk in chunks)
+    assert all(chunk.text.strip("\ufeff \n") for chunk in chunks)
+    assert all(chunk.token_count for chunk in chunks)

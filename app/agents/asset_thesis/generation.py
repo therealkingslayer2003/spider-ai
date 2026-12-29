@@ -7,8 +7,9 @@ backoff retries. There are no other loops.
 """
 
 import asyncio
+import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -98,20 +99,23 @@ async def generate_checked[T: BaseModel](
     llm: BaseChatModelClient,
     prompt: str,
     schema: type[T],
-    problems: Callable[[T], list[str]],
+    problems: Callable[[T], list[str] | Awaitable[list[str]]],
     retry_prompt: Callable[[str, list[str]], str],
     *,
     stage: str,
     policy: GenerationPolicy,
+    worth: Callable[[T], tuple[int, ...]] | None = None,
 ) -> SectionGeneration[T]:
     """Generate a draft; when code finds problems, retry once with the list.
 
-    The draft with fewer problems is returned. The caller repairs what is left.
+    A second draft without problems is returned. Otherwise the draft worth more after
+    the caller's repairs is, or, without ``worth``, the one with fewer problems.
+    ``problems`` may be async, for a check that asks a model itself.
     """
     notes: list[str] = []
     try:
         draft = await _generate(llm, prompt, schema, policy, stage)
-        found = problems(draft)
+        found = await _found(problems, draft)
     except _SCHEMA_ERRORS as exc:
         logger.warning("thesis.generate.schema_retry stage=%s error=%s", stage, exc)
         draft, found = None, [f"The answer did not match the fields: {exc}"]
@@ -129,9 +133,21 @@ async def generate_checked[T: BaseModel](
             ) from exc
         notes.append(f"{stage}: retry failed validation; kept the first answer")
         return SectionGeneration(draft=draft, notes=notes)
-    if draft is None or len(problems(second)) <= len(found):
+    left = await _found(problems, second)
+    if draft is None or not left:
+        draft = second
+    elif worth is not None:
+        draft = second if worth(second) >= worth(draft) else draft
+    elif len(left) <= len(found):
         draft = second
     return SectionGeneration(draft=draft, notes=notes)
+
+
+async def _found[T: BaseModel](
+    problems: Callable[[T], list[str] | Awaitable[list[str]]], draft: T
+) -> list[str]:
+    found = problems(draft)
+    return await found if inspect.isawaitable(found) else found
 
 
 async def _generate[T: BaseModel](
