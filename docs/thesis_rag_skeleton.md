@@ -169,9 +169,10 @@ question, search every wording, merge by rank, rerank, keep `SEC_ANALYST_TOP_K` 
 passages. The reranker is
 [`gte-reranker-modernbert-base`](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base)
 (Apache 2.0, 151 MB) on the CPU, about 8 seconds per question for 60 candidates. It
-orders them alone (`SEC_ANALYST_RERANK_WEIGHT=1`): that puts the most needed facts in the
-top 20, while sharing the decision with the search order (0.5) suits a top 6. If it is
-missing or fails, the search order is kept and a warning is logged. Install it once:
+shares the decision with the search order (`SEC_ANALYST_RERANK_WEIGHT=0.3`), because it
+reads only the user's own words and would push down passages found through the reworded
+phrases. If it is missing or fails, the search order is kept and a warning is logged.
+Install it once:
 
 ```sh
 .venv/bin/python - <<'PY'
@@ -188,6 +189,49 @@ snapshot_download(
 PY
 ```
 
+`passage_filter.py` keeps two kinds of passage from taking the 20 places. About 16% of the
+indexed passages hold no statement and no figure: page numbers, running headers, statement
+titles, "the following table shows:", signatures. They repeat the company's name and the
+usual headings, so search ranks them high. Lists of attached exhibits are left out as
+well. And of passages that are nearly word for word the same (80% of five-word runs), as
+when two press releases carry the same legal paragraph, only the best placed one stays.
+Their figures must be the same too: next quarter's report repeats a paragraph with new
+amounts, and that is another statement.
+This happens at question time: the index is unchanged, and nothing is indexed again.
+Phrases from the rewording model lose words such as "listed in the 10-K filing", which
+match cover pages.
+
+#### Questions only an opinion can settle
+
+"What is the biggest danger to NVIDIA?" has no answer in a filing. Before searching, the
+rewording model sorts every question into one of eight kinds (`build_kind_prompt`, about
+0.2 seconds). Only `opinion` and `forecast` change anything: for every other kind the search
+prompt, answer prompt and answer format are the ones used before.
+
+We do not forecast share prices. A `forecast` is sorted once more by its subject
+(`build_forecast_subject_prompt`); when that is the share price, the writer declines with a
+fixed sentence and never calls the answer model, which would otherwise write "the stock
+could fall sharply". Other forecasts ("will it buy back shares?") are answered from what the
+company itself says.
+
+An opinion question also searches a fixed list of 14 topics (`topics.py`): segment profit,
+sales by product, large customers, planned spending, commitments, debt, suppliers, court
+cases, rules, competitors and so on. "Biggest danger" shares no words with "three customers were 36% of
+revenue", so its own search finds general risk language, and the 3B model cannot know what
+matters at a company it has never read about. Each topic keeps its best passage of the
+newest 10-K or 10-Q and its best of the other filings. For figures those others are press
+releases only, because an older report's figures are out of date; risks may come from an
+older annual report. `SEC_ANALYST_OPINION_QUESTION_PASSAGES` passages of the question's own
+search are added, for narrow questions such as "is Reality Labs a waste of money?". Nothing
+ranks the topics against the vague question. The list names no company or industry; the
+answer model weighs what was found.
+
+For an opinion the search phrases name candidates instead of rewording the question, and
+the answer model fills `DraftJudgement`: named candidates, or points on both sides. The
+reader is first told that the filings do not settle the question. Code sends back one
+candidate or the same one twice, then shows each once; two or more count as answered,
+one as partial. If the sorting call fails, the question is treated as an ordinary one.
+
 ### SEC analyst answers
 
 `SecAnswerWriter` (`app/agents/sec_analyst/answer.py`) packs the 20 passages (about
@@ -198,14 +242,96 @@ passages must print every amount, percentage and count in it (after rounding and
 units); it may mention the share price only if they do. Problems go back to the model
 once. What still fails is removed, and an answer that lost its main fact becomes
 `partial_evidence`. Years are checked as well, so a guessed due date is
-caught. The checks cover figures, not meaning: a fact can cite a real passage and still
-describe it wrongly, for example by naming the wrong year for a figure. A second model
-call that compared facts with their passages was tried and left out: it added about 11
-seconds and spoiled about as many facts as it fixed.
+caught.
 
-Most tables in the 10-K and 10-Q lose their "(in thousands)" line when the filing is
-split. `units.py` reads the unit a filing uses throughout and gives it to those tables,
-for the model and for the check.
+Code compares digits, not meaning: "$1.9 billion were owed by one customer" passes when the
+passage gives that total for all customers. So the answer model reads the passage of each
+fact with an amount, a percentage or a size in words once more (`figure_reader.py`). It sees one sentence and
+only the passages it cites, first copies the words that print the figure and says what the
+figure is, and only then compares: another subject, another measure, another period, or no
+difference. A difference counts as a problem like any other: it goes into the one retry,
+together with what the figure really is, and a fact still misread after that is removed with
+the reading that may rest on it. The reader corrects nothing itself. An earlier version
+that compared all facts in one call and rewrote them spoiled about as many as it fixed. If
+the call fails, the answer is used as it is. `SEC_ANALYST_CHECK_FIGURES` turns it off, and
+`evals.sec_questions.figures` measures whether another model is good enough at it.
+
+Below a table a filing often explains only the changes: "revenue from government
+customers increased by $513 million". Search finds that paragraph by its words and can
+miss the table with the totals, and the model then took the change for the total.
+`with_tables_above` puts the table directly above a found paragraph, same section, in
+front of it: about 1.5 tables and 230 tokens per question.
+
+About a third of the tables also lose their title when the filing is split: "SUPPLEMENTAL
+DATA - NET REVENUES (In thousands)" becomes a passage of its own. `with_table_titles` puts
+it back on top of the table, across a page number or an earlier part of the same table, but
+never from another section. A table that states no unit takes the one in its title;
+otherwise `units.py` gives it the unit the filing uses throughout. `with_units` then writes
+the unit where the model copied "$3,142,308" without it or guessed it, if every cited
+table that prints the number states one and the same unit.
+
+A table row in plain text, `EBIT | (1,410) | (1,058)`, leaves the model to count columns
+across several heading rows, and it picked the wrong year. `rag/table_labels.py` uses the
+column positions the parser keeps and writes
+`EBIT: Third Quarter 2025 = (1,410); Third Quarter 2026 = (1,058)`. Search adds this last,
+as `labelled_text` on a passage, read from the stored filing through the row's
+`source_locator`: nothing is indexed again, and search, reranking and the excerpt shown to
+the user keep the filing's own text. The model and the figure check read the labels.
+The rules use layout only, nothing about companies or forms. A table keeps its plain text
+when it has no heading row, a number has no heading or two, or two columns end up with one
+label; a filing that cannot be read keeps all its tables plain. 
+`table_check.py` then holds a figure found only in labelled rows to three rules: its
+column must not name another year or length than the fact does; no other row, in any
+passage the model was given, may fit the fact's words better for the same period; and a
+move "from 17.0% to 18.5%" must sit in one row and compare equally long periods. The
+retry names the real row or period. It objects only on such evidence, so
+it stays silent when a passage also states the figure in a sentence, in a table without
+labels, or in a fiscal year that may differ from the heading's year.
+
+Some companies file results slides as images with loose text under them, so there are no
+columns to label, and that text can lose figures: Tesla's Q3 2026 page prints
+"Operating margin -322 bp" without any margin. Two rules in `checks.py` cover this. A
+figure found only in passages that know the fact's year by its quarters may not be given
+for the whole year, and basis points may not be given as the margin itself. The
+interpretation ("reading") follows the same rules and may use only figures from facts that
+were kept.
+
+The checks also accept four things a passage does not print literally, because removing
+them threw away right answers (`table_figures.py` reads the first two from labelled rows):
+
+- a bare number is a percentage when its column or row is named "percent" or "%", or when
+  a change column prints "%" on its first number only;
+- the change between two periods of one row, as an amount or a percentage, which code works
+  out itself. The sentence must name the row and agree with the direction, the years and the
+  length of the period. "The increase was $715 million" may lean on a sentence that gives
+  both figures; "the stake grew by" the difference of two other figures may not. A percentage
+  from or to a loss is refused. The prompt allows this one calculation and no other;
+- a fiscal year within one year of the end of the period the filing covers, since July
+  2023 is fiscal 2024 for one company and January 2023 fiscal 2022 for another. Any other
+  year must still be printed;
+- a small whole number with a letter and no "$", such as "3M" or "10K", is a name.
+
+A right figure with the wrong source is no longer sent back. `citations.py` adds the
+passage that prints it, if one of its lines speaks of the same thing and no cited passage
+gives another figure of that kind for it: then the model more likely copied a number
+wrongly. A fact without any known passage is never helped this way. Each correction leaves
+a note in the trace, "fact 1: cited E23".
+
+When both attempts have problems, the one that keeps the better answer after the repairs
+is used: first whether it still answers the question, then how many facts survive. A retry
+without problems is always used, so the model may still decline. The Thesis sections keep
+the older rule, fewer problems.
+
+At most five facts are shown. A draft with more than eight is a copy of the passages, and
+its first five need not answer the question, so it goes back to the model once.
+
+A source link opens the filing at the cited passage. `links.py` adds a text fragment to the
+SEC address ("#:~:text=Products%20gross%20margin"), which a current browser scrolls to and
+highlights. It takes the sentence or table row that says most of the fact and looks for a
+phrase of it that stands in the stored filing once, or else in the place nearest to it. A
+sentence the filing repeats opens at its first copy. Of 607 citations in saved answers, 602
+get such a link; the others open the whole document. Where a page is an image with hidden
+text, as in Tesla's slides, the browser stops near the slide.
 
 ### Corpus reuse across research runs
 
