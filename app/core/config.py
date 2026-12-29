@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     # True returns a thinking model's reasoning with its answer (needed for
     # traces); None keeps the model default. Non-thinking models need None.
     ollama_chat_reasoning: bool | None = None
+    # Ollama's cloud models do not enforce a reply format; ask again this often.
+    ollama_cloud_reply_attempts: int = Field(default=3, gt=0)
     # Plain-text LLM traces, one file per Thesis run; None writes none.
     llm_trace_dir: Path | None = None
     fmp_enabled: bool = False

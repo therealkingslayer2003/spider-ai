@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from typing import cast, overload
@@ -5,13 +6,24 @@ from typing import cast, overload
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import BaseMessage
 from langchain_ollama import ChatOllama
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import get_settings
 from app.llm.base import BaseChatModelClient
+from app.llm.json_parser import parse_llm_json
 from app.llm.tracing import record_llm_call, tracing_active
 
 logger = logging.getLogger(__name__)
+
+_REPLY_FORMAT = (
+    "\n\nReply with one JSON object and nothing else. "
+    "It must follow this JSON schema:\n"
+)
+
+
+def runs_in_cloud(model: str) -> bool:
+    """Ollama names its hosted models ``gpt-oss:20b-cloud`` or ``glm-5.2:cloud``."""
+    return model.endswith(("-cloud", ":cloud"))
 
 
 class OllamaChatClient(BaseChatModelClient):
@@ -59,6 +71,9 @@ class OllamaChatClient(BaseChatModelClient):
         *,
         response_schema: type[BaseModel] | None = None,
     ) -> str | BaseModel:
+        if response_schema is not None and runs_in_cloud(self._model_name):
+            return await self._generate_in_cloud(message, response_schema)
+
         if self._settings.app_log_flow_steps:
             logger.info(
                 "llm.generate.start model=%s prompt_chars=%s",
@@ -117,6 +132,33 @@ class OllamaChatClient(BaseChatModelClient):
             )
 
         return output
+
+    async def _generate_in_cloud[T: BaseModel](
+        self, message: str, schema: type[T]
+    ) -> T:
+        """Ollama's cloud ignores ``format``, so the prompt asks and this checks.
+
+        An empty or malformed reply is asked for again: it says nothing about the
+        question, so it must not use up the caller's one informed retry.
+        """
+        prompt = message + _REPLY_FORMAT + json.dumps(schema.model_json_schema())
+        attempts = self._settings.ollama_cloud_reply_attempts
+        problem: ValueError | None = None
+        for attempt in range(1, attempts + 1):
+            reply = await self.generate(prompt)
+            try:
+                return schema.model_validate(parse_llm_json(reply))
+            except (json.JSONDecodeError, ValidationError) as exc:
+                problem = exc
+                logger.warning(
+                    "llm.cloud.bad_reply model=%s attempt=%d reply_chars=%d",
+                    self._model_name,
+                    attempt,
+                    len(reply),
+                )
+        raise OutputParserException(
+            f"No valid reply in {attempts} attempts: {problem}"
+        ) from problem
 
     async def _trace(
         self,
