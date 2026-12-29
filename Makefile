@@ -1,12 +1,21 @@
-.PHONY: format format-check lint test clean help
+.PHONY: cli install-cli format format-check lint test clean help
 
 help:
 	@echo "Available commands:"
+	@echo "  make cli          - Start the terminal interface"
+	@echo "  make install-cli  - Add the spider-ai command, next to uv"
 	@echo "  make format       - Format code with ruff"
 	@echo "  make format-check - Check code formatting without changes"
 	@echo "  make lint         - Lint code with ruff"
 	@echo "  make test         - Run pytest"
 	@echo "  make clean        - Remove build artifacts"
+
+cli:
+	./scripts/spider-ai
+
+# The folder uv is in is on PATH. An existing file there is never replaced.
+install-cli:
+	ln -s "$(CURDIR)/scripts/spider-ai" "$(dir $(shell command -v uv))spider-ai"
 
 format:
 	uv run ruff format app/ tests/

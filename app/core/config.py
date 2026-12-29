@@ -11,6 +11,10 @@ def default_database_path() -> Path:
     return project_root / "data" / "spider-ai.db"
 
 
+def default_cli_log_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "data" / "cli.log"
+
+
 def default_sec_filings_path() -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "sec-filings"
 
@@ -36,6 +40,11 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     spider_ai_db_path: Path = Field(default_factory=default_database_path)
+    spider_ai_cli_log_path: Path = Field(default_factory=default_cli_log_path)
+    # In the home folder, so the answers outlive a project folder.
+    spider_ai_trust_path: Path = Field(
+        default_factory=lambda: Path.home() / ".spider-ai" / "trusted_folders.json"
+    )
     spider_ai_sec_filings_path: Path = Field(default_factory=default_sec_filings_path)
     spider_ai_chroma_path: Path = Field(default_factory=default_chroma_path)
     thesis_rag_tokenizer_cache_path: Path = Field(

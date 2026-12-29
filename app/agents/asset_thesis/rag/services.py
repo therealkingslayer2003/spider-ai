@@ -26,6 +26,7 @@ from app.agents.asset_thesis.rag.retrieval import (
     SecFilingRetrievalService as SecFilingRetrievalService,
 )
 from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
+from app.core.progress import report_step
 from app.domain.schemas.thesis_rag import (
     FilingChunk,
     FilingCorpusManifest,
@@ -194,6 +195,7 @@ class SecFilingIngestionService:
                 corpus_id,
             )
             return ready
+        report_step(f"Reading {len(selected)} new filing documents")
         chunks: list[FilingChunk] = []
         stored: list[FilingDocument] = []
         for (doc, raw), version in zip(selected, versions, strict=True):
@@ -204,7 +206,9 @@ class SecFilingIngestionService:
             chunks.extend(prepared)
             stored.append(versioned)
         if self._contexts is not None:
+            report_step("Describing press-release passages")
             chunks = await self._contexts.contextualize(asset, stored, chunks)
+        report_step(f"Indexing {len(chunks):,} passages")
         vectors = await self._embeddings.embed_chunks(chunks)
         if len(vectors) != len(chunks):
             raise RuntimeError("Embedding model returned an incomplete corpus")
