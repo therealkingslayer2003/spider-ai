@@ -96,6 +96,7 @@ def clean_settings(monkeypatch):
         "ASSET_SNAPSHOT_REASONING",
         "SEC_ANALYST_ANSWER_MODEL",
         "SEC_ANALYST_ANSWER_REASONING",
+        "SEC_ANALYST_CHECK_FIGURES_REASONING",
     ):
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("SEC_ANALYST_ANSWER_MODEL", "old:1b")
@@ -125,11 +126,17 @@ async def test_models_are_separate_saved_and_used_without_a_restart(
     answer = dependencies.get_sec_answer_writer()._llm._llm
     assert (answer.model, answer.reasoning) == ("thinker:8b", True)
     assert dependencies.get_ollama_client()._llm.model == "shared:14b"
+    # The second reading of figures runs on the same model, which knows no levels.
+    reader = dependencies.get_sec_answer_writer()._figures._llm._llm
+    assert (reader.model, reader.reasoning) == ("thinker:8b", False)
+    await research.use_model("sec", LocalModel("gpt-oss:20b", 1, thinks=True))
+    reader = dependencies.get_sec_answer_writer()._figures._llm._llm
+    assert (reader.model, reader.reasoning) == ("gpt-oss:20b", "low")
 
     saved = dotenv_values(env_file)
     assert saved["OLLAMA_CHAT_MODEL"] == "shared:14b"
     assert saved["ASSET_SNAPSHOT_MODEL"] == "plain:1b"
-    assert saved["SEC_ANALYST_ANSWER_MODEL"] == "thinker:8b"
+    assert saved["SEC_ANALYST_ANSWER_MODEL"] == "gpt-oss:20b"
 
 
 def test_snapshots_follow_the_chat_model_without_their_own() -> None:

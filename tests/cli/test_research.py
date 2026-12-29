@@ -49,13 +49,17 @@ async def test_question_without_a_sec_contact_points_to_setup(monkeypatch) -> No
 
 
 async def test_question_goes_to_the_sec_analyst(monkeypatch) -> None:
-    settings = MagicMock(sec_user_agent="Jane Doe jane@mail.com")
+    settings = MagicMock(
+        sec_user_agent="Jane Doe jane@mail.com", sec_analyst_reword_model="small:3b"
+    )
     monkeypatch.setattr(research, "get_settings", lambda: settings)
-    monkeypatch.setattr(research, "_check_ollama", AsyncMock())
+    check = AsyncMock()
+    monkeypatch.setattr(research, "_check_ollama", check)
     local, analyst = research.LocalResearch(Path("/nonexistent/.env")), AsyncMock()
     local._dependencies = MagicMock(get_sec_analyst=lambda: analyst)
     assert await local.ask("Why?", "TEST") is analyst.answer.return_value
     analyst.answer.assert_awaited_once_with("Why?", "TEST")
+    assert "small:3b" in check.await_args.args
 
 
 def test_snapshot_service_is_built_without_a_request() -> None:

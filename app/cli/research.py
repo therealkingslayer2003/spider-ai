@@ -79,7 +79,7 @@ class LocalResearch:
                 "The SEC needs to know who is asking. Add your contact with /setup."
             )
         models = [
-            settings.ollama_chat_model,
+            settings.sec_analyst_reword_model,
             settings.sec_analyst_answer_model,
             settings.ollama_embedding_model,
         ]
@@ -115,6 +115,11 @@ class LocalResearch:
             values = {
                 "SEC_ANALYST_ANSWER_MODEL": model.name,
                 "SEC_ANALYST_ANSWER_REASONING": reasoning,
+                # Only gpt-oss has levels; Ollama refuses them for any other model,
+                # and the second reading of figures would silently not happen.
+                "SEC_ANALYST_CHECK_FIGURES_REASONING": (
+                    "low" if model.name.startswith("gpt-oss") else "false"
+                ),
             }
         await asyncio.to_thread(save_env, self._env_file, values)
         # The environment holds the values of the start and wins over the file.
