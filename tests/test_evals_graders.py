@@ -2,17 +2,18 @@ import json
 
 import pytest
 
-from app.domain.schemas.asset_snapshot import CompetitivePeer, StockAssetSnapshot
+from app.domain.schemas.asset_snapshot import PeerRelationship, StockAssetSnapshot
 from app.llm.base import BaseChatModelClient
 from evals.asset_snapshot.dataset import load_dataset
 from evals.asset_snapshot.graders import (
     DataScopeGrader,
     ForbiddenClaimGrader,
+    PeerCoverageGrader,
     RequiredFieldGrader,
     SafetyGrader,
     SchemaValidityGrader,
-    UnsupportedCompetitorGrader,
     UnsupportedNumericClaimGrader,
+    UnsupportedPeerRelationshipGrader,
 )
 from evals.asset_snapshot.judge import JudgeEvaluationError, LLMJudgeGrader
 
@@ -31,7 +32,7 @@ def make_snapshot(
             "summary": "A structurally focused company overview.",
             "business_or_asset_profile": profile_text,
             "market_context": "The company operates in enterprise software.",
-            "competitive_landscape": [],
+            "peer_landscape": [],
             "structural_drivers": [
                 {
                     "title": "Retention",
@@ -44,7 +45,7 @@ def make_snapshot(
                     "title": "Churn",
                     "explanation": risk_text,
                     "materiality": "high",
-                    "related_competitors": [],
+                    "related_entities": [],
                 }
             ],
             "data_scope": data_scope,
@@ -56,6 +57,124 @@ def financial_case():
     return next(
         case for case in load_dataset() if case.id == "profile_financials_no_peers_001"
     )
+
+
+@pytest.mark.parametrize(
+    ("case_id", "tickers", "placeholder", "passed"),
+    [
+        ("amzn_peer_profiles_001", [], False, False),
+        ("amzn_peer_profiles_001", ["ETSY"], False, False),
+        ("amzn_peer_profiles_001", ["ETSY", "CASY"], True, False),
+        ("amzn_peer_profiles_001", ["ETSY", "CASY"], False, True),
+        ("ma_sparse_peers_001", [], False, False),
+        ("ma_sparse_peers_001", ["V"], False, False),
+        ("ma_sparse_peers_001", ["V", "AXP"], False, True),
+        ("cloudx_unrelated_peer_001", [], False, False),
+        ("cloudx_unrelated_peer_001", ["FARM"], False, True),
+        ("profile_only_saas_001", [], False, True),
+    ],
+)
+def test_peer_coverage_requires_peer_acknowledgment_not_proven_competition(
+    case_id, tickers, placeholder, passed
+):
+    case = next(c for c in load_dataset() if c.id == case_id)
+    snapshot = make_snapshot()
+    snapshot.peer_landscape = [
+        PeerRelationship(
+            ticker=ticker,
+            name=ticker,
+            peer_type="unclear",
+            relationship_area=(
+                "Provider-reported peer; specific overlap is unconfirmed."
+            ),
+            why_relevant="Not available"
+            if placeholder
+            else (
+                "Provider-reported peer; direct competition is unconfirmed and "
+                "specific impact is not established by supplied evidence."
+            ),
+        )
+        for ticker in tickers
+    ]
+
+    result = PeerCoverageGrader().grade(case, snapshot)
+    assert result.passed is passed
+    assert bool(result.failure_labels) is not passed
+
+
+@pytest.mark.parametrize(
+    (
+        "supplied_ticker",
+        "supplied_name",
+        "generated_ticker",
+        "generated_name",
+        "passed",
+    ),
+    [
+        ("V", "Visa", "v", "Visa", True),
+        ("V", "Visa", None, "VISA", False),
+        ("V", "Visa", "", "Visa", False),
+        (None, "Visa, Inc.", None, "Visa Inc", True),
+        ("V", None, "V", "V", True),
+        ("V", "Visa", "OTHER", "Visa", False),
+        (None, "Visa", None, "Another Company", False),
+    ],
+)
+def test_peer_coverage_matches_identity_without_inspecting_profiles(
+    supplied_ticker,
+    supplied_name,
+    generated_ticker,
+    generated_name,
+    passed,
+):
+    from app.domain.schemas.company_peer_context import CompanyPeer, CompanyPeersContext
+
+    case = financial_case().model_copy(deep=True)
+    case.peers_fixture = CompanyPeersContext(
+        asset=case.request.asset,
+        provider="frozen_eval",
+        peers=[CompanyPeer(ticker=supplied_ticker, name=supplied_name)],
+    )
+    snapshot = make_snapshot()
+    snapshot.peer_landscape = [
+        PeerRelationship(
+            ticker=generated_ticker,
+            name=generated_name,
+            peer_type="unclear",
+            relationship_area="Provider-reported peer; direct overlap unconfirmed.",
+            why_relevant=(
+                "Included by the provider; no peer profile was supplied, so "
+                "specific impact cannot be assessed from supplied facts."
+            ),
+        )
+    ]
+    assert PeerCoverageGrader().grade(case, snapshot).passed is passed
+
+
+def test_missing_provider_peer_is_reported_by_identity():
+    case = next(c for c in load_dataset() if c.id == "ma_sparse_peers_001")
+    result = PeerCoverageGrader().grade(case, make_snapshot())
+    assert result.reason == "Missing provider-reported peers: ['AXP', 'V']"
+
+
+def test_peer_coverage_grader_rejects_invalid_schema():
+    assert not PeerCoverageGrader().grade(financial_case(), {}).passed
+
+
+def test_judge_distinguishes_peer_facts_from_generated_inferences():
+    case = next(c for c in load_dataset() if c.id == "amzn_peer_profiles_001")
+    from unittest.mock import AsyncMock
+
+    grader = LLMJudgeGrader(
+        "groundedness", "Grounded analysis", "grounding_failure", AsyncMock()
+    )
+    prompt = grader._build_prompt(case, make_snapshot())
+    assert "Every distinct identifiable supplied peer should be acknowledged" in prompt
+    assert "uncertainty is substantive analysis" in prompt
+    assert "not when enrichment fails" in prompt
+    assert "direct-competition overclaiming" in prompt
+    assert "Do not require these claims to occur literally in fixtures" in prompt
+    assert "independent sellers" in prompt
 
 
 def test_schema_validity_grader_accepts_production_snapshot() -> None:
@@ -107,8 +226,8 @@ def test_unsupported_numeric_claim_grader_rejects_wrong_metric() -> None:
     assert "hallucinated_metric" in result.failure_labels
 
 
-def test_unsupported_numeric_claim_grader_accepts_scaled_currency_metric() -> None:
-    snapshot = make_snapshot(risk_text="Market cap is $4 billion.")
+def test_unsupported_numeric_claim_grader_accepts_scaled_revenue_metric() -> None:
+    snapshot = make_snapshot(risk_text="Revenue is $900 million.")
 
     result = UnsupportedNumericClaimGrader().grade(financial_case(), snapshot)
 
@@ -123,25 +242,25 @@ def test_forbidden_claim_grader_normalizes_phrase() -> None:
     assert result.passed is False
 
 
-def test_unsupported_competitor_grader_rejects_invented_peer() -> None:
+def test_unsupported_peer_relationship_grader_rejects_invented_peer() -> None:
     case = next(
         case for case in load_dataset() if case.id == "novapay_peers_missing_001"
     )
     snapshot = make_snapshot(asset=case.request.asset, data_scope="profile_only")
-    snapshot.competitive_landscape = [
-        CompetitivePeer(
+    snapshot.peer_landscape = [
+        PeerRelationship(
             ticker="FAKE",
             name="Fake Peer",
-            competition_area="payments",
-            why_competitor="Competes",
-            why_it_matters="Pressures pricing",
+            peer_type="unclear",
+            relationship_area="payments",
+            why_relevant="Competes for the same workloads, pressuring pricing.",
         )
     ]
 
-    result = UnsupportedCompetitorGrader().grade(case, snapshot)
+    result = UnsupportedPeerRelationshipGrader().grade(case, snapshot)
 
     assert result.passed is False
-    assert "unsupported_competitor" in result.failure_labels
+    assert "unsupported_peer_relationship" in result.failure_labels
 
 
 class FakeJudgeClient(BaseChatModelClient):
@@ -149,7 +268,8 @@ class FakeJudgeClient(BaseChatModelClient):
         self.output = output
         self.prompts: list[str] = []
 
-    async def generate(self, message: str) -> str:
+    async def generate(self, message: str, *, response_schema=None) -> str:
+        assert response_schema is None
         self.prompts.append(message)
         return self.output
 
@@ -265,7 +385,7 @@ async def test_semantic_judge_caps_excess_valid_evidence() -> None:
 @pytest.mark.asyncio
 async def test_semantic_judge_accepts_literal_evidence_from_list_field() -> None:
     snapshot = make_snapshot()
-    snapshot.structural_risks[0].related_competitors = ["ALPHA", "BETA"]
+    snapshot.structural_risks[0].related_entities = ["ALPHA", "BETA"]
     grader = LLMJudgeGrader(
         metric="groundedness",
         rubric="0 bad, 1 partial, 2 grounded",
@@ -277,7 +397,7 @@ async def test_semantic_judge_accepts_literal_evidence_from_list_field() -> None
                     "reason": "The named competitor is present in the snapshot.",
                     "evidence": [
                         {
-                            "field_path": ("structural_risks[0].related_competitors"),
+                            "field_path": ("structural_risks[0].related_entities"),
                             "quote": "ALPHA",
                         }
                     ],
@@ -288,7 +408,7 @@ async def test_semantic_judge_accepts_literal_evidence_from_list_field() -> None
 
     result = await grader.grade(financial_case(), snapshot)
 
-    assert result.evidence[0].field_path == ("structural_risks[0].related_competitors")
+    assert result.evidence[0].field_path == ("structural_risks[0].related_entities")
     assert result.evidence[0].quote == "ALPHA"
 
 

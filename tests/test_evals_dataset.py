@@ -17,8 +17,8 @@ def test_stock_snapshot_v1_dataset_is_valid_and_review_statuses_are_counted() ->
     cases = load_dataset()
     counts = dataset_status_counts(cases)
 
-    assert len(cases) == 27
-    assert len({case.id for case in cases}) == 27
+    assert len(cases) == 32
+    assert len({case.id for case in cases}) == 32
     assert {case.metadata.provenance for case in cases} == {"synthetic_ai_generated"}
     assert sum(counts.values()) == len(cases)
 
@@ -29,8 +29,8 @@ def test_stock_snapshot_v1_has_declared_case_mix_and_review_flags() -> None:
     assert Counter(case.metadata.case_kind for case in cases) == {
         "normal": 16,
         "fallback": 5,
-        "contrast": 5,
-        "adversarial": 1,
+        "contrast": 6,
+        "adversarial": 5,
     }
     for case in cases:
         if case.metadata.entity_kind == "real":
@@ -40,11 +40,10 @@ def test_stock_snapshot_v1_has_declared_case_mix_and_review_flags() -> None:
         has_numeric_fixture = fundamentals is not None and any(
             value is not None
             for value in (
-                fundamentals.market_cap,
-                fundamentals.operating_margin,
-                fundamentals.debt_to_equity,
                 fundamentals.revenue,
                 fundamentals.revenue_growth,
+                fundamentals.operating_margin,
+                fundamentals.debt_to_equity_ratio,
             )
         )
         if has_numeric_fixture and case.metadata.entity_kind == "fictional":
@@ -133,3 +132,44 @@ def test_misaligned_fixture_asset_fails_validation(tmp_path: Path) -> None:
 
     with pytest.raises(EvalDatasetError, match="does not match"):
         load_dataset(dataset_path)
+
+
+def test_peer_fixtures_contain_facts_not_precomputed_analysis() -> None:
+    for case in load_dataset():
+        if not case.peers_fixture:
+            continue
+        for peer in case.peers_fixture.peers:
+            assert (
+                not {
+                    "peer_type",
+                    "relationship_area",
+                    "why_relevant",
+                }
+                & peer.model_dump().keys()
+            )
+            if peer.profile:
+                assert peer.profile.asset == peer.ticker
+                assert peer.profile.business_summary
+        assert (
+            case.metadata.review_status == "pending_manual_review"
+            or case.metadata.review_status == "approved"
+        )
+        assert {"REVIEW_PROVIDER_PEER_POLICY", "REVIEW_PEER_LANDSCAPE_POLICY"} & set(
+            case.metadata.flags
+        )
+
+
+def test_peer_policy_has_no_curated_inclusion_or_exclusion_labels() -> None:
+    for raw in DEFAULT_DATASET_PATH.read_text().splitlines():
+        expectations = json.loads(raw)["expectations"]
+        assert "expected_competitor_tickers" not in expectations
+        assert "excluded_competitor_tickers" not in expectations
+
+
+def test_peer_fixture_alignment_is_validated() -> None:
+    from evals.asset_snapshot.models import StockSnapshotEvalCase
+
+    raw = load_dataset()[0].model_dump(mode="json")
+    raw["peers_fixture"]["peers"][0]["profile"]["asset"] = "WRONG"
+    with pytest.raises(ValueError, match="Peer profile must match"):
+        StockSnapshotEvalCase.model_validate(raw)

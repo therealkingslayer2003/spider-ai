@@ -1,16 +1,33 @@
+import logging
+from datetime import date
+
 from app.domain.schemas.asset_profile_context import AssetProfileContext
 from app.domain.schemas.asset_snapshot import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )
 from app.domain.schemas.company_peer_context import CompanyPeersContext
+from app.llm.prompts.company_peer_projection import (
+    PeerContextMode,
+    project_company_peer,
+)
 from app.llm.prompts.feature_snapshot_prompt import ASSET_SNAPSHOT_PROMPT
 from app.llm.prompts.system_prompts import BASE_SYSTEM_PROMPT
 
 _BUSINESS_SUMMARY_MAX_LENGTH = 1_200
+logger = logging.getLogger(__name__)
 
 
 class StockSnapshotPromptBuilder:
+    def __init__(
+        self,
+        *,
+        peer_context_mode: PeerContextMode = "compact",
+        feature_prompt: str = ASSET_SNAPSHOT_PROMPT,
+    ) -> None:
+        self._peer_context_mode = peer_context_mode
+        self._feature_prompt = feature_prompt
+
     def build_prompt(
         self,
         asset: str,
@@ -27,7 +44,7 @@ class StockSnapshotPromptBuilder:
         prompt = (
             BASE_SYSTEM_PROMPT
             + "\n\n"
-            + ASSET_SNAPSHOT_PROMPT.format(
+            + self._feature_prompt.format(
                 asset=asset,
                 asset_type=asset_type.value,
                 data_scope=data_scope,
@@ -38,25 +55,10 @@ class StockSnapshotPromptBuilder:
             "LLM context block:",
             "1. COMPANY PROFILE",
             self._build_profile_context_section(asset_profile_context),
-            "2. COMPETITIVE CONTEXT",
+            "2. PEER CONTEXT",
             self._build_peer_context_section(company_peers_context),
-            "3. OPTIONAL FINANCIAL SIGNALS",
+            "3. SUPPORTING FINANCIAL FUNDAMENTALS",
             self._build_fundamentals_context_section(company_fundamentals_context),
-            "4. Output requirements",
-            (
-                "Use the required JSON schema above. Make risks and drivers "
-                "specific, materiality-labeled, and mechanism-based. The company "
-                "profile and business model are the primary basis of the structural "
-                "analysis. Financial metrics are optional calibration signals, not "
-                "the central subject of the snapshot."
-            ),
-            "5. Safety / guardrail rules",
-            (
-                "Do not provide investment advice, live market claims, recent "
-                "news claims, price targets, or buy/sell/hold recommendations."
-            ),
-            "6. JSON schema",
-            f"data_scope must be exactly: {data_scope}",
         ]
         prompt += "\n\n" + "\n".join(context_sections)
 
@@ -90,24 +92,93 @@ class StockSnapshotPromptBuilder:
         self,
         company_peers_context: CompanyPeersContext | None,
     ) -> str:
+        if (
+            self._peer_context_mode == "full"
+            or company_peers_context is None
+            or not company_peers_context.peers
+        ):
+            section = self._build_full_peer_context_section(company_peers_context)
+        else:
+            section = self._build_compact_peer_context_section(company_peers_context)
+        logger.debug(
+            "snapshot_prompt.peer_context peer_count=%s peer_context_chars=%s "
+            "mode=%s peer_content=%s",
+            len(company_peers_context.peers) if company_peers_context else 0,
+            len(section),
+            self._peer_context_mode,
+            section,
+        )
+        return section
+
+    def _build_compact_peer_context_section(self, context: CompanyPeersContext) -> str:
+        lines = [f"Peer discovery provider: {context.provider}"]
+        if self._peer_context_mode == "compact":
+            profile_sources: dict[str, list[str]] = {}
+            for index, peer in enumerate(context.peers, start=1):
+                if peer.profile is not None:
+                    identity = peer.ticker or peer.name or f"entry {index}"
+                    profile_sources.setdefault(peer.profile.provider, []).append(
+                        identity
+                    )
+            if len(profile_sources) == 1:
+                lines.append(f"Peer profile provider: {next(iter(profile_sources))}")
+            elif profile_sources:
+                lines.append(
+                    "Peer profile providers: "
+                    + "; ".join(
+                        f"{provider} ({', '.join(identities)})"
+                        for provider, identities in profile_sources.items()
+                    )
+                )
+        lines.append(
+            "Provider-reported peers are a research universe, not necessarily "
+            "direct competitors. Use supplied profiles first and reliable stable "
+            "knowledge second to classify and explain relevance. Retain peers "
+            "without profiles; qualify overlap and impact when support is insufficient."
+        )
+        for peer in context.peers:
+            projection = project_company_peer(peer)
+            identity = " | ".join(
+                value for value in (projection.ticker, projection.name) if value
+            )
+            lines.append(f"- {identity or 'Unidentified provider peer'}")
+            if self._peer_context_mode == "compact":
+                for label, value in (
+                    ("Sector", projection.sector),
+                    ("Industry", projection.industry),
+                    ("Business", projection.business_summary),
+                ):
+                    if value:
+                        lines.append(f"  {label}: {value}")
+        return "\n".join(lines)
+
+    def _build_full_peer_context_section(
+        self,
+        company_peers_context: CompanyPeersContext | None,
+    ) -> str:
+        # Preserve the previous rendering for controlled eval comparisons.
         if company_peers_context is None:
-            return "Provider: none\nStatus: No competitive peer context was provided."
+            return "Provider: none\nStatus: No peer context was provided."
 
         if not company_peers_context.peers:
             return (
                 f"Provider: {company_peers_context.provider}\n"
                 f"Asset: {company_peers_context.asset}\n"
                 f"Fetched at: {company_peers_context.fetched_at.isoformat()}\n"
-                "Peers: none provided. Do not invent obscure competitors."
+                "Peers: none provided. Return an empty peer_landscape."
             )
 
         peers = "\n".join(
             (
                 f"- {self._format_optional(peer.name)}"
-                f"{f' ({peer.ticker})' if peer.ticker else ''}: "
-                f"competition_area={self._format_optional(peer.competition_area)}; "
-                f"why_competitor={self._format_optional(peer.why_competitor)}; "
-                f"why_it_matters={self._format_optional(peer.why_it_matters)}"
+                f"{f' ({peer.ticker})' if peer.ticker else ''}\n"
+                + (
+                    self._build_profile_context_section(peer.profile)
+                    if peer.profile is not None
+                    else "Peer profile unavailable. Retain this provider-reported "
+                    "peer; use reliable stable knowledge if available, otherwise "
+                    "qualify the relationship and economic relevance as unclear."
+                )
             )
             for peer in company_peers_context.peers
         )
@@ -116,7 +187,7 @@ class StockSnapshotPromptBuilder:
             f"Provider: {company_peers_context.provider}\n"
             f"Asset: {company_peers_context.asset}\n"
             f"Fetched at: {company_peers_context.fetched_at.isoformat()}\n"
-            f"Peers:\n{peers}"
+            f"Provider-reported peers (enrichment is optional):\n{peers}"
         )
 
     def _build_fundamentals_context_section(
@@ -126,17 +197,20 @@ class StockSnapshotPromptBuilder:
         if context is None:
             return (
                 "Provider: none\n"
-                "Status: No optional financial signals were provided. Continue from "
+                "Status: No supporting financial fundamentals were provided. "
+                "Continue from "
                 "the company profile; do not infer weak financial quality from "
                 "missing metrics."
             )
 
         metrics = {
-            "market_cap": context.market_cap,
-            "operating_margin": context.operating_margin,
-            "debt_to_equity": context.debt_to_equity,
-            "revenue": context.revenue,
-            "revenue_growth": context.revenue_growth,
+            "Revenue": self._format_number(context.revenue),
+            "Revenue growth": self._format_ratio(context.revenue_growth),
+            "Operating margin": self._format_ratio(context.operating_margin),
+            "Debt-to-equity ratio": self._format_multiple(context.debt_to_equity_ratio),
+            "Financial currency": context.financial_currency,
+            "Latest fiscal year end": self._format_date(context.last_fiscal_year_end),
+            "Most recent quarter": self._format_date(context.most_recent_quarter),
         }
         available_metrics = {
             key: value for key, value in metrics.items() if value is not None
@@ -147,7 +221,8 @@ class StockSnapshotPromptBuilder:
                 f"Provider: {context.provider}\n"
                 f"Asset: {context.asset}\n"
                 f"Fetched at: {context.fetched_at.isoformat()}\n"
-                "Status: No optional financial signals were available. Continue "
+                "Status: No supporting financial fundamentals were available. "
+                "Continue "
                 "from the company profile and do not interpret their absence."
             )
 
@@ -159,10 +234,7 @@ class StockSnapshotPromptBuilder:
             f"Provider: {context.provider}\n"
             f"Asset: {context.asset}\n"
             f"Fetched at: {context.fetched_at.isoformat()}\n"
-            f"Metrics:\n{formatted}\n"
-            "Use these values only as secondary materiality and sensitivity "
-            "signals. Do not invent or interpret missing metrics, and do not draw "
-            "valuation conclusions from them."
+            f"Financial fundamentals:\n{formatted}\n"
         )
 
     @staticmethod
@@ -177,11 +249,10 @@ class StockSnapshotPromptBuilder:
             and any(
                 value is not None
                 for value in (
-                    company_fundamentals_context.market_cap,
-                    company_fundamentals_context.operating_margin,
-                    company_fundamentals_context.debt_to_equity,
                     company_fundamentals_context.revenue,
                     company_fundamentals_context.revenue_growth,
+                    company_fundamentals_context.operating_margin,
+                    company_fundamentals_context.debt_to_equity_ratio,
                 )
             )
         )
@@ -216,3 +287,22 @@ class StockSnapshotPromptBuilder:
             return value
 
         return value[: _BUSINESS_SUMMARY_MAX_LENGTH - 3].rstrip() + "..."
+
+    @staticmethod
+    def _format_number(value: float | None) -> str | None:
+        if value is None:
+            return None
+
+        return f"{value:,.4f}".rstrip("0").rstrip(".")
+
+    @staticmethod
+    def _format_ratio(value: float | None) -> str | None:
+        return f"{value:.2%}" if value is not None else None
+
+    @staticmethod
+    def _format_multiple(value: float | None) -> str | None:
+        return f"{value:.2f}x" if value is not None else None
+
+    @staticmethod
+    def _format_date(value: date | None) -> str | None:
+        return value.isoformat() if value is not None else None

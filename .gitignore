@@ -53,8 +53,19 @@ ollama-data/
 
 # Misc
 *.local
+*.db
+*.db-shm
+*.db-wal
+data/*
+!data/.gitkeep
 instance/
 evals/reports/
+/tests/rag/rag_pipeline_test_runs/
+/tests/rag/rag_retrieval_test_runs/
 
 # Python wheel metadata
 pip-wheel-metadata/
+docs/Spider_AI_Local_Research_Playbook_EN.md
+docs/thesis_v1_replan.md
+docs/valuation_backtest_design.md
+docs/valuation_backtest_explained.md

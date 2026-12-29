@@ -1,0 +1,58 @@
+Screen { background: $background; color: $foreground; }
+
+#chat { height: 1fr; padding: 1 2 0 2; scrollbar-size-vertical: 1; }
+
+Header { height: auto; padding: 1 2 0 2; }
+Header > Horizontal { height: auto; }
+Header > .small { display: none; }
+Header.-talking > .big, .-narrow Header > .big, .-short Header > .big { display: none; }
+Header.-talking > .small, .-narrow Header > .small, .-short Header > .small {
+    display: block;
+}
+.logo.big { width: 40; height: 13; margin-right: 2; }
+.logo.small { width: 14; height: 5; margin-right: 2; }
+.welcome { width: 1fr; height: auto; }
+.big > .welcome { margin-top: 2; }
+.name { color: $strong; text-style: bold; }
+.details { text-wrap: nowrap; text-overflow: ellipsis; }
+
+TrustScreen { padding: 1 2; }
+#trust { height: auto; max-width: 80; }
+
+Block { height: auto; margin-bottom: 1; max-width: 104; }
+Working { height: auto; margin-bottom: 1; padding: 0 1; }
+Row { height: auto; }
+.marker { width: 4; color: $quiet; }
+.body { width: 1fr; height: auto; }
+
+.question { background: $panel; color: $strong; padding: 0 1; }
+.question .marker, .note .marker, .failure .marker { width: 2; }
+.note { color: $quiet; padding: 0 1; }
+.failure { color: $strong; padding: 0 1; }
+.failure .marker { color: $strong; }
+.result { padding: 0 1; }
+
+.title { margin-bottom: 1; }
+.heading { color: $strong; text-style: bold; margin-top: 1; }
+.quiet { color: $quiet; }
+.warning { color: $strong; text-style: bold; }
+.gap { margin-top: 1; }
+
+.result Row { margin-bottom: 1; }
+.result Row.source { margin-bottom: 0; }
+SourceLink { width: 1fr; color: $quiet; text-style: underline; }
+SourceLink:hover { color: $strong; }
+
+#menu { height: auto; padding: 0 2; }
+#prompt { height: 3; border: round $line; padding: 0 1; margin: 0 1; }
+#prompt-mark { width: 2; color: $strong; }
+#input { width: 1fr; background: $background; color: $strong; }
+#input:focus { background-tint: transparent; }
+#input > .input--placeholder { color: $quiet; }
+
+#status { height: 1; padding: 0 2; margin-bottom: 0; color: $quiet; }
+#where { width: 1fr; }
+#keys { width: auto; }
+.-narrow #keys { display: none; }
+
+Toast { background: $panel; color: $strong; border-left: outer $quiet; }

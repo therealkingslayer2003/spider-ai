@@ -52,3 +52,31 @@ def test_empty_eval_configuration_uses_none_for_fallback(
 
     assert settings.eval_judge_model is None
     assert settings.eval_judge_base_url is None
+
+
+def test_thesis_rag_judge_settings_are_independent_of_snapshot_judge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "EVAL_JUDGE_MODEL",
+        "EVAL_JUDGE_BASE_URL",
+        "EVAL_THESIS_RAG_MODEL",
+        "EVAL_THESIS_RAG_BASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "EVAL_JUDGE_MODEL=snapshot-judge\n"
+        "EVAL_JUDGE_BASE_URL=http://snapshot-host:11434\n"
+        "EVAL_THESIS_RAG_MODEL=rag-judge\n"
+        "EVAL_THESIS_RAG_BASE_URL=http://rag-host:11434\n",
+        encoding="utf-8",
+    )
+
+    settings = EvalSettings(_env_file=env_path)
+
+    assert settings.eval_judge_model == "snapshot-judge"
+    assert settings.eval_judge_base_url == "http://snapshot-host:11434"
+    assert settings.eval_thesis_rag_model == "rag-judge"
+    assert settings.eval_thesis_rag_base_url == "http://rag-host:11434"

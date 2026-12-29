@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import AsyncMock
 
 import pytest
@@ -37,7 +38,9 @@ async def test_company_peers_tool_returns_provider_peers() -> None:
     provider.get_company_peers.return_value = context
     profile = make_profile()
 
-    result = await CompanyPeersTool(provider=provider).run(
+    result = await CompanyPeersTool(
+        provider=provider, profile_tool=AsyncMock(run=AsyncMock(return_value=None))
+    ).run(
         asset_profile_context=profile,
     )
 
@@ -53,7 +56,7 @@ async def test_company_peers_tool_returns_empty_peers_when_provider_fails() -> N
     provider.get_company_peers.side_effect = RuntimeError("fmp failed")
     profile = make_profile()
 
-    result = await CompanyPeersTool(provider=provider).run(
+    result = await CompanyPeersTool(provider=provider, profile_tool=AsyncMock()).run(
         asset_profile_context=profile,
     )
 
@@ -66,7 +69,7 @@ async def test_company_peers_tool_returns_empty_peers_when_provider_fails() -> N
 async def test_company_peers_tool_returns_empty_peers_without_provider() -> None:
     profile = make_profile()
 
-    result = await CompanyPeersTool(provider=None).run(
+    result = await CompanyPeersTool(provider=None, profile_tool=AsyncMock()).run(
         asset_profile_context=profile,
     )
 
@@ -83,6 +86,9 @@ async def test_company_fundamentals_tool_returns_provider_context() -> None:
         provider="fmp",
         revenue=10.0,
         operating_margin=0.4,
+        debt_to_equity_ratio=2.09,
+        financial_currency="USD",
+        last_fiscal_year_end=date(2025, 12, 31),
     )
     provider.get_fundamentals.return_value = context
     profile = make_profile()
@@ -92,6 +98,9 @@ async def test_company_fundamentals_tool_returns_provider_context() -> None:
     )
 
     assert result == context
+    assert result.debt_to_equity_ratio == 2.09
+    assert result.financial_currency == "USD"
+    assert result.last_fiscal_year_end == date(2025, 12, 31)
     provider.get_fundamentals.assert_awaited_once_with(
         asset_profile=profile,
     )

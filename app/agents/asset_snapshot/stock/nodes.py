@@ -6,6 +6,7 @@ from app.agents.asset_snapshot.asset_resolver import (
     resolve_deterministic_asset,
     should_resolve_ambiguous_asset,
 )
+from app.agents.asset_snapshot.stock.peer_identity import restore_peer_tickers
 from app.agents.asset_snapshot.stock.state import StockSnapshotState
 from app.agents.asset_snapshot.tools import (
     CompanyFundamentalsTool,
@@ -13,9 +14,9 @@ from app.agents.asset_snapshot.tools import (
     CompanyProfileTool,
 )
 from app.core.config import get_settings
+from app.core.progress import report_step
 from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.llm.base import BaseChatModelClient
-from app.llm.json_parser import parse_llm_json
 from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
 
 _RESOLUTION_CONFIDENCE_THRESHOLD = 0.7
@@ -28,6 +29,7 @@ async def ambiguous_asset_resolution_node(
 ) -> StockSnapshotState:
     request = state["request"]
     settings = get_settings()
+    report_step("Identifying the company")
     deterministic_asset = resolve_deterministic_asset(
         request.asset,
         request.asset_type,
@@ -110,6 +112,7 @@ async def company_profile_node(
                 asset,
                 request.asset_type.value,
             )
+        report_step("Reading the company profile")
         asset_profile_context = await tool.run(
             asset=asset,
             asset_type=request.asset_type,
@@ -142,6 +145,7 @@ async def company_peers_node(
         if settings.app_log_flow_steps:
             logger.info("stock.company_peers.start asset=%s", asset)
 
+        report_step("Looking up peers")
         company_peers_context = await tool.run(
             asset_profile_context=state.get("asset_profile_context"),
         )
@@ -174,6 +178,7 @@ async def company_fundamentals_node(
         if settings.app_log_flow_steps:
             logger.info("stock.company_fundamentals.start asset=%s", asset)
 
+        report_step("Reading the fundamentals")
         company_fundamentals_context = await tool.run(
             asset_profile_context=state.get("asset_profile_context"),
         )
@@ -227,22 +232,24 @@ async def generate_stock_snapshot_node(
         )
 
     try:
-        raw_llm_output = await llm.generate(prompt)
+        report_step("Writing the snapshot")
+        snapshot = await llm.generate(prompt, response_schema=StockAssetSnapshot)
         if settings.app_log_flow_steps:
             logger.info(
-                "stock.generate_snapshot.llm_output_received chars=%s",
-                len(raw_llm_output),
+                "stock.generate_snapshot.llm_output_received asset=%s",
+                snapshot.asset,
             )
         return {
             "data_scope": data_scope,
             "generation_prompt": prompt,
-            "raw_llm_output": raw_llm_output,
+            "validated_output": snapshot,
         }
     except Exception as exc:
         logger.exception("stock.generate_snapshot.failed asset=%s", asset)
         return {
             "data_scope": data_scope,
-            "raw_llm_output": None,
+            "generation_prompt": prompt,
+            "validated_output": None,
             "errors": state.get("errors", []) + [f"LLM generation error: {exc}"],
         }
 
@@ -250,10 +257,10 @@ async def generate_stock_snapshot_node(
 async def validate_stock_snapshot_node(
     state: StockSnapshotState,
 ) -> StockSnapshotState:
-    raw_llm_output = state.get("raw_llm_output")
+    snapshot = state.get("validated_output")
     settings = get_settings()
 
-    if not raw_llm_output:
+    if snapshot is None:
         if settings.app_log_flow_steps:
             logger.info("stock.validate_snapshot.skipped reason=no_llm_output")
         return {
@@ -262,18 +269,60 @@ async def validate_stock_snapshot_node(
         }
 
     try:
-        data = parse_llm_json(raw_llm_output)
-        validated_output = StockAssetSnapshot.model_validate(data)
+        if not isinstance(snapshot, StockAssetSnapshot):
+            raise TypeError("Expected a validated StockAssetSnapshot")
+
+        request = state.get("request")
+        if request is not None:
+            canonical_asset = state.get("resolved_asset") or request.asset
+            canonical_data_scope = state.get("data_scope")
+            if canonical_data_scope is None:
+                canonical_data_scope = snapshot.data_scope
+            generated_metadata = (
+                snapshot.asset,
+                snapshot.asset_type.value,
+                snapshot.data_scope,
+            )
+            canonical_metadata = (
+                canonical_asset,
+                request.asset_type.value,
+                canonical_data_scope,
+            )
+            if generated_metadata != canonical_metadata:
+                logger.warning(
+                    "stock.validate_snapshot.metadata_normalized "
+                    "generated_asset=%s generated_asset_type=%s "
+                    "generated_data_scope=%s",
+                    *generated_metadata,
+                )
+            # Analytical fields are already validated; only trusted metadata changes.
+            snapshot = snapshot.model_copy(
+                update={
+                    "asset": canonical_asset,
+                    "asset_type": request.asset_type,
+                    "data_scope": canonical_data_scope,
+                }
+            )
+
+        peers = state.get("company_peers_context")
+        snapshot = restore_peer_tickers(snapshot, peers)
+        if peers and peers.peers and not snapshot.peer_landscape:
+            logger.warning(
+                "stock.validate_snapshot.empty_landscape candidates=%s profiles=%s "
+                "reason=provider_reported_peers_not_acknowledged",
+                len(peers.peers),
+                sum(peer.profile is not None for peer in peers.peers),
+            )
         if settings.app_log_flow_steps:
             logger.info(
                 "stock.validate_snapshot.success asset=%s asset_type=%s",
-                validated_output.asset,
-                validated_output.asset_type.value,
+                snapshot.asset,
+                snapshot.asset_type.value,
             )
-        return {"validated_output": validated_output}
+        return {"validated_output": snapshot}
     except Exception as exc:
         logger.exception("stock.validate_snapshot.failed")
         return {
             "validated_output": None,
-            "errors": state.get("errors", []) + [f"LLM output parse error: {exc}"],
+            "errors": state.get("errors", []) + [f"Snapshot finalization error: {exc}"],
         }
