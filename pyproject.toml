@@ -16,6 +16,14 @@ dependencies = [
     "yfinance>=1.4.1",
     "langsmith>=0.1.0",
     "rich",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiosqlite>=0.20",
+    "chromadb>=1.0,<2",
+    "beautifulsoup4>=4.14.3",
+    "ollama>=0.6.1",
+    "transformers>=4.57,<5",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.22",
 ]
 
 [dependency-groups]
@@ -24,6 +32,9 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "ruff>=0.6.0",
     "mypy>=1.11.0",
+]
+eval = [
+    "ragas==0.4.3",
 ]
 
 [tool.ruff]

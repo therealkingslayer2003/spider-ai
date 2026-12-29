@@ -1,0 +1,66 @@
+{
+  "ULTA-2023-03-28": {
+    "corpus_id": "sec-corpus-9ad5b313daefac30e45d2a952d38c1368f748b4effebe06b1ce45f8b65accc8d",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "PFE-2022-02-26": {
+    "corpus_id": "sec-corpus-ff29aa534e51a95ed6809bd5ae2f1272ed110abe16b38008f9a1c0c5e9f53cc9",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AMZN-2020-02-01": {
+    "corpus_id": "sec-corpus-b9733a3a449e0413e6e830a9878d61ed51a2b49d0a91c05f6b1a8b9a1b456636",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "BBY-2023-09-06": {
+    "corpus_id": "sec-corpus-e63a34a94ee9b0795133488409c2ef5c7426589b559c475cb3d886b6ae16bb2c",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "MGM-2023-03-01": {
+    "corpus_id": "sec-corpus-231fda34f8b6cc6a4a14aa2be76dd77f908e86253d0adaf4fdeb50ab07cbf467",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "BA-2023-01-29": {
+    "corpus_id": "sec-corpus-9241773ad94ed5cc2fbd027f21d422e1f22236a9fbef923dfc38ceec59eb3ea1",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "PEP-2023-06-01": {
+    "corpus_id": "sec-corpus-6e39775fbaa5f4be95f39ec02a0ca74c99f01e47ff141cd47ef5a295781681ed",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AMD-2023-02-28": {
+    "corpus_id": "sec-corpus-4bca20349a1d4cfdbccb9590bdff3ee3c450d6a4b33d17f14778412ef83718bf",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AXP-2023-02-12": {
+    "corpus_id": "sec-corpus-387e06dc327a63202adbd92002e56ea8e3222d0f95744e29646291e6b3ff0ae1",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AMCR-2023-08-19": {
+    "corpus_id": "sec-corpus-91f52022c1284bd623059cc9fe96fe61fc113de36ee673038affb9e538cb42ac",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "JNJ-2023-02-18": {
+    "corpus_id": "sec-corpus-a2ff864fedec1c585bf8950dd79d505231a7cf3f51fb1398549b98e8b36bed24",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "MSFT-2016-07-30": {
+    "corpus_id": "sec-corpus-4f57fa68927df49744b4d21eb6dcca634416ba3017109c0c34f07be67bf6cf8d",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "FL-2022-08-20": {
+    "corpus_id": "sec-corpus-c7c8ab04c1f27016e15617ec41585dc7f02ee1f0a35b40605d53b0c9c5360434",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "JNJ-2023-09-01": {
+    "corpus_id": "sec-corpus-a1a10e2e2e40d180d32c082985f12d560e644cbec570718601cc516f3897b48e",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "CVS-2023-02-10": {
+    "corpus_id": "sec-corpus-8e96d81e668147fb170eea42460d8d7069d08b76f5e661e131c59a30953942c0",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "MMM-2023-08-01": {
+    "corpus_id": "sec-corpus-d940a503d1e3bff26636f855bbbbc2153dc5b895fc915d23a4029d3c57782edb",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  }
+}

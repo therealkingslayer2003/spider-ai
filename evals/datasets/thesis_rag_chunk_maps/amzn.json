@@ -1,0 +1,110 @@
+{
+  "schema_version": "thesis-rag-chunk-map-v2",
+  "dataset_sha256": "7f60cfbdb7072faf47bb3b5d1149aef2874299df8cfc77e1e9d0a287ba44f55f",
+  "corpus": {
+    "corpus_id": "sec-corpus-888b1edc388a6e80b2ea161cceeab9facc5df562945b264fd3c6956ea63a81ea",
+    "index_version": "sec-index-0dd2e244852f7e49e0d69a8f3637c2ec8e5522e8e41e551421ddbc942dc39ca4"
+  },
+  "parser_version": "sec-html-v2",
+  "splitter_version": "sec-structure-v5-655eb7bf74980e59",
+  "anchor_chunk_ids": {
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:income": [
+      "sec-chunk-faceb4ba030fd2c1e10bdd61a5217daaf3f945b581fd1175704f070def481aaa",
+      "sec-chunk-09c07344c252572b7cb252d4a8174ef465bd81da480c6315802410f6886af8d8"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:mdna_sales": [
+      "sec-chunk-55e35f200b969b47b46dc245d037e1379b1fa1c2f1bb475977a0f446eaea8f56"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:sales_categories": [
+      "sec-chunk-cc70ca53e7cf57823b865265e3d2c0d8f8a8a995e61fdc209c2869a2bc06e8e5"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:segments": [
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:other_income": [
+      "sec-chunk-d738691d2b2dd3f63e2f474352c6690b5420d929a0790ec645c74db896eba8da"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:anthropic_gain": [
+      "sec-chunk-5d3b1b64ab8a8b06253cbee85b440d8c70cbe6233863873b59cb3e1fd6c03fd2"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:segments_intro": [
+      "sec-chunk-191e91e9c1a93c5d317c189d4a76cbfc87accfa4dd6e0e2b740f14d2710bfc9b"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:aws_description": [
+      "sec-chunk-684a4642122362a566b0fbbd0bb9ae6e7e68ca7bed06327fffc06f187f5f8476"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:openai_commitment": [
+      "sec-chunk-686486ceefaf846ceee4ddde5807e311d16a21a583daecc11804f0832d267842"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:anthropic_commitment": [
+      "sec-chunk-05cbf8988767f9f197242c57bd78dd3d38aa002f0b3bb818ad7bff7c976c530e"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:legal_risk": [
+      "sec-chunk-8e18263202ce5a40df928e8a5a57337a6fc857b1fa15db7b5203c1e4755ed573",
+      "sec-chunk-9db1375d7441251e6b5d48ee90f944e6467c5b47b8edb6acc04ccfd921ee1fb2"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:macro_risk": [
+      "sec-chunk-191e91e9c1a93c5d317c189d4a76cbfc87accfa4dd6e0e2b740f14d2710bfc9b"
+    ],
+    "sec-doc-f79bfb395ea8f7e3563cab0de2a333f4075b1825e547f21b0adc7e666c732586:free_cash_flow": [
+      "sec-chunk-fa38f53ea1303e9acb6adf9e301f7b277ccc7378e655c248cd236dcfe1942928"
+    ]
+  },
+  "case_relevant_chunk_ids": {
+    "amzn_q2_net_sales": [
+      "sec-chunk-faceb4ba030fd2c1e10bdd61a5217daaf3f945b581fd1175704f070def481aaa",
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b",
+      "sec-chunk-cc70ca53e7cf57823b865265e3d2c0d8f8a8a995e61fdc209c2869a2bc06e8e5",
+      "sec-chunk-55e35f200b969b47b46dc245d037e1379b1fa1c2f1bb475977a0f446eaea8f56",
+      "sec-chunk-ddfcc831c076457398abcc90fd5ccf074b7a81580837bc33c230e41c0eed2cf2"
+    ],
+    "amzn_q2_aws_sales": [
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b",
+      "sec-chunk-cc70ca53e7cf57823b865265e3d2c0d8f8a8a995e61fdc209c2869a2bc06e8e5",
+      "sec-chunk-55e35f200b969b47b46dc245d037e1379b1fa1c2f1bb475977a0f446eaea8f56"
+    ],
+    "amzn_q2_aws_operating_income": [
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b",
+      "sec-chunk-c8e989036e2be05ee4b97bc83edde11c31a32cf7355f3b8e301760e559ce5ca7"
+    ],
+    "amzn_q2_net_income_drivers": [
+      "sec-chunk-c2ce3668e19db5a5b5b89702051b1e175ef563e18c0bcf2fa80ffa44a5ad49bc",
+      "sec-chunk-faceb4ba030fd2c1e10bdd61a5217daaf3f945b581fd1175704f070def481aaa",
+      "sec-chunk-09c07344c252572b7cb252d4a8174ef465bd81da480c6315802410f6886af8d8",
+      "sec-chunk-a3c3cd84a6fe741508ee94c2d82e4b939bfa7123c60c00b3c47d55a9a5cad8ea",
+      "sec-chunk-d738691d2b2dd3f63e2f474352c6690b5420d929a0790ec645c74db896eba8da",
+      "sec-chunk-99f2a9016593f3719a755e36e9781b62a25f12cc9e9fc2a3c4311b70970d37d6",
+      "sec-chunk-5d3b1b64ab8a8b06253cbee85b440d8c70cbe6233863873b59cb3e1fd6c03fd2",
+      "sec-chunk-956b31aee820385862943da1d6ea3bae179e98e7d9f235c40d912ae65e2e4058",
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b"
+    ],
+    "amzn_q2_product_service_sales": [
+      "sec-chunk-faceb4ba030fd2c1e10bdd61a5217daaf3f945b581fd1175704f070def481aaa"
+    ],
+    "amzn_business_overview": [
+      "sec-chunk-684a4642122362a566b0fbbd0bb9ae6e7e68ca7bed06327fffc06f187f5f8476",
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b",
+      "sec-chunk-cc70ca53e7cf57823b865265e3d2c0d8f8a8a995e61fdc209c2869a2bc06e8e5",
+      "sec-chunk-191e91e9c1a93c5d317c189d4a76cbfc87accfa4dd6e0e2b740f14d2710bfc9b",
+      "sec-chunk-55e35f200b969b47b46dc245d037e1379b1fa1c2f1bb475977a0f446eaea8f56"
+    ],
+    "amzn_aws_contract_catalyst": [
+      "sec-chunk-686486ceefaf846ceee4ddde5807e311d16a21a583daecc11804f0832d267842",
+      "sec-chunk-05cbf8988767f9f197242c57bd78dd3d38aa002f0b3bb818ad7bff7c976c530e"
+    ],
+    "amzn_legal_macro_risk": [
+      "sec-chunk-8e18263202ce5a40df928e8a5a57337a6fc857b1fa15db7b5203c1e4755ed573",
+      "sec-chunk-9db1375d7441251e6b5d48ee90f944e6467c5b47b8edb6acc04ccfd921ee1fb2",
+      "sec-chunk-191e91e9c1a93c5d317c189d4a76cbfc87accfa4dd6e0e2b740f14d2710bfc9b",
+      "sec-chunk-7d03732575e9d195a9fbc4c9106463d282826ff5d5fa38435f1747b0670c7e47"
+    ],
+    "amzn_ttm_free_cash_flow": [
+      "sec-chunk-fa38f53ea1303e9acb6adf9e301f7b277ccc7378e655c248cd236dcfe1942928"
+    ],
+    "amzn_aws_sales_and_gross_margin": [
+      "sec-chunk-9fe4e1541c4476dd974b0267085ddd4a841fc26ef8ff501fb57e1b537150b52b",
+      "sec-chunk-cc70ca53e7cf57823b865265e3d2c0d8f8a8a995e61fdc209c2869a2bc06e8e5",
+      "sec-chunk-55e35f200b969b47b46dc245d037e1379b1fa1c2f1bb475977a0f446eaea8f56"
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,9 +10,17 @@ from app.domain.schemas.asset_snapshot import AssetType
 
 @pytest.fixture(autouse=True)
 def clear_dependency_caches() -> Iterator[None]:
+    dependencies.get_company_peers_tool.cache_clear()
+    dependencies.get_company_fundamentals_tool.cache_clear()
+    dependencies.get_snapshot_artifact_persistence_service.cache_clear()
+    dependencies.get_database.cache_clear()
     dependencies.get_optional_fmp_provider.cache_clear()
     dependencies.get_profile_tool.cache_clear()
     yield
+    dependencies.get_company_peers_tool.cache_clear()
+    dependencies.get_company_fundamentals_tool.cache_clear()
+    dependencies.get_snapshot_artifact_persistence_service.cache_clear()
+    dependencies.get_database.cache_clear()
     dependencies.get_optional_fmp_provider.cache_clear()
     dependencies.get_profile_tool.cache_clear()
 
@@ -37,7 +46,6 @@ def test_optional_fmp_provider_is_available_when_configured(
     settings = MagicMock(
         fmp_enabled=True,
         fmp_api_key="configured-key",
-        fmp_cache_ttl_seconds=86_400,
     )
     monkeypatch.setattr(dependencies, "get_settings", lambda: settings)
     monkeypatch.setattr(
@@ -49,6 +57,20 @@ def test_optional_fmp_provider_is_available_when_configured(
     result = dependencies.get_optional_fmp_provider()
 
     assert result is provider
+
+
+def test_database_uses_configured_local_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "configured" / "spider-ai.db"
+    settings = MagicMock(spider_ai_db_path=path)
+    monkeypatch.setattr(dependencies, "get_settings", lambda: settings)
+
+    database = dependencies.get_database()
+
+    assert database.path == path.resolve()
+    assert path.parent.exists()
 
 
 @pytest.mark.asyncio
@@ -68,3 +90,15 @@ async def test_profile_tool_receives_composed_provider_dependencies(
     assert result is None
     primary.get_company_profile.assert_awaited_once()
     fallback.get_company_profile.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "factory_name",
+    ["get_profile_tool", "get_company_peers_tool", "get_company_fundamentals_tool"],
+)
+def test_tool_factories_reuse_instances_across_requests(factory_name, monkeypatch):
+    monkeypatch.setattr(dependencies, "get_yfinance_provider", lambda: AsyncMock())
+    monkeypatch.setattr(dependencies, "get_optional_fmp_provider", lambda: None)
+    factory = getattr(dependencies, factory_name)
+
+    assert factory() is factory()

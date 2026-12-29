@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock
 from urllib.parse import urlencode
@@ -8,7 +8,6 @@ import pytest
 from app.agents.asset_snapshot.tools import CompanyProfileTool
 from app.domain.schemas.asset_profile_context import AssetProfileContext
 from app.domain.schemas.asset_snapshot import AssetType
-from app.market_data.cache import InMemoryTTLAssetProfileCache, InMemoryTTLCache
 from app.market_data.fmp_provider import FmpProvider
 from app.market_data.yfinance_provider import YFinanceCompanyProfileProvider
 
@@ -23,11 +22,13 @@ def raw_yfinance_info() -> dict[str, Any]:
         "currency": "USD",
         "country": "United States",
         "website": "https://www.apple.com",
-        "marketCap": 3_000_000_000_000,
         "operatingMargins": 0.31,
-        "debtToEquity": 145.8,
+        "debtToEquity": 209.0,
         "totalRevenue": 390_000_000_000,
         "revenueGrowth": 0.05,
+        "financialCurrency": "USD",
+        "lastFiscalYearEnd": 1_735_603_200,
+        "mostRecentQuarter": 1_751_241_600,
     }
 
 
@@ -85,7 +86,7 @@ async def test_yfinance_provider_requires_useful_company_profile_data() -> None:
     calls: list[str] = []
     provider = YFinanceCompanyProfileProvider(
         ticker_factory=ticker_factory(
-            {"exchange": "NMS", "currency": "USD", "marketCap": 1_000.0},
+            {"exchange": "NMS", "currency": "USD"},
             calls,
         ),
     )
@@ -97,25 +98,26 @@ async def test_yfinance_provider_requires_useful_company_profile_data() -> None:
 
 
 @pytest.mark.asyncio
-async def test_yfinance_provider_uses_cache_on_second_call() -> None:
+async def test_yfinance_provider_fetches_fresh_data_on_every_call() -> None:
     calls: list[str] = []
+    info = raw_yfinance_info()
     provider = YFinanceCompanyProfileProvider(
-        cache=InMemoryTTLAssetProfileCache(),
-        ticker_factory=ticker_factory(raw_yfinance_info(), calls),
+        ticker_factory=ticker_factory(info, calls),
     )
 
     first = await provider.get_company_profile("AAPL", AssetType.STOCK)
+    info["longName"] = "Updated company name"
     second = await provider.get_company_profile("AAPL", AssetType.STOCK)
 
-    assert first == second
-    assert calls == ["AAPL"]
+    assert first is not None and first.name == "Apple Inc."
+    assert second is not None and second.name == "Updated company name"
+    assert calls == ["AAPL", "AAPL"]
 
 
 @pytest.mark.asyncio
 async def test_yfinance_provider_normalizes_optional_financial_signals() -> None:
     calls: list[str] = []
     provider = YFinanceCompanyProfileProvider(
-        fundamentals_cache=InMemoryTTLCache(),
         ticker_factory=ticker_factory(raw_yfinance_info(), calls),
     )
 
@@ -123,12 +125,19 @@ async def test_yfinance_provider_normalizes_optional_financial_signals() -> None
     fundamentals = await provider.get_fundamentals(profile)
 
     assert fundamentals.provider == "yfinance"
-    assert fundamentals.market_cap == 3_000_000_000_000.0
-    assert fundamentals.operating_margin == 0.31
-    assert fundamentals.debt_to_equity == 145.8
     assert fundamentals.revenue == 390_000_000_000.0
     assert fundamentals.revenue_growth == 0.05
-    assert calls == ["AAPL"]
+    assert fundamentals.operating_margin == 0.31
+    assert fundamentals.debt_to_equity_ratio == 2.09
+    assert fundamentals.financial_currency == "USD"
+    assert fundamentals.last_fiscal_year_end == date(2024, 12, 31)
+    assert fundamentals.most_recent_quarter == date(2025, 6, 30)
+    serialized = fundamentals.model_dump()
+    assert "debt_to_equity" not in serialized
+    assert "debtToEquity" not in serialized
+    assert "market_cap" not in serialized
+    assert "marketCap" not in serialized
+    assert calls == ["AAPL", "AAPL"]
 
 
 @pytest.mark.asyncio
@@ -147,11 +156,69 @@ async def test_yfinance_provider_keeps_missing_optional_signals_none() -> None:
     profile = await provider.get_company_profile("AAPL", AssetType.STOCK)
     fundamentals = await provider.get_fundamentals(profile)
 
-    assert fundamentals.market_cap is None
-    assert fundamentals.operating_margin is None
-    assert fundamentals.debt_to_equity is None
     assert fundamentals.revenue is None
     assert fundamentals.revenue_growth is None
+    assert fundamentals.operating_margin is None
+    assert fundamentals.debt_to_equity_ratio is None
+    assert fundamentals.financial_currency is None
+    assert fundamentals.last_fiscal_year_end is None
+    assert fundamentals.most_recent_quarter is None
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_ratio"),
+    [
+        (0, 0.0),
+        (None, None),
+        ("not-a-number", None),
+        (True, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_yfinance_provider_normalizes_debt_to_equity_ratio_edge_cases(
+    raw_value: object,
+    expected_ratio: float | None,
+) -> None:
+    calls: list[str] = []
+    provider = YFinanceCompanyProfileProvider(
+        ticker_factory=ticker_factory(
+            {
+                "longName": "Apple Inc.",
+                "debtToEquity": raw_value,
+            },
+            calls,
+        ),
+    )
+
+    profile = await provider.get_company_profile("AAPL", AssetType.STOCK)
+    fundamentals = await provider.get_fundamentals(profile)
+
+    assert fundamentals.debt_to_equity_ratio == expected_ratio
+
+
+@pytest.mark.asyncio
+async def test_yfinance_provider_handles_malformed_financial_metadata() -> None:
+    calls: list[str] = []
+    provider = YFinanceCompanyProfileProvider(
+        ticker_factory=ticker_factory(
+            {
+                "longName": "Apple Inc.",
+                "currency": "USD",
+                "financialCurrency": 123,
+                "lastFiscalYearEnd": "not-a-timestamp",
+                "mostRecentQuarter": -1,
+            },
+            calls,
+        ),
+    )
+
+    profile = await provider.get_company_profile("AAPL", AssetType.STOCK)
+    fundamentals = await provider.get_fundamentals(profile)
+
+    assert fundamentals.financial_currency is None
+    assert fundamentals.last_fiscal_year_end is None
+    assert fundamentals.most_recent_quarter is None
+    assert calls == ["AAPL", "AAPL"]
 
 
 @pytest.mark.asyncio
@@ -166,37 +233,9 @@ async def test_yfinance_provider_does_not_refetch_for_fmp_profile() -> None:
     fundamentals = await provider.get_fundamentals(profile)
 
     assert fundamentals.provider == "yfinance_unavailable"
-    assert fundamentals.market_cap is None
+    assert fundamentals.revenue is None
+    assert fundamentals.financial_currency is None
     assert calls == []
-
-
-@pytest.mark.asyncio
-async def test_asset_profile_cache_expires_after_ttl() -> None:
-    current_time = datetime(2026, 1, 1, tzinfo=UTC)
-
-    def now() -> datetime:
-        return current_time
-
-    cache = InMemoryTTLAssetProfileCache(ttl=timedelta(seconds=1), now=now)
-    profile = AssetProfileContext(
-        asset="AAPL",
-        asset_type=AssetType.STOCK,
-        name="Apple Inc.",
-        sector=None,
-        industry=None,
-        business_summary=None,
-        exchange=None,
-        currency=None,
-        country=None,
-        provider="test",
-    )
-
-    cache.set(profile)
-    assert cache.get("AAPL", AssetType.STOCK) == profile
-
-    current_time = current_time + timedelta(seconds=2)
-
-    assert cache.get("AAPL", AssetType.STOCK) is None
 
 
 @pytest.mark.asyncio
@@ -381,7 +420,11 @@ async def test_fmp_profile_response_maps_to_asset_profile_context() -> None:
 @pytest.mark.asyncio
 async def test_fmp_peers_response_maps_to_company_peers_context() -> None:
     client = FakeAsyncClient(
-        {"/stock-peers?symbol=AAPL": FakeResponse([{"peersList": ["MSFT"]}])}
+        {
+            "/stock-peers?symbol=AAPL": FakeResponse(
+                [{"symbol": "AAPL", "peersList": ["MSFT", "GOOGL"]}]
+            )
+        }
     )
     provider = FmpProvider(enabled=True, api_key="key", client=client)
     profile = make_asset_profile()
@@ -389,7 +432,10 @@ async def test_fmp_peers_response_maps_to_company_peers_context() -> None:
     context = await provider.get_company_peers(asset_profile=profile)
 
     assert context.provider == "fmp"
-    assert context.peers[0].ticker == "MSFT"
+    assert [peer.model_dump(exclude_none=True) for peer in context.peers] == [
+        {"ticker": "MSFT", "provider": "fmp"},
+        {"ticker": "GOOGL", "provider": "fmp"},
+    ]
 
 
 @pytest.mark.asyncio
@@ -401,11 +447,13 @@ async def test_fmp_fundamentals_returns_empty_without_api_calls() -> None:
     context = await provider.get_fundamentals(asset_profile=profile)
 
     assert context.asset == "AAPL"
-    assert context.market_cap is None
-    assert context.operating_margin is None
-    assert context.debt_to_equity is None
     assert context.revenue is None
     assert context.revenue_growth is None
+    assert context.operating_margin is None
+    assert context.debt_to_equity_ratio is None
+    assert context.financial_currency is None
+    assert context.last_fiscal_year_end is None
+    assert context.most_recent_quarter is None
     assert client.urls == []
 
 

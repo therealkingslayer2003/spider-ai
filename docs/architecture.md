@@ -13,7 +13,8 @@ resolver, and workflow-facing tools live together under
 Horizontal infrastructure remains outside the agent package. Market-data
 providers live in `app/market_data/`, LLM adapters live in `app/llm/`, Pydantic
 schemas live in `app/domain/schemas/`, and HTTP/service wiring lives in
-`app/api/` and `app/services/`.
+`app/api/` and `app/services/`. Local SQLAlchemy/SQLite persistence lives in
+`app/infrastructure/db/`.
 
 ### Request flow (high-level)
 
@@ -26,19 +27,22 @@ Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
                              -> Capability tools
                              -> Market data providers
                              -> LLM client (app/llm) -> Ollama
+                             -> validated snapshot persistence -> SQLite
 ```
 
 ## Main components
 
 - **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](app/api/v1/endpoints).
-- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` calls the LLM client directly.
+- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
 - **Asset Snapshot agent**: `app/agents/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
-- **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`.
+- **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
 - **Schemas**: Pydantic models in `app/domain/schemas/` define request/response models and normalized provider context.
-- **Market data**: `app/market_data/` contains provider protocols, in-memory TTL caches, the yfinance profile provider, and optional FMP provider.
+- **Market data**: `app/market_data/` contains provider protocols, the yfinance profile provider, and optional FMP provider. Adapters fetch and normalize data without maintaining result caches.
 - **LLM clients**: Adapter layer in `app/llm/` (e.g. `ollama_client.py`) — wraps `langchain-ollama`/`ChatOllama`.
 - **Prompts**: `app/llm/prompts/` contains stock prompt construction and system prompts.
 - **Core**: `app/core/` contains configuration, rich terminal logging, and shared utilities.
+- **Persistence**: `app/infrastructure/db/` contains the async SQLite engine,
+  SQL migrations, typed ORM models, and focused DAO classes.
 
 ## Package boundaries
 
@@ -57,8 +61,9 @@ app/agents/asset_snapshot/
     nodes.py                    # stock-specific graph nodes
     state.py                    # stock-specific graph state
   tools/
+    cache.py                    # five-hour in-memory tool result cache
     company_profile.py          # yfinance primary, FMP fallback
-    company_peers.py            # FMP peers, empty fallback
+    company_peers.py            # Peer discovery and cached profile enrichment
     company_fundamentals.py     # optional yfinance signals, empty fallback
 ```
 
@@ -72,7 +77,16 @@ API endpoint
   -> StockSnapshotSubgraph
   -> Company*Tool classes
   -> market_data providers
+
+Validated result (router graph's final `persist_snapshot` node)
+  -> SnapshotArtifactPersistenceService (injected writer)
+  -> focused DAOs
+  -> SQLite
 ```
+
+The service checks that the runner's result carries a saved
+`research_artifact_id` and turns a missing one into a `ServiceError`. A router
+built without a writer (evals, unit tests) skips the persist node.
 
 The router chooses the asset-domain workflow. Stock-specific prompts, nodes,
 fallback behavior, and tool calls stay inside the stock subgraph. Vendor API
@@ -88,18 +102,47 @@ selection stays inside tools/providers.
 ```
 
 Response model: `StockAssetSnapshot`, containing `summary`, `business_or_asset_profile`,
-`market_context`, `structural_drivers`, `structural_risks`, and
-`data_scope`.
+`market_context`, `peer_landscape`, `structural_drivers`, `structural_risks`,
+and `data_scope`.
 
 - `POST /api/v1/chat` — main chat endpoint. Expected JSON shape:
 
 ```json
-{ "message": "<user question>", "asset": "<optional asset id>" }
+{ "message": "<user question>", "asset": "<optional US ticker>" }
 ```
 
-Response model: `{ "answer": "<text>", "model": "<model-name>" }`.
+With a ticker the SEC lists, the answer comes from the company's latest 10-K, the 10-Q
+after it and recent 8-Ks. `answer` is the whole reply as text. The same content is also
+split into fields: `company`, `status` (`answered`, `partial_evidence` or
+`insufficient_evidence`), `facts` (each with source numbers), `reading` (our
+explanation, not a filing fact), `missing`, and `sources` (form, filing date, section,
+SEC link and the passage itself). The first question about a company also indexes its
+filings, which takes a few minutes; SEC or model failures return 502.
+
+Without a ticker, or with one the SEC does not list, only `answer` and `model` are set
+and the text comes from the model alone.
 
 Note: `/chat` without the `/api/v1` prefix will return 404. The chat endpoint expects `POST`, not `GET`.
+
+Thesis Mode runs at `POST /api/v1/asset/thesis`: `AssetThesisService` invokes
+`AssetThesisGraphRunner`, which runs `AssetThesisGraph` and returns a validated
+`StockAssetThesis`; the service then saves it. See [Thesis Mode v1](thesis_mode_v1.md)
+for the contract and [the workflow](thesis_langgraph_workflow.md) for the graph.
+
+`EconomicThesisGraph` (`app/agents/asset_thesis/economic/`) is its intended
+replacement and is not behind a route yet. It reuses issuer lookup, Company Facts,
+and filing retrieval, then runs one model call per section:
+
+```text
+resolve_issuer -> index_filings | read_recent | load_history | load_calendar
+  -> load_peers -> write_facts -> read_letters -> write_overview -> write_changes
+  -> write_catalysts -> write_plans -> write_risks -> write_conclusions -> assemble
+```
+
+Code computes every figure and writes it as a numbered sentence (`F1`); filing
+passages are `E1`. A section's facts must match the references they cite, and its
+readings may only use numbers the prompt contains. `generate_checked` retries once
+with the problems listed and then drops only the items that still fail.
 
 ## Asset Snapshot workflow
 
@@ -126,6 +169,7 @@ flowchart TD
     Profile --> YF[yfinance primary]
     Profile --> FMPProfile[FMP fallback]
     Peers --> FMPPeers[FMP primary]
+    Peers -->|candidate profiles| Profile
     Fundamentals --> YFSignals[yfinance optional signals]
 
     StockGraph --> LLM[LLM generation]
@@ -154,13 +198,14 @@ request
 ```
 
 Router state is intentionally minimal: request, selected asset type, validated
-output, and a controlled error string. It does not contain company profile,
-peers, fundamentals, prompts, raw LLM output, or selected providers.
+output, an opaque frozen `AssetSnapshotEvidence` bundle, and a controlled error
+string. Individual company profile, peers, fundamentals, prompts, raw LLM
+output, and selected providers are not exposed as router-state fields.
 
 Stock state contains stock-specific workflow values such as optional
 `resolved_asset`, normalized `AssetProfileContext`, `CompanyPeersContext`,
-`CompanyFundamentalsContext`, generated prompt, raw LLM output, validated
-output, data scope, and errors.
+`CompanyFundamentalsContext`, generated prompt, the typed `validated_output`,
+data scope, and errors. There is only one snapshot output field in stock state.
 
 Important behavior:
 
@@ -179,15 +224,18 @@ Important behavior:
 - If profile, peers, or fundamentals are missing, the graph continues with
   explicit fallback context.
 - Unsupported asset types fail explicitly and do not execute stock logic.
-- The final LLM output is parsed defensively to tolerate fenced JSON, then
-  validated as `StockAssetSnapshot`.
+- Snapshot generation uses Ollama's JSON-schema mode with `StockAssetSnapshot`
+  in a single call, without application-level retries or repair. The
+  Pydantic object passes directly to finalization for metadata normalization
+  and peer warnings.
 
 ## Market data
 
 The stock subgraph calls Asset Snapshot capability tools:
 
 - `CompanyProfileTool`: yfinance primary, FMP fallback if configured.
-- `CompanyPeersTool`: FMP primary if configured, otherwise empty peers.
+- `CompanyPeersTool`: FMP candidate discovery if configured, otherwise empty peers;
+  candidate profiles are enriched through the injected `CompanyProfileTool`.
 - `CompanyFundamentalsTool`: selected optional signals already available from
   yfinance, otherwise an empty normalized context.
 
@@ -200,6 +248,116 @@ composition root creates the shared yfinance provider and includes FMP only when
 it is configured. A configured profile fallback is still selected dynamically
 at request time when the primary provider fails or returns no usable profile.
 
+### Peer evidence and relationship analysis
+
+`CompanyPeer` holds identity, discovery provider, and an optional nested
+`AssetProfileContext` (`profile`). The nested profile retains its own provider and
+fetch timestamp. It supplies business summary, sector, industry, and other
+normalized company facts. `peer_type`, `relationship_area`, and `why_relevant`
+belong only to the generated `PeerRelationship` output; neither
+the provider nor the tool invents those explanations.
+
+Enrichment uses the shared `CompanyProfileTool` result cache, with 10 distinct
+non-target tickers per run, 3 concurrent lookups, and a 15-second timeout per
+lookup by default. These limits are constructor options on `CompanyPeersTool`.
+Candidate ordering is retained, duplicate symbols are fetched once, and failed
+or excess candidates remain identity-only. Provider results and cached tool
+results are not mutated by callers; tools return independent deep copies.
+The timeout bounds awaiting the profile tool; it cannot forcibly stop an already
+running synchronous yfinance request in its worker thread.
+
+### Canonical evidence versus peer prompt projection
+
+```text
+FMP peer identities -> CompanyPeersTool -> CompanyProfileTool enrichment
+  -> full CompanyPeersContext with nested AssetProfileContext
+       -> tool cache / persisted Evidence (unchanged full profiles)
+       -> CompanyPeerPromptProjection -> StockSnapshotPromptBuilder -> LLM
+```
+
+[`company_peer_projection.py`](../app/llm/prompts/company_peer_projection.py)
+defines an internal, immutable prompt-only `CompanyPeerPromptProjection` with
+exactly `ticker`, `name`, `sector`, `industry`, and `business_summary`. Ticker is
+optional to preserve the existing name-only peer contract. It is not a domain
+schema and is never persisted as evidence. All peer entries and their order are
+retained; there is no relevance ranking or competitive reasoning in Python.
+
+Summary compression is deterministic and extractive:
+
+- Normalize whitespace; missing or blank text becomes absent.
+- Text within both `PEER_BUSINESS_SUMMARY_MAX_CHARS = 1_200` and
+  `PEER_BUSINESS_SUMMARY_MAX_SENTENCES = 5` remains unchanged after normalization.
+- Longer text retains up to five complete opening sentences within 1,200
+  characters. The sentence cap also applies to text below the character budget.
+  If the first sentence cannot fit,
+  retain a word-boundary prefix plus `...`, including the ellipsis in the budget.
+- Punctuation boundaries conservatively skip common company suffixes and dotted
+  initials. This is not linguistic summarization; unusual abbreviations can still
+  affect boundaries. A single oversized word yields only `...`, not a partial word.
+
+The compact peer context omits peer exchange, currency, country, website,
+timestamps, and repeated metadata. Discovery provider is identified separately
+from profile provider. A shared profile provider is named once; mixed providers
+are grouped with peer identities. Missing profiles remain identity-only with a
+section-level evidence-limitation instruction. Canonical profile fields, target
+profile rendering (including its existing 1,200-character summary cap), model
+context configuration are unchanged by projection. Peer projection
+does not modify feature instructions; static instruction distillation is a separate
+change documented below.
+
+The builder defaults to `compact`. Its `names_only` and `full` options support
+eval ablation without changing retrieval, evidence, peer count, or graph logic.
+`full` reproduces the previous rendering, including the existing 1,200-character
+per-profile summary cap; it does not mean unbounded vendor text.
+
+At DEBUG level, `snapshot_prompt.peer_context` reports peer count, character count,
+and representation. Native model traces can expose Ollama token-usage metadata;
+structured clients return only the validated model. Character counts cannot
+establish that Ollama processed the entire original prompt.
+
+Before static feature-prompt distillation, a reconstructed nine-peer AAPL example
+using the earlier two-sentence/420-character projection had compact context of
+3,565 characters
+versus 12,046 previously (70.4% reduction); the total prompt fell from 33,518 to
+25,037 characters (25.3%). These are size measurements, not proof of quality gains
+or avoidance of context-window truncation. Opening-only extraction may omit
+important later business segments; assess that tradeoff using the eval ablation.
+
+### Peer interpretation
+
+The provider's list is accepted as provider-reported peers. The prompt asks the
+LLM to acknowledge each distinct identifiable peer in `peer_landscape`,
+regardless of enrichment availability. Enrichment helps explain and qualify direct
+competition, indirect competition, or broader comparability; it does not establish
+eligibility for inclusion. The LLM assigns `peer_type`: `direct_competitor`,
+`indirect_competitor`, `comparable`, or `unclear`. Provider evidence is the primary
+anchor; high-confidence, widely established, persistent model knowledge can
+supplement it even when profiles are present. It cannot override evidence or
+introduce numerical, recent, obscure, or uncertain company-specific claims.
+
+The LLM interprets target and compact peer profiles, optionally adds permitted stable
+knowledge, classifies the relationship, and explains `relationship_area`,
+`why_relevant`, combining the relationship and its economic significance.
+Broad economic similarity without a
+competitive mechanism supports `comparable`; unreliable support requires `unclear`.
+Missing enrichment does not automatically prohibit stable-knowledge classification.
+No supplier/customer/partner/complementor types exist. A reported peer is not
+automatically a direct rival. `related_entities` must connect to the specific risk
+mechanism, not merely duplicate the landscape.
+This meaningful uncertainty is allowed; bare placeholders are not. Empty output
+is appropriate when no identifiable peers are supplied. `data_scope` still
+describes input availability, not explanation quality. Empty landscapes with
+supplied peers produce a review warning; validation does not fabricate analysis
+or silently rewrite the LLM's analytical output.
+
+Normalized evidence JSON still includes the full nested peer profiles. SQLite's
+single `001` migration is unchanged: output is stored as JSON, not field-aware SQL.
+The output contract is intentionally breaking, with no old field aliases. Existing
+legacy snapshot JSON is left untouched and does not deserialize as the new schema;
+regenerate analyses rather than inventing classifications during migration.
+New artifacts use `stock_snapshot_peer_landscape_v4`. See the
+[peer-landscape contract](peer_landscape.md) for compatibility and eval details.
+
 Provider responsibilities:
 
 - call concrete vendors such as yfinance or FMP
@@ -207,18 +365,45 @@ Provider responsibilities:
 - avoid exposing raw yfinance/FMP responses outside providers
 - return `None` or empty contexts when no useful data is available
 
-yfinance is the required free/default profile provider for stocks and may also
-normalize selected optional signals from the same `.info` payload. FMP is
+yfinance is the required free/default profile provider for stocks and also
+normalizes selected optional signals from `.info`. FMP is
 limited to profile fallback and peers when `FMP_ENABLED=true` and `FMP_API_KEY`
 is set. It does not call premium ratios, growth, or income-statement endpoints
 for Asset Snapshot. Static hardcoded peer and sector mappings are not production
 data sources.
 
-`InMemoryTTLAssetProfileCache` caches successful yfinance profile contexts by
-`asset + asset_type`. The same yfinance provider instance caches normalized
-optional signals, avoiding a second `.info` call in the normal workflow.
-`InMemoryTTLCache` is also used for FMP contexts. Defaults are 24 hours and
-configurable via `ASSET_PROFILE_CACHE_TTL_SECONDS` and `FMP_CACHE_TTL_SECONDS`.
+### Tool result caching
+
+[`InMemoryTTLCache`](../app/agents/asset_snapshot/tools/cache.py) is the only
+application result-cache implementation. Each capability tool owns a cache with
+a five-hour, non-sliding TTL measured from insertion:
+
+- `CompanyProfileTool`: successful profiles, including profile fallback results.
+- `CompanyPeersTool`: nonempty provider-reported peer lists after enrichment,
+  including lists whose enrichment was only partially successful.
+- `CompanyFundamentalsTool`: contexts containing at least one financial signal;
+  a numeric zero is a valid signal.
+
+Keys include capability, normalized ticker, and asset type. Fundamentals keys
+also include the input profile's provider, because provider eligibility may
+depend on that source. Empty results and failures are not cached. On access, an
+expired entry is discarded and the tool calls its provider again. There is no
+provider result cache that can serve stale data after this expiry. Profile and
+fundamentals cache misses can therefore cause separate yfinance `.info` requests.
+Vendor fallback remains inside tools, independent of caching.
+
+Peer-list and profile TTLs are independent. Refreshing an expired peer list
+fetches fresh discovery data; enrichment can reuse a still-valid profile-tool
+entry. Nonempty peer lists with missing enrichment stay cached until their TTL
+expires. Cached contexts retain original `fetched_at` values, and tools deep-copy
+them on storage/return so consumers cannot modify shared evidence.
+
+The `@cache` decorators in `app/api/dependencies.py` reuse **objects**, not
+vendor responses. They keep provider/tool instances alive across API requests
+and must remain in place. Tool result caches are per-process, have lazy expiry,
+and reset on restart; they are not persisted or shared between workers. Concurrent
+misses are not coalesced. Tests can inject a cache with a custom TTL and clock.
+The old provider-cache TTL environment settings have been removed.
 
 ### Frozen Asset Snapshot v1 data contract
 
@@ -226,8 +411,10 @@ Asset Snapshot v1 is business-model-first. The company profile is the only
 core provider-grounded capability, with `business_summary` as its highest-value
 field alongside name, sector, industry, and country.
 
-- Optional enrichment: peers, market cap, operating margin, and debt-to-equity.
-- Nice-to-have when already available: revenue and revenue growth.
+- Optional enrichment: peers and yfinance revenue, revenue growth, operating
+  margin, and normalized debt-to-equity ratio.
+- Financial metadata when supplied: reporting currency, latest fiscal-year end,
+  and most recent quarter.
 - Outside the active v1 contract: gross margin, net margin, and return on equity.
 
 Missing peers or financial signals never makes a snapshot fail or become
@@ -243,6 +430,48 @@ individual missing metrics: `profile_only`, `profile_with_peers`,
 
 ## Prompting and validation
 
+`BaseChatModelClient.generate()` accepts an optional `response_schema` while
+retaining its string return contract for ordinary text generation. With a schema,
+it returns an instance of that Pydantic model; overloads express this distinction
+to the type checker. Only stock snapshot generation requests `StockAssetSnapshot`;
+chat, ambiguous resolution, and the semantic judge retain text generation.
+
+[`OllamaChatClient`](../app/llm/ollama_client.py) and
+[`EvalOllamaClient`](../evals/asset_snapshot/eval_llm.py) use the direct call:
+
+```python
+structured_model = model.with_structured_output(response_schema)
+snapshot = await structured_model.ainvoke(prompt)
+```
+
+The installed ChatOllama defaults to `method="json_schema"` and `include_raw=False`.
+For a Pydantic schema, it passes `model_json_schema()` as Ollama's response format
+and validates the result through LangChain's Pydantic parser. The application does
+not wrap raw responses, format validation feedback, or retry generation. Parser,
+validation, and transport errors propagate to the existing controlled graph error
+path; cancellation propagates normally. Provider-level schema enforcement does
+not guarantee business-rule compliance or factual accuracy.
+
+Successful Pydantic output is placed directly into `StockSnapshotState.validated_output`.
+There is no separate raw-text or generated-snapshot field in graph state,
+serialization round-trip, or repeated schema validation in the stock graph.
+`validate_stock_snapshot_node`
+finalizes the typed snapshot by copying trusted request/workflow-owned `asset`,
+`asset_type`, and `data_scope` over generated metadata, without mutating the incoming
+object or changing analytical fields. Missing peer tickers are restored only from
+unambiguous supplied/enriched names via `stock/peer_identity.py`; unknown/ambiguous
+matches remain unresolved and are logged. No fuzzy lookup or extra inference is used.
+If workflow scope is absent, the generated scope is retained. The node checks
+whether supplied peers were omitted and logs a
+warning; it does not invent missing analysis, reject the result, or trigger a retry.
+LangChain model traces retain original responses; optional output previews may
+serialize the model only for logging. The API and persistence serialize the final
+model at their existing boundaries. If generation fails, the graph
+records a controlled error and the API follows its existing error handling.
+Schema-valid but analytically weak output is not retried, including
+an empty `peer_landscape` array allowed by the schema. Existing peer
+warnings and eval grading remain responsible for that distinction.
+
 `StockSnapshotPromptBuilder` builds the stock generation prompt from:
 
 - base system prompt
@@ -251,12 +480,118 @@ individual missing metrics: `profile_only`, `profile_with_peers`,
 - explicit fallback context when provider data is unavailable
 
 The LLM is never given raw vendor JSON. It receives clean provider context
-blocks for company profile, competitive context, and optional financial
-signals. The prompt explicitly makes the business model primary and uses
-financial values only as secondary materiality signals, never for valuation or
-investment advice.
+blocks for company profile, peer context, and optional financial
+fundamentals. The prompt explicitly makes the business model primary and uses
+financial values only as quantitative evidence for interpreting scale, growth
+or maturity, operating economics, leverage, and financing sensitivity.
+
+Asset Snapshot fundamentals are not a valuation context. They must not estimate
+fair value, classify a stock as cheap or expensive, or turn high growth, high
+margin, or high leverage into automatic bullish/bearish conclusions. Market
+capitalization and valuation multiples belong outside this Snapshot contract.
+
+The domain field `debt_to_equity_ratio` is always an actual multiple: `2.0`
+means debt is approximately 2x shareholders' equity. Vendor adapters own any
+semantic conversion. In particular, the yfinance adapter normalizes Yahoo
+`debtToEquity=200` to `debt_to_equity_ratio=2.0`; tools, workflows, and prompts
+never handle Yahoo's percentage-style representation.
+
+`CompanyFundamentalsContext` intentionally has no global period type. Provider
+metrics can have mixed temporal semantics: revenue may be trailing, leverage
+may be point-in-time, and growth may use a provider-specific comparison period.
+Fiscal-year-end and most-recent-quarter dates are preserved as provider metadata
+without claiming that every metric belongs to either date.
 
 Final output must validate against `StockAssetSnapshot`.
+
+## Research artifact persistence
+
+SQLite is used because Spider-AI is currently a local-first, single-user
+application. It provides durable indexed local reads without another service,
+and keeps the initial artifact lineage relational and inspectable. SQLAlchemy
+uses the async `sqlite+aiosqlite` driver.
+
+The FastAPI lifespan initializes the database at `SPIDER_AI_DB_PATH`, defaulting
+to `<project-root>/data/spider-ai.db`. `Database.initialize()` applies the
+readable SQL scripts in `app/infrastructure/db/migrations/`; the persistence
+service also calls it defensively when used outside FastAPI startup.
+
+Thesis filing storage uses migration `002` in the same database for versioned
+SEC documents, chunks, corpus membership, and index readiness. Original HTML
+bytes live under `SPIDER_AI_SEC_FILINGS_PATH`; Chroma vectors live under
+`SPIDER_AI_CHROMA_PATH`. The storage service checks both stores before publishing
+a ready corpus. These adapters are not yet connected to the Thesis graph.
+
+```mermaid
+erDiagram
+    ASSET_TYPE ||--o{ ASSET : categorizes
+    ASSET ||--o{ RESEARCH_ARTIFACT : owns
+    ASSET ||--o{ EVIDENCE : owns
+    RESEARCH_ARTIFACT ||--o| SNAPSHOT_RESEARCH_ARTIFACT : specializes
+    EVIDENCE ||--o| SNAPSHOT_RESEARCH_ARTIFACT : grounds
+
+    ASSET_TYPE {
+        int id PK
+        string name UK
+        string description
+    }
+    ASSET {
+        int id PK
+        int asset_type_id FK
+        string name
+        datetime added_at
+    }
+    RESEARCH_ARTIFACT {
+        int id PK
+        int asset_id FK
+        datetime created_at
+        datetime data_as_of
+        string model
+        string prompt_version
+    }
+    EVIDENCE {
+        int id PK
+        int asset_id FK
+        text context_json
+        datetime created_at
+    }
+    SNAPSHOT_RESEARCH_ARTIFACT {
+        int research_artifact_id PK
+        int evidence_id FK
+        text output_json
+    }
+```
+
+`AssetSnapshotEvidence` stores only normalized Spider-AI contexts and their nested
+provider provenance. It does not store raw yfinance/FMP payloads or the rendered
+LLM prompt. Restored snapshot JSON is validated back into
+`StockAssetSnapshot`; restored evidence is validated back into
+`AssetSnapshotEvidence`.
+
+`SnapshotArtifactPersistenceService` owns one transaction:
+
+```text
+get/create AssetType
+  -> get/create Asset by (asset_type_id, name)
+  -> create Evidence
+  -> create ResearchArtifact
+  -> create SnapshotResearchArtifact
+  -> commit
+```
+
+Any failure rolls back the entire aggregate. The snapshot is persisted in
+`output_json`, and frozen normalized provider evidence remains separate in
+`Evidence.context_json`. The public API returns `StockAssetSnapshot`.
+
+Foreign keys use conservative `ON DELETE RESTRICT` behavior. Assets, evidence,
+and parent artifacts cannot be removed while history refers to them; no delete
+DAO is exposed. `evidence_id` is unique in the snapshot subtype, enforcing the
+current one-evidence-bundle-per-research-step model.
+
+Runtime connections enable `foreign_keys`, WAL journal mode, and a 5-second
+busy timeout. Composite indexes support latest research/evidence lookups by
+asset and creation time. The schema intentionally has no `artifact_type`
+column, Claim table, M:N evidence table, or Thesis/Debate subtype yet.
 
 ## Asset Snapshot evaluation architecture
 
@@ -288,14 +623,40 @@ The v1 dataset is synthetic and not ground truth. Every generated case starts as
 Running pending cases requires `--include-pending`, marks the report as
 unreviewed, and must not be used as a regression baseline. Deterministic graders
 cover schema, safety, required content, data scope, supplied numeric facts, and
-closed-set competitors. Independent structured LLM judges score semantic
+closed-set peer identities and valid risk references. Independent LLM judges score semantic
 qualities such as business-model correctness, risk mechanisms, grounding, and
 company specificity without access to current market knowledge.
+
+### Static feature-prompt distillation and A/B evaluation
+
+The earlier static distillation reduced 18,708 to 11,213 characters (40.1%). That
+measurement is historical: both verbose and compact templates now implement the
+new peer-landscape schema and secondary stable-knowledge policy. The
+[compression audit](asset_snapshot_prompt_compression.md) distinguishes the revisions;
+fewer characters do not prove equivalent behavior.
+
+Production `StockSnapshotPromptBuilder` defaults to the distilled template and
+accepts an injected `feature_prompt`. Only evals use that injection to compare the
+verbose reference against the compact template under the same current contract.
+The previous exact prompt can be recovered from Git history. There is no runtime
+compression, production prompt selector, extra generation call, or graph branch.
+Providers, peer projection, `num_ctx`, caching, and persistence stay unchanged.
+The persisted `prompt_version` is `stock_snapshot_peer_landscape_v4`; A/B reports
+additionally record exact prompt hashes.
+
+`PromptComparisonEvaluator` composes two existing frozen evaluators with identical
+fixtures, peer mode and model clients. It records static/dynamic sizes and refuses
+pairwise judging when dynamic context hashes differ. Existing graders score both
+outputs. `PairwiseSnapshotJudge` then compares A/B and B/A against frozen evidence,
+without revealing prompt variants, requiring verifiable quotes from each candidate.
+Agreement maps to original/compressed/tie; order disagreement and execution failures
+remain separate. JSON/Markdown reports retain both complete outputs and per-case
+metrics. See the [eval guide](../evals/README.md#original-vs-compressed-prompt-evaluation).
 
 ## Docker / Runtime
 
 - `docker-compose.yml` defines two services:
-    - `api` (built from the repo) — container_name `spider-ai`, exposes `8000:8000`, uses `.env` via `env_file` and depends on `ollama`.
+    - `api` (built from the repo) — container_name `spider-ai`, exposes `8000:8000`, uses `.env` via `env_file`, bind-mounts the repository `data/` directory for SQLite persistence, and depends on `ollama`.
     - `ollama` — image `ollama/ollama:latest`, exposes `11434:11434`, stores models in a Docker volume `ollama-data`.
 
 - `Dockerfile` (API image) key points:
@@ -341,12 +702,12 @@ Key environment variables (in `.env`):
 - `OLLAMA_BASE_URL` — base URL used by the API to reach Ollama. When running via Docker Compose set this to `http://ollama:11434` so the `api` container reaches the `ollama` container on the compose network (using `http://localhost:11434` from inside `api` will not reach the `ollama` container).
 - `OLLAMA_CHAT_MODEL` — model name expected by the code (e.g. `llama3.1:8b`).
 - `OLLAMA_TEMPERATURE` — sampling temperature.
-- `ASSET_PROFILE_CACHE_TTL_SECONDS` — TTL for cached market profile context.
 - `FMP_ENABLED` — enables optional FMP provider calls.
 - `FMP_API_KEY` — API key for Financial Modeling Prep.
 - `FMP_BASE_URL` — FMP API base URL.
-- `FMP_CACHE_TTL_SECONDS` — TTL for cached FMP contexts.
 - `API_V1_PREFIX` — currently `/api/v1`.
+- `SPIDER_AI_DB_PATH` — local SQLite file path; defaults to
+  `<project-root>/data/spider-ai.db`.
 
 ## Local development & common commands
 
@@ -422,7 +783,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 - `app/agents/asset_snapshot/*.py` — package-level Asset Snapshot helpers such as the resolver
 - `app/services/*.py` — service layer (business logic)
 - `app/llm/*.py` — LLM client adapters (Ollama client)
-- `app/market_data/*.py` — yfinance/FMP providers and caches
+- `app/market_data/*.py` — yfinance/FMP providers and normalization
 - `app/agents/asset_snapshot/tools/*.py` — workflow-facing Asset Snapshot tools
 - `tests/test_asset_resolver_live.py` — opt-in live LLM resolver tests
 - `pyproject.toml`, `uv.lock` — dependency declaration and lockfile
