@@ -31,7 +31,26 @@ class DraftAnswer(BaseModel):
     )
 
 
+class DraftCandidate(BaseModel):
+    """A fact of an opinion question. The name comes first, so each is a new one."""
+
+    name: str = Field(
+        description=(
+            "The candidate or point in two to four words without a date, new every time"
+        )
+    )
+    text: str = Field(description="What the filings state about it, in plain words")
+    refs: list[str] = Field(description="Passages that state it, such as E3")
+
+
+class DraftJudgement(DraftAnswer):
+    facts: list[DraftCandidate] = Field(  # type: ignore[assignment]
+        max_length=4, description="The strongest candidates, or points on both sides"
+    )
+
+
 class AnswerFact(BaseModel):
+    candidate: str | None = Field(default=None, description="Of an opinion question")
     text: str
     sources: list[int] = Field(min_length=1)
 
@@ -42,12 +61,15 @@ class AnswerSource(BaseModel):
     exhibit: str | None
     filed: date
     section: str | None
-    url: str
+    url: str = Field(description="Opens the filing at the passage where it can")
     excerpt: str
 
 
 class SecAnswer(BaseModel):
     status: AnswerStatus
+    judgement: str | None = Field(
+        default=None, description="Said first when only an opinion can settle it"
+    )
     facts: list[AnswerFact]
     reading: str | None = Field(description="Our reading of the facts, not a fact")
     missing: str | None
