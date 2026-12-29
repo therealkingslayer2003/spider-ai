@@ -174,10 +174,18 @@ def _answer(result: CompanyAnswer) -> Iterator[Widget]:
     unanswered = answer.status == "insufficient_evidence"
     if unanswered and answer.missing:
         yield text(answer.missing)
+    if answer.judgement:
+        yield text(answer.judgement)
     for fact in answer.facts:
         numbers = "".join(f"[{number}]" for number in fact.sources)
+        name = f"{fact.candidate}: " if fact.candidate else ""
         yield Row(
-            "•", text(Content.assemble((fact.text, LIGHT), (f" {numbers}", GRAY)))
+            "•",
+            text(
+                Content.assemble(
+                    (name, f"bold {WHITE}"), (fact.text, LIGHT), (f" {numbers}", GRAY)
+                )
+            ),
         )
     if answer.reading:
         yield text("Our reading", "heading")

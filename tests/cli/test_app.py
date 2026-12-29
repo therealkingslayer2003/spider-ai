@@ -1,14 +1,15 @@
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from textual.widgets import Input, Static
 
 from app.cli.app import CommandMenu, Header, SpiderApp, Working
-from app.cli.blocks import Block, SourceLink
+from app.cli.blocks import Block, SourceLink, answer_block
 from app.cli.logo import BIG, SMALL, Logo, logo, pixels
 from app.core.exceptions import ServiceError
-from tests.cli.samples import SNAPSHOT, FakeResearch, session
+from tests.cli.samples import ANSWER, SNAPSHOT, FakeResearch, session
 
 
 @asynccontextmanager
@@ -89,6 +90,19 @@ async def test_answer_shows_facts_reading_gap_and_links() -> None:
             assert part in shown
         urls = [link.url for link in app.query(SourceLink)]
         assert urls[0] == "https://www.sec.gov/test-10q.htm"
+
+
+async def test_an_opinion_answer_shows_its_judgement_and_candidates() -> None:
+    fact = ANSWER.answer.facts[0].model_copy(update={"candidate": "Growth"})
+    opinion = ANSWER.answer.model_copy(
+        update={"judgement": "The filings do not rank these.", "facts": [fact]}
+    )
+    async with _chat(FakeResearch()) as (app, pilot):
+        await app.mount(answer_block(replace(ANSWER, answer=opinion)))
+        await pilot.pause()
+        shown = _shown(app)
+        assert "The filings do not rank these." in shown
+        assert "Growth: Revenue grew 12% to $4.1 billion. [1][2]" in shown
 
 
 async def test_unknown_ticker_is_refused_and_not_kept() -> None:
