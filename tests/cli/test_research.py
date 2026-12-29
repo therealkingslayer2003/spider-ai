@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -38,23 +39,27 @@ async def test_stopped_ollama_is_explained(monkeypatch) -> None:
 
 async def test_too_long_name_is_refused_without_a_model_call() -> None:
     with pytest.raises(ServiceError, match="32 characters"):
-        await research.LocalResearch().snapshot("X" * 33)
+        await research.LocalResearch(Path("/nonexistent/.env")).snapshot("X" * 33)
 
 
 async def test_question_without_a_sec_contact_points_to_setup(monkeypatch) -> None:
     monkeypatch.setattr(research, "get_settings", lambda: MagicMock(sec_user_agent=" "))
     with pytest.raises(ServiceError, match="/setup"):
-        await research.LocalResearch().ask("Why?", "TEST")
+        await research.LocalResearch(Path("/nonexistent/.env")).ask("Why?", "TEST")
 
 
 async def test_question_goes_to_the_sec_analyst(monkeypatch) -> None:
-    settings = MagicMock(sec_user_agent="Jane Doe jane@mail.com")
+    settings = MagicMock(
+        sec_user_agent="Jane Doe jane@mail.com", sec_analyst_reword_model="small:3b"
+    )
     monkeypatch.setattr(research, "get_settings", lambda: settings)
-    monkeypatch.setattr(research, "_check_ollama", AsyncMock())
-    local, analyst = research.LocalResearch(), AsyncMock()
+    check = AsyncMock()
+    monkeypatch.setattr(research, "_check_ollama", check)
+    local, analyst = research.LocalResearch(Path("/nonexistent/.env")), AsyncMock()
     local._dependencies = MagicMock(get_sec_analyst=lambda: analyst)
     assert await local.ask("Why?", "TEST") is analyst.answer.return_value
     analyst.answer.assert_awaited_once_with("Why?", "TEST")
+    assert "small:3b" in check.await_args.args
 
 
 def test_snapshot_service_is_built_without_a_request() -> None:

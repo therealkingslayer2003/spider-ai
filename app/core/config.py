@@ -144,6 +144,9 @@ class Settings(BaseSettings):
     sec_analyst_rerank_batch_size: int = Field(default=8, gt=0)
     sec_analyst_rerank_threads: int = Field(default=6, gt=0)
     sec_analyst_table_label_filings: int = Field(default=64, gt=0)
+    # Writes the Asset Snapshot; None follows OLLAMA_CHAT_MODEL and its reasoning.
+    asset_snapshot_model: str | None = None
+    asset_snapshot_reasoning: bool | None = None
     # Writes the cited answer; reasoning None follows OLLAMA_CHAT_REASONING.
     sec_analyst_answer_model: str = "gpt-oss:20b"
     sec_analyst_answer_reasoning: bool | None = None
@@ -171,8 +174,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @property
+    def snapshot_model(self) -> str:
+        return self.asset_snapshot_model or self.ollama_chat_model
+
     @field_validator(
         "ollama_chat_reasoning",
+        "asset_snapshot_model",
+        "asset_snapshot_reasoning",
+        "sec_analyst_answer_reasoning",
         "sec_analyst_check_figures_reasoning",
         "llm_trace_dir",
         mode="before",

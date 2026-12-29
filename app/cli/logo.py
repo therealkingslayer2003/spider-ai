@@ -184,8 +184,12 @@ def logo(art: Art, pose: Pose = "rest") -> Content:
 
 
 def _cell(quarter_pixels: str) -> tuple[str, str]:
-    """One character: its first pixel's shade is the background, the other is drawn."""
-    back = quarter_pixels[0]
+    """One character: one shade is the background, the other is drawn.
+
+    Black is the background where there is any: drawn over gray, it would leave thin
+    gray lines in terminals whose block characters do not fill the whole line height.
+    """
+    back = " " if " " in quarter_pixels else quarter_pixels[0]
     drawn = next((pixel for pixel in quarter_pixels if pixel != back), back)
     quarters = int(
         "".join("1" if pixel != back else "0" for pixel in quarter_pixels), 2

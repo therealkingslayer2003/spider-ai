@@ -132,12 +132,17 @@ and run `make install-cli` again. `make cli` starts the same chat without instal
 | `/snapshot NVDA` | Get the business, peers, drivers and risks of a stock |
 | `/sec NVDA` | Choose a company, then just type questions about its SEC filings |
 | `/sec NVDA Why did margins fall?` | Choose it and ask at once |
+| `/model` | Choose the local model for snapshots and for filings, separately |
 | `/setup` | Add the SEC contact and API keys |
 | `/help`, `/clear`, `/exit` | Show the commands, clear the chat, leave |
 
 `/setup` asks for the SEC contact, the FMP key and the LangSmith key one by one. Keys
 are hidden while you type and go only into `.env`, readable by your user alone. The
 chat then restarts with them; cancelling with `esc` changes nothing.
+
+`/model` lists the chat models installed in Ollama; cloud models are left out. The choice
+applies from the next request and is saved in `.env`. `/model sec gpt-oss:20b` sets one
+without the list.
 
 In a new folder the chat first asks whether you trust it. A yes is saved in
 `~/.spider-ai/trusted_folders.json` and covers the folders inside; a no exits and is not
