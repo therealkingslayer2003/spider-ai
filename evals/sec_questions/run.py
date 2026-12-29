@@ -18,14 +18,14 @@ from app.core.config import get_settings
 from app.domain.schemas.thesis_rag import FilingRetrievalRequest
 from app.llm.prompts.sec_analyst_prompts import REWORD_PROMPT_VERSION
 from evals.sec_questions.models import (
-    CORPORA,
+    SETS,
     SecQuestion,
+    approved_questions,
+    corpora_path,
     load_corpora,
-    load_questions,
+    report_folder,
 )
 from evals.sec_questions.scoring import QuestionScore, score_question
-
-REPORTS = Path("evals/reports/sec_questions")
 
 
 async def score_all(
@@ -33,11 +33,11 @@ async def score_all(
     top_k: int,
     *,
     reword: bool = False,
-    corpora_path: Path = CORPORA,
+    corpora_file: Path,
 ) -> tuple[str, list[QuestionScore]]:
     service = get_filing_retrieval_service()
     search = get_sec_analyst_search()
-    corpora = load_corpora(corpora_path)
+    corpora = load_corpora(corpora_file)
     scores = []
     for question in questions:
         request = FilingRetrievalRequest(
@@ -46,7 +46,7 @@ async def score_all(
             asset=question.asset,
             issuer_cik=question.issuer_cik,
             as_of=question.as_of,
-            corpus=corpora[question.asset],
+            corpus=corpora[question.filing_set],
             top_k=top_k,
         )
         phrases = await search.reword(request) if reword else []
@@ -123,28 +123,31 @@ def main() -> None:
         action="store_true",
         help="also search filing-style phrases written by the local chat model",
     )
-    parser.add_argument("--corpora", type=Path, default=CORPORA)
+    parser.add_argument("--set", choices=SETS, default="v1")
+    parser.add_argument("--corpora", type=Path, help="default: the pinned corpora")
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+", args.run_id):
         parser.error("--run-id takes letters, digits, dots, dashes and underscores")
     top_k = args.top_k or get_settings().sec_analyst_top_k
     split = "holdout" if args.holdout else "development"
-    questions = [
-        q
-        for q in load_questions()
-        if q.split == split and q.review_status == "approved" and q.required_evidence
-    ]
+    questions = [q for q in approved_questions(args.set, split) if q.required_evidence]
     ranking, scores = asyncio.run(
-        score_all(questions, top_k, reword=args.reword, corpora_path=args.corpora)
+        score_all(
+            questions,
+            top_k,
+            reword=args.reword,
+            corpora_file=args.corpora or corpora_path(args.set),
+        )
     )
     run = {
         "run_id": args.run_id,
+        "set": args.set,
         "split": split,
         "top_k": top_k,
         "ranking": ranking,
         "totals": totals(scores),
     }
-    folder = REPORTS / args.run_id
+    folder = report_folder(args.set, args.run_id)
     folder.mkdir(parents=True, exist_ok=True)
     payload = {**run, "scores": [s.model_dump() for s in scores]}
     (folder / "scores.json").write_text(

@@ -3,7 +3,7 @@
 Uses the passages saved by ``evals.sec_questions.passages``. Code scores what code can
 judge: whether the app answered or declined as expected, and whether the cited
 passages hold the needed facts. Whether the wording is right is read by a person: the
-report puts every answer next to its reference.
+report puts every answer next to its reference, and ``traces/`` keeps each model call.
 """
 
 import argparse
@@ -11,18 +11,26 @@ import asyncio
 import json
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from time import perf_counter
 
 from pydantic import BaseModel
 
-from app.api.dependencies import get_sec_answer_writer
+from app.api.dependencies import get_sec_analyst_search, get_sec_answer_writer
 from app.core.config import get_settings
 from app.core.exceptions import ServiceError
 from app.domain.schemas.sec_analyst import SecAnswer
 from app.llm.prompts.sec_answer_prompt import ANSWER_PROMPT_VERSION
-from evals.sec_questions.models import SecQuestion, load_questions
+from app.llm.tracing import llm_stage, llm_trace
+from evals.sec_questions.cost import Cost, measured
+from evals.sec_questions.models import (
+    SETS,
+    SecQuestion,
+    approved_questions,
+    report_folder,
+)
 from evals.sec_questions.passages import load_passages
-from evals.sec_questions.run import REPORTS
 from evals.sec_questions.scoring import _plain, _states
 
 
@@ -36,6 +44,8 @@ class AnswerScore(BaseModel):
     seconds: float
     answer: SecAnswer | None
     error: str | None = None
+    # None in runs from before costs were kept.
+    cost: Cost | None = None
 
     @property
     def status_ok(self) -> bool:
@@ -62,31 +72,42 @@ def _stated(texts: Sequence[str], fact) -> bool:
     return any(_states(_plain(text), fact) for text in texts)
 
 
-async def answer_all(questions: Sequence[SecQuestion]) -> list[AnswerScore]:
+async def answer_all(
+    name: str, questions: Sequence[SecQuestion], traces: Path, parallel: int = 1
+) -> list[AnswerScore]:
+    """``parallel`` above 1 only makes sense for a cloud model."""
     writer = get_sec_answer_writer()
-    scores = []
-    for question in questions:
-        bundle = load_passages(question.case_id)
-        answer, error, started = None, None, perf_counter()
-        try:
-            answer = await writer.write(bundle)
-        except ServiceError as exc:
-            error = str(exc)
-        scores.append(
-            score_answer(
+    search = get_sec_analyst_search()
+    slots = asyncio.Semaphore(parallel)
+
+    async def one(question: SecQuestion) -> AnswerScore:
+        async with slots:
+            bundle = load_passages(name, question.case_id)
+            # Saved passages may be older than the steps that complete them.
+            bundle = await search.complete(bundle)
+            answer, error = None, None
+            trace = traces / f"{question.case_id}.txt"
+            trace.unlink(missing_ok=True)
+            with measured() as cost, llm_trace(trace), llm_stage("answer"):
+                try:
+                    answer = await writer.write(bundle)
+                except ServiceError as exc:
+                    error = str(exc)
+            print(
+                f"{question.case_id:26} {answer.status if answer else error} "
+                f"(expected {question.expected_status}) {cost.seconds}s",
+                flush=True,
+            )
+            return score_answer(
                 question,
                 [item.text for item in bundle.excerpts],
                 answer,
-                seconds=round(perf_counter() - started, 1),
+                seconds=cost.seconds,
                 error=error,
+                cost=cost,
             )
-        )
-        print(
-            f"{question.case_id:26} {answer.status if answer else error} "
-            f"(expected {question.expected_status}) {scores[-1].seconds}s",
-            flush=True,
-        )
-    return scores
+
+    return list(await asyncio.gather(*map(one, questions)))
 
 
 def totals(scores: Sequence[AnswerScore]) -> dict[str, float | int]:
@@ -124,8 +145,11 @@ def render(run: dict, scores: Sequence[AnswerScore]) -> str:
         out += [f"**{s.question}**", "", f"Reference: {s.reference}", ""]
         if s.answer is None:
             continue
+        if s.answer.judgement:
+            out += [s.answer.judgement, ""]
         for fact in s.answer.facts:
-            out.append(f"- {fact.text} {fact.sources}")
+            name = f"**{fact.candidate}:** " if fact.candidate else ""
+            out.append(f"- {name}{fact.text} {fact.sources}")
         if s.answer.reading:
             out += ["", f"Reading: {s.answer.reading}"]
         if s.answer.missing:
@@ -145,26 +169,44 @@ def main() -> None:
     parser.add_argument(
         "--holdout", action="store_true", help="only for the final check"
     )
+    parser.add_argument("--set", choices=SETS, default="v1")
     parser.add_argument("--case", action="append", help="only these questions")
+    parser.add_argument(
+        "--parallel", type=int, default=1, help="questions at once, for cloud models"
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+", args.run_id):
         parser.error("--run-id takes letters, digits, dots, dashes and underscores")
     split = "holdout" if args.holdout else "development"
     questions = [
         q
-        for q in load_questions()
-        if q.split == split and (not args.case or q.case_id in args.case)
+        for q in approved_questions(args.set, split)
+        if not args.case or q.case_id in args.case
     ]
-    scores = asyncio.run(answer_all(questions))
+    folder = report_folder(args.set, args.run_id)
+    started = perf_counter()
+    scores = asyncio.run(
+        answer_all(args.set, questions, folder / "traces", args.parallel)
+    )
     settings = get_settings()
     run = {
         "run_id": args.run_id,
+        "set": args.set,
         "split": split,
         "model": settings.sec_analyst_answer_model,
         "prompt": ANSWER_PROMPT_VERSION,
+        "finished": datetime.now(UTC).isoformat(timespec="seconds"),
+        "wall_seconds": round(perf_counter() - started),
+        "parallel": args.parallel,
+        "settings": {
+            "reword_model": settings.sec_analyst_reword_model,
+            "embedding_model": settings.ollama_embedding_model,
+            "rerank_model": settings.sec_analyst_rerank_model,
+            "rerank_candidates": settings.sec_analyst_rerank_candidates,
+            "check_figures": settings.sec_analyst_check_figures,
+        },
         "totals": totals(scores),
     }
-    folder = REPORTS / args.run_id
     folder.mkdir(parents=True, exist_ok=True)
     payload = {**run, "answers": [s.model_dump(mode="json") for s in scores]}
     (folder / "answers.json").write_text(

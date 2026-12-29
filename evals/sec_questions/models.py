@@ -8,8 +8,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from app.domain.schemas.thesis_rag import FilingCorpusVersion
 
-DATASET = Path("evals/datasets/sec_questions_v1.jsonl")
-CORPORA = Path("evals/datasets/sec_questions_v1.corpora.json")
+DATASETS = Path("evals/datasets")
+REPORTS = Path("evals/reports/sec_questions")
+# Built by ``evals.sec_questions.public``: the questions are not ours to publish.
+PUBLIC_DATA = Path("data/eval-datasets")
+PUBLIC_SETS = ("financebench", "secque")
+# v1: META, NVDA, ETSY, the tuning set. v2: ten companies it was never tuned on.
+SETS = ("v1", "v2", *PUBLIC_SETS)
 
 Split = Literal["development", "holdout"]
 
@@ -36,9 +41,11 @@ class SecQuestion(_Strict):
     case_id: str
     asset: str
     issuer_cik: str
+    # Only when a company is asked about at more than one date.
+    filings: str | None = None
     as_of: AwareDatetime
     split: Split
-    kind: Literal["lookup", "cause", "what_if", "unanswerable"]
+    kind: Literal["lookup", "cause", "what_if", "judgement", "unanswerable"]
     question: str
     expected_status: Literal["answered", "partial_evidence", "insufficient_evidence"]
     reference_answer: str
@@ -55,8 +62,36 @@ class SecQuestion(_Strict):
             raise ValueError("Only an unanswerable question has no needed facts")
         return self
 
+    @property
+    def filing_set(self) -> str:
+        """The key of its filings in the pinned corpora."""
+        return self.filings or self.asset
 
-def load_questions(path: Path = DATASET) -> list[SecQuestion]:
+
+def dataset_path(name: str) -> Path:
+    folder = PUBLIC_DATA if name in PUBLIC_SETS else DATASETS
+    return folder / f"sec_questions_{name}.jsonl"
+
+
+def corpora_path(name: str) -> Path:
+    return DATASETS / f"sec_questions_{name}.corpora.json"
+
+
+def report_folder(name: str, run_id: str) -> Path:
+    """Every set reports on its own, so no score or trace mixes two of them."""
+    return REPORTS / name / run_id
+
+
+def approved_questions(name: str, split: Split) -> list[SecQuestion]:
+    """Drafts never run: a held-out question can only be used once."""
+    return [
+        q
+        for q in load_questions(dataset_path(name))
+        if q.split == split and q.review_status == "approved"
+    ]
+
+
+def load_questions(path: Path) -> list[SecQuestion]:
     questions = [
         SecQuestion.model_validate_json(line)
         for line in path.read_text(encoding="utf-8").splitlines()
@@ -67,8 +102,8 @@ def load_questions(path: Path = DATASET) -> list[SecQuestion]:
     return questions
 
 
-def load_corpora(path: Path = CORPORA) -> dict[str, FilingCorpusVersion]:
-    """The filing set each company's questions were written against."""
+def load_corpora(path: Path) -> dict[str, FilingCorpusVersion]:
+    """The filing sets the questions were written against, by ``filing_set``."""
     return {
         asset: FilingCorpusVersion.model_validate(corpus)
         for asset, corpus in json.loads(path.read_text(encoding="utf-8")).items()

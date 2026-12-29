@@ -19,7 +19,7 @@ from app.core.config import get_settings
 from app.infrastructure.db.filing_metadata_repository import (
     SqlFilingMetadataRepository,
 )
-from evals.sec_questions.models import CORPORA, load_corpora
+from evals.sec_questions.models import SETS, corpora_path, load_corpora
 
 
 async def rebuild(source: Path, out: Path, assets: list[str] | None) -> None:
@@ -56,13 +56,14 @@ async def rebuild(source: Path, out: Path, assets: list[str] | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=CORPORA)
+    parser.add_argument("--set", choices=SETS, default="v1")
+    parser.add_argument("--source", type=Path, help="default: the pinned corpora")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--asset", action="append")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     logging.getLogger("app.agents.asset_thesis.rag.contextualizer").setLevel("INFO")
-    asyncio.run(rebuild(args.source, args.out, args.asset))
+    asyncio.run(rebuild(args.source or corpora_path(args.set), args.out, args.asset))
 
 
 if __name__ == "__main__":
