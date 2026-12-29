@@ -75,8 +75,7 @@ class Setup:
     """One run through the fields; ``None`` as current field means it is finished."""
 
     def __init__(self, env_file: Path) -> None:
-        # Through a link, so that writing does not replace the link with a file.
-        self._env_file = env_file.resolve()
+        self._env_file = env_file
         self._saved = dotenv_values(self._env_file) if self._env_file.exists() else {}
         self._position = 0
         self._answers: dict[str, str] = {}
@@ -113,14 +112,20 @@ class Setup:
         """Write the new values, keep every other line, and return what was written."""
         if not self._answers:
             return {}
-        path = self._env_file
-        if not path.exists():
-            path.touch(mode=_OWNER_ONLY)
-            example = path.with_name(".env.example")
-            if example.exists():
-                shutil.copyfile(example, path)
-        path.chmod(_OWNER_ONLY)
-        for variable, value in self._answers.items():
-            set_key(path, variable, value, quote_mode="auto")
-        path.chmod(_OWNER_ONLY)
+        save_env(self._env_file, self._answers)
         return dict(self._answers)
+
+
+def save_env(path: Path, values: Mapping[str, str]) -> None:
+    """Set these variables and keep every other line; only the user can read it."""
+    # Through a link, so that writing does not replace the link with a file.
+    path = path.resolve()
+    if not path.exists():
+        path.touch(mode=_OWNER_ONLY)
+        example = path.with_name(".env.example")
+        if example.exists():
+            shutil.copyfile(example, path)
+    path.chmod(_OWNER_ONLY)
+    for variable, value in values.items():
+        set_key(path, variable, value, quote_mode="auto")
+    path.chmod(_OWNER_ONLY)
