@@ -117,6 +117,13 @@ def get_ollama_client() -> OllamaChatClient:
     return OllamaChatClient()
 
 
+def get_snapshot_llm_client() -> OllamaChatClient:
+    settings = get_settings()
+    return OllamaChatClient(
+        model=settings.snapshot_model, reasoning=settings.asset_snapshot_reasoning
+    )
+
+
 def get_stock_prompt_builder() -> StockSnapshotPromptBuilder:
     return StockSnapshotPromptBuilder()
 
@@ -131,7 +138,7 @@ def get_snapshot_artifact_persistence_service() -> SnapshotArtifactPersistenceSe
     settings = get_settings()
     return SnapshotArtifactPersistenceService(
         database=get_database(),
-        model=settings.ollama_chat_model,
+        model=settings.snapshot_model,
         prompt_version="stock_snapshot_peer_landscape_v4",
     )
 
@@ -182,7 +189,7 @@ def get_stock_snapshot_subgraph(
         get_company_fundamentals_tool
     ),
     prompt_builder: StockSnapshotPromptBuilder = Depends(get_stock_prompt_builder),
-    llm_client: OllamaChatClient = Depends(get_ollama_client),
+    llm_client: OllamaChatClient = Depends(get_snapshot_llm_client),
 ) -> StockSnapshotSubgraph:
     return StockSnapshotSubgraph(
         company_profile_tool=profile_tool,
@@ -236,7 +243,7 @@ def build_asset_snapshot_service() -> AssetSnapshotService:
         company_peers_tool=get_company_peers_tool(),
         company_fundamentals_tool=get_company_fundamentals_tool(),
         prompt_builder=get_stock_prompt_builder(),
-        llm_client=get_ollama_client(),
+        llm_client=get_snapshot_llm_client(),
     )
     router_graph = get_asset_snapshot_router_graph(
         stock_snapshot_subgraph=subgraph,
@@ -804,3 +811,11 @@ def get_sec_analyst() -> SecAnalyst:
             SecHtmlFilingParser(),
         ),
     )
+
+
+def reload_models() -> None:
+    """Read the settings again and rebuild what holds a snapshot or answer model."""
+    get_settings.cache_clear()
+    get_snapshot_artifact_persistence_service.cache_clear()
+    get_sec_answer_writer.cache_clear()
+    get_sec_analyst.cache_clear()

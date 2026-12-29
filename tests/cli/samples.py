@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 from app.agents.sec_analyst.analyst import CompanyAnswer
 from app.cli.app import Session
+from app.cli.models import Feature, LocalModel
 from app.core.progress import report_step
 from app.domain.schemas.asset_snapshot import (
     AssetType,
@@ -81,6 +82,13 @@ ANSWER = CompanyAnswer(
 )
 
 
+MODELS = [
+    LocalModel("filings:20b", 13.8, thinks=True),
+    LocalModel("plain:latest", 4.0, thinks=False),
+    LocalModel("snapshot:14b", 9.3, thinks=True),
+]
+
+
 class FakeResearch:
     def __init__(
         self,
@@ -109,6 +117,14 @@ class FakeResearch:
         self.calls.append(("ask", question, ticker))
         await self._work()
         return None if ticker == "NOPE" else ANSWER
+
+    async def models(self) -> list[LocalModel]:
+        if self._error is not None:
+            raise self._error
+        return MODELS
+
+    async def use_model(self, feature: Feature, model: LocalModel) -> None:
+        self.calls.append(("model", feature, model.name))
 
     async def close(self) -> None:
         self.closed = True

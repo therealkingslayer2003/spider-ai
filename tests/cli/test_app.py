@@ -242,3 +242,14 @@ async def test_header_with_the_models_stays_while_the_chat_scrolls(size) -> None
         details = str(app.query_one("Header > .small .details", Static).render())
         assert "snapshot:14b" in details and "filings:20b" in details
         assert "/work" in details
+
+
+@pytest.mark.parametrize(("width", "shown"), [(213, True), (140, True), (139, False)])
+async def test_wide_window_says_what_spider_ai_is_for(width, shown) -> None:
+    async with _chat(FakeResearch(), (width, 40)) as (app, pilot):
+        about = app.query_one("#about")
+        assert about.display is shown
+        for part in about.query(Static) if shown else ():
+            assert about.region.contains_region(part.region)
+        await _send(app, pilot, "/help")
+        assert app.query_one("Header > .big").display is False
