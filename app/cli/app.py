@@ -21,6 +21,7 @@ from app.cli import blocks
 from app.cli.commands import (
     Ask,
     ChooseCompany,
+    ChooseModel,
     Command,
     Control,
     InputError,
@@ -29,6 +30,7 @@ from app.cli.commands import (
     parse,
 )
 from app.cli.logo import BIG, SMALL, Logo
+from app.cli.models import FEATURES, Feature, LocalModel, ModelScreen, find_model
 from app.cli.research import Research
 from app.cli.setup import Setup
 from app.cli.theme import GRAY, LIGHT, SPIDER_THEME, WHITE
@@ -58,6 +60,15 @@ class Header(Vertical):
     def __init__(self, session: Session) -> None:
         super().__init__()
         self._session = session
+        self.models: dict[Feature, str] = {
+            "snapshot": session.snapshot_model,
+            "sec": session.filings_model,
+        }
+
+    def show_model(self, feature: Feature, name: str) -> None:
+        self.models[feature] = name
+        for details in self.query(".details").results(Static):
+            details.update(self._details())
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="big"):
@@ -75,6 +86,22 @@ class Header(Vertical):
                     classes="gap",
                 )
                 yield Static(self._details(), classes="details gap")
+            with Vertical(id="about"):
+                yield Static("What is spider-ai for?", classes="name")
+                yield Static(
+                    "Understanding a company before you decide about its stock."
+                )
+                yield Static(
+                    "A snapshot explains the business, its peers, drivers, and risks. "
+                    "Filing Q&A answers your questions from SEC reports and cites "
+                    "its sources.",
+                    classes="gap",
+                )
+                yield Static(
+                    "The models run on your computer. No price predictions "
+                    "or buying advice.",
+                    classes="quiet gap",
+                )
         with Horizontal(classes="small"):
             yield Logo(SMALL, classes="small")
             with Vertical(classes="welcome"):
@@ -82,14 +109,11 @@ class Header(Vertical):
                 yield Static(self._details(), classes="details")
 
     def _details(self) -> Content:
-        session = self._session
-        return Content.assemble(
-            ("Snapshots  ", GRAY),
-            (f"{session.snapshot_model}\n", LIGHT),
-            ("Filings    ", GRAY),
-            (f"{session.filings_model}\n", LIGHT),
-            (_short(session.folder), GRAY),
-        )
+        parts = []
+        for feature, name in FEATURES.items():
+            parts.append((name.ljust(11), GRAY))
+            parts.append((f"{self.models[feature]}\n", LIGHT))
+        return Content.assemble(*parts, (_short(self._session.folder), GRAY))
 
 
 class Working(Static):
@@ -169,7 +193,7 @@ class SpiderApp(App[dict[str, str]]):
     CSS_PATH = "app.tcss"
     TITLE = "spider-ai"
     ENABLE_COMMAND_PALETTE = False
-    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (80, "-wide")]
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (80, "-wide"), (140, "-broad")]
     VERTICAL_BREAKPOINTS = [(0, "-short"), (24, "-tall")]
     BINDINGS = [Binding("ctrl+c", "interrupt", show=False, priority=True)]
 
@@ -291,6 +315,8 @@ class SpiderApp(App[dict[str, str]]):
         self._remember(line)
         if isinstance(action, Control):
             await self._control(action, line)
+        elif isinstance(action, ChooseModel):
+            await self._choose_model(action, line)
         elif isinstance(action, ChooseCompany):
             self.company = action.ticker
             await self._add(
@@ -321,6 +347,49 @@ class SpiderApp(App[dict[str, str]]):
             await self._start_setup(line)
         else:
             await self._add(blocks.question(line), blocks.help_block())
+
+    # Models
+
+    async def _choose_model(self, action: ChooseModel, line: str) -> None:
+        try:
+            models = await self._research.models()
+        except ServiceError as exc:
+            await self._add(blocks.question(line), blocks.failure(str(exc)))
+            return
+        if not models:
+            await self._add(
+                blocks.question(line),
+                blocks.failure("Ollama has no local chat model. Install one first."),
+            )
+        elif action.feature is None or action.model is None:
+
+            async def chosen(choice: tuple[Feature, LocalModel] | None) -> None:
+                if choice is not None:
+                    await self._use_model(*choice, line)
+
+            current = self.query_one(Header).models
+            self.push_screen(ModelScreen(models, current, action.feature), chosen)
+        elif (model := find_model(models, action.model)) is not None:
+            await self._use_model(action.feature, model, line)
+        else:
+            names = ", ".join(model.name for model in models)
+            await self._add(
+                blocks.question(line),
+                blocks.failure(f"No local model {action.model}. Installed: {names}."),
+            )
+
+    async def _use_model(self, feature: Feature, model: LocalModel, line: str) -> None:
+        assert self._startup is not None
+        await asyncio.shield(self._startup)
+        try:
+            await self._research.use_model(feature, model)
+        except OSError as exc:
+            message = f"The .env file could not be written: {exc.strerror}."
+            await self._add(blocks.question(line), blocks.failure(message))
+            return
+        self.query_one(Header).show_model(feature, model.name)
+        message = f"{FEATURES[feature]} now use {model.name}, also after a restart."
+        await self._add(blocks.question(line), blocks.note(message))
 
     # Setup
 
@@ -482,6 +551,9 @@ class SpiderApp(App[dict[str, str]]):
         if isinstance(self.screen, TrustScreen):
             self.exit()
             return
+        if isinstance(self.screen, ModelScreen):
+            self.screen.dismiss(None)
+            return
         field = self.query_one(ChatInput)
         if selected := self.screen.get_selected_text():
             self.copy_to_clipboard(selected)
@@ -508,6 +580,8 @@ class SpiderApp(App[dict[str, str]]):
 
 def _short(folder: Path) -> str:
     home = Path.home()
+    if folder == home:
+        return "~"
     return f"~/{folder.relative_to(home)}" if home in folder.parents else str(folder)
 
 

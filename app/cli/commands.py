@@ -4,7 +4,9 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-CommandName = Literal["snapshot", "sec", "setup", "help", "clear", "exit"]
+from app.cli.models import FEATURES, Feature
+
+CommandName = Literal["snapshot", "sec", "model", "setup", "help", "clear", "exit"]
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,7 @@ class Command:
 COMMANDS = (
     Command("snapshot", "TICKER", "Business, peers, drivers and risks of a stock"),
     Command("sec", "TICKER [question]", "Ask about a company's SEC filings"),
+    Command("model", "", "Choose the models for snapshots and filings"),
     Command("setup", "", "Add your API keys"),
     Command("help", "", "Show what you can do"),
     Command("clear", "", "Clear the chat"),
@@ -52,11 +55,19 @@ class Ask:
 
 
 @dataclass(frozen=True)
+class ChooseModel:
+    """What is None is asked for."""
+
+    feature: Feature | None = None
+    model: str | None = None
+
+
+@dataclass(frozen=True)
 class Control:
     name: Literal["setup", "help", "clear", "exit"]
 
 
-Action = Snapshot | ChooseCompany | Ask | Control
+Action = Snapshot | ChooseCompany | ChooseModel | Ask | Control
 
 
 def parse(line: str, company: str | None) -> Action:
@@ -86,6 +97,12 @@ def parse(line: str, company: str | None) -> Action:
         ticker = ticker.upper()
         question = question.strip()
         return Ask(question, ticker) if question else ChooseCompany(ticker)
+    if command.name == "model":
+        name, _, model = rest.lower().partition(" ")
+        feature = next((feature for feature in FEATURES if feature == name), None)
+        if name and feature is None:
+            raise InputError("Say which one: /model snapshot or /model sec.")
+        return ChooseModel(feature, model.strip() or None)
     return Control(command.name)
 
 

@@ -13,11 +13,24 @@ Header.-talking > .small, .-narrow Header > .small, .-short Header > .small {
 .logo.small { width: 14; height: 5; margin-right: 2; }
 .welcome { width: 1fr; height: auto; }
 .big > .welcome { margin-top: 2; }
+#about {
+    display: none; width: 1fr; height: 13; padding: 2 2 0 3; border-left: solid $line;
+}
+.-broad #about { display: block; }
 .name { color: $strong; text-style: bold; }
 .details { text-wrap: nowrap; text-overflow: ellipsis; }
 
 TrustScreen { padding: 1 2; }
 #trust { height: auto; max-width: 80; }
+
+ModelScreen { padding: 1 2; }
+#models {
+    height: auto; max-height: 1fr; margin-top: 1; padding: 0; border: none;
+    background: $background; scrollbar-size-vertical: 1;
+}
+#models:focus { border: none; background-tint: transparent; }
+#models > .option-list--option-highlighted { background: $panel; color: $strong; }
+#model-keys { margin-top: 1; }
 
 Block { height: auto; margin-bottom: 1; max-width: 104; }
 Working { height: auto; margin-bottom: 1; padding: 0 1; }

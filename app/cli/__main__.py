@@ -26,13 +26,13 @@ def main() -> None:
         # The launcher moves to the project folder and passes on where it was called.
         folder=Path(os.environ.get("SPIDER_AI_FOLDER") or Path.cwd()),
         trusted=TrustedFolders(settings.spider_ai_trust_path),
-        snapshot_model=settings.ollama_chat_model,
+        snapshot_model=settings.snapshot_model,
         filings_model=settings.sec_analyst_answer_model,
     )
     welcome = (
         "Saved, and restarted with your keys." if _AFTER_SETUP in sys.argv else None
     )
-    saved = SpiderApp(LocalResearch(), session, welcome=welcome).run()
+    saved = SpiderApp(LocalResearch(_ENV_FILE), session, welcome=welcome).run()
     if saved:
         restart(saved)
 

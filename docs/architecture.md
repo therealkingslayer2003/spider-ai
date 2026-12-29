@@ -46,6 +46,7 @@ app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.p
   - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
   - `setup.py` holds the `/setup` fields and writes `.env` in one go at the end. The app then returns the saved values and `__main__.py` replaces the process, because settings and services are cached. Values never reach the chat, the input history or the log.
   - `trust.py` asks once per launch folder and remembers a yes in the user's home (`SPIDER_AI_TRUST_PATH`). Nothing reads files from that folder yet; a feature that does must rely on this answer.
+  - `models.py` is the `/model` list. `LocalResearch.use_model` saves `ASSET_SNAPSHOT_MODEL` or `SEC_ANALYST_ANSWER_MODEL` with its reasoning switch in `.env`, and `reload_models` in the composition root rebuilds only the services that hold a model, so the chat goes on without a restart. The SEC question rewording and Thesis stay on `OLLAMA_CHAT_MODEL`.
   - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
   - A new feature needs a command, an action, a `Research` method and a block.
 - **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.
