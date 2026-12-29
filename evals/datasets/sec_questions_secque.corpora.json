@@ -1,0 +1,34 @@
+{
+  "AAPL-2024-08-04": {
+    "corpus_id": "sec-corpus-1aab7d98a03fd3deadff492dba466ad0a85885bfddec0b674cadc739fc17adcb",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "TSLA-2024-01-31": {
+    "corpus_id": "sec-corpus-0395f1a1016c0dd04fbe6ab448d01121d7234812e8849dcd6ed64b7920d477a8",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "PG-2024-08-07": {
+    "corpus_id": "sec-corpus-f8d7625bbc47a246f98f09a2740f36fdfab2c343e67e1028b26479b032c71bc4",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AAPL-2022-10-30": {
+    "corpus_id": "sec-corpus-a726520aac6293e66ef1869aa3e3bf2427ea5b08eacc91dd3c1e9014eec8035a",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "AXP-2024-02-11": {
+    "corpus_id": "sec-corpus-ef498565f5f113a197540f26b6705f645102a188815a3959cc5749da5c60c045",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "JNJ-2024-02-18": {
+    "corpus_id": "sec-corpus-47f2ed053fdfe5639f8f15afd8c02c40f94ce2bfed801f50ff8754aa7800dbfd",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "PFE-2024-08-07": {
+    "corpus_id": "sec-corpus-048992d9dd9dc52f65ae71c7a301f5cd58a53332d5885e21dfc14ed14fb087b2",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  },
+  "KO-2024-08-01": {
+    "corpus_id": "sec-corpus-ae2485f0480f4bf8c49878e7a797548b3a0be24bedaf3f3d1178eb51b53048d8",
+    "index_version": "sec-index-19098ae62af15665342cf4e199578489c2368f3073b41bb9c8db0337e0f9fb5a"
+  }
+}

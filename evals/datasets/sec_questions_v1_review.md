@@ -87,10 +87,10 @@ Less than before. Lower Quest sales pulled Reality Labs revenue down 6% in the t
 
 **7. What is Meta's biggest bet right now?** (Explanation)
 
-AI. Meta is putting significant money into generative AI, AI agents and superintelligence, mostly through data centers and servers, and expects this to keep rising. Planned 2026 capital spending is $135-145 billion.
+AI. Meta says it is moving investment from Reality Labs to other priority areas, primarily AI. It plans $135-145 billion of capital spending in 2026 to support its AI efforts and core business, against $18-19 billion of expected Reality Labs losses.
 
 - Source: 10-Q, 2026-10-22; 8-K EX-99.1, 2026-10-21
-- Note: Based on your own question about the biggest stake. "Biggest" is a judgement drawn from the spending, so the answer should say so.
+- Note: Based on your own question about the biggest stake. The filings never say "biggest bet": it is a judgement drawn from the spending and from Meta calling AI the main priority area it moves investment to, so the answer should say so.
 
 **8. How much money does Instagram make compared with WhatsApp?** (Can't be answered)
 

@@ -1,0 +1,82 @@
+{"set": "financebench", "run_id": "first", "case_id": "fb_amcr_01079", "grade": "flaw", "reason": "Companies right, fiscal years wrong: 1 August 2022 is fiscal 2023; the India deal was only signed, in fiscal 2024.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amcr_01148", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amcr_01928", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amcr_01930", "grade": "wrong", "reason": "Gave the Flexibles segment's 1% for the whole group, which was flat.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_00563", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_00757", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_00917", "grade": "flaw", "reason": "Main cause right. Adds lower Gaming revenue, which is the fourth quarter; for the year it grew 21%.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_00995", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_01198", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amd_01279", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_amzn_08286", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_axp_01028", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_axp_01351", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_axp_01964", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_axp_01981", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ba_00464", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ba_00494", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ba_00585", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ba_01091", "grade": "flaw", "reason": "Names the 737 MAX accidents only in general and wrongly says material importance is not stated.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ba_01290", "grade": "flaw", "reason": "Airlines right; the U.S. government, 40% of revenue, is missing.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_bby_00288", "grade": "declined", "reason": "Wrote $1,874M to $1,093M twice. Removed because the table prints 'July 29, 2023', not '2024'.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_bby_00460", "grade": "flaw", "reason": "907 against 930 counts Best Buy-branded stores only; with all brands 969 against 982. Not said.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_bby_01077", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_bby_01275", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_bby_01902", "grade": "wrong", "reason": "Highest revenue (Computing, $3.67B, correct) instead of fastest growth (Entertainment, 9%).", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_cvs_01107", "grade": "declined", "reason": "Retry had five cited facts, three passing every check. The empty first attempt was kept: it had one problem, the retry two.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_cvs_01244", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_fl_00839", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_00651", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_00669", "grade": "flaw", "reason": "Causes right. 67.3% and 68.2% removed (no % sign in the column), so the answer is marked partial.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_01484", "grade": "flaw", "reason": "3.0% and (0.6)% right, but called 'adjusted operational'; they are the reported figures.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_01487", "grade": "declined", "reason": "Retry had 20.1% and 20.0%. Removed because the 'Percent to Sales' column prints 20.1 without a % sign.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_01488", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_01490", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_jnj_01491", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mgm_00382", "grade": "flaw", "reason": "Right region. '$3,142,308' is in thousands and the answer does not say so.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mgm_01254", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mgm_01912", "grade": "flaw", "reason": "Right region. '$673,593 (in millions)' is 1,000 times too high: the table is in thousands.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mmm_01226", "grade": "flaw", "reason": "19.1% from 20.8% removed because '3M' was read as 3 million.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mmm_01858", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_mmm_01865", "grade": "wrong", "reason": "Named Transportation and Electronics; it grew 1.2% organically. Consumer fell 0.9%. The 2022 table was not found.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_msft_04700", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pep_00735", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pep_01009", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pep_01474", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pep_01476", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pep_01482", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pfe_00702", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_pfe_02416", "grade": "flaw", "reason": "Trillium and Array right, but Array was bought in 2019, not 2020. King is an old deal. Therachon not found.", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ulta_00601", "grade": "flaw", "reason": "Main causes right. First attempt was fully right; a false alarm on '2022' forced a rewrite that turned 'deleverage' into a reduction.", "part": "check", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ulta_00603", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "financebench", "run_id": "first", "case_id": "fb_ulta_00606", "grade": "declined", "reason": "Did not connect 'wages' with the filing's 'store payroll and benefits' (E3, E9 say it weighed more).", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com027", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com028", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com029", "grade": "flaw", "reason": "Amounts right. Says 23% growth since 2020; that is 2021 against 2020.", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com030", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com157", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_com159", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri009", "grade": "flaw", "reason": "Lists balances. The model wrote 20 facts; only the first five are kept, so buybacks and dividends were cut.", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri052", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri053", "grade": "wrong", "reason": "Presents App Store risks from the 2023 10-K, about other investigations, as effects of the 2024 DOJ lawsuit. The DOJ passage was supplied (E1).", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri054", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri055", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri056", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_aapl_ri060", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_axp_com021", "grade": "declined", "reason": "First attempt had three right amounts. The retry, with none that pass, was kept because both had two problems.", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_jnj_ri046", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_jnj_ri051", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri029", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri030", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri031", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri032", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri061", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri063", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_ko_ri066", "grade": "flaw", "reason": "The petition is right; the planned appeal is missing.", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_pfe_com166", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_pfe_com171", "grade": "wrong", "reason": "Main figures missing. The retry had both ($2,696M, $2,648M), but the first attempt was kept: one problem against two.", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_pg_ri015", "grade": "flaw", "reason": "Walmart's share right; says the risk has not grown. The top ten customers went from 39% to 42%, not found.", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_pg_ri044", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_tsla_ra158", "grade": "right", "reason": "", "part": "tune", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_tsla_ra159", "grade": "right", "reason": "", "part": "check", "graded_by": "claude"}
+{"set": "secque", "run_id": "first", "case_id": "sq_tsla_ra166", "grade": "declined", "reason": "Had $145M. Calculated figures are not allowed; the retry then declined instead of giving both balances.", "part": "check", "graded_by": "claude"}
