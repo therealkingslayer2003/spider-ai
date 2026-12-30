@@ -341,7 +341,7 @@ Live LLM resolver tests are opt-in because they call the configured Ollama
 model:
 
 ```bash
-RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py -m live_llm -vv
+RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/asset_snapshot/test_resolver_live.py -m live_llm -vv
 ```
 
 ## Asset Snapshot Evals
@@ -444,19 +444,23 @@ app/
   main.py               # FastAPI app factory
   api/v1/               # HTTP layer — routers and endpoints
   cli/                  # Terminal interface over the same services
-  agents/               # Agent packages, including Asset Snapshot graphs/tools
+  composition/          # Builds the services, one file per feature
+  workflows/            # One folder per AI workflow: graph or steps, prompts, schemas, service
+    asset_snapshot/
+    sec_analyst/
+    chat/
+  filings/              # SEC filing parsing, indexing, search, reranking
+  grounding/            # Structured generation and number checks
   core/                 # Config, logging, exceptions
-  domain/schemas/       # Pydantic request/response models
+  infrastructure/db/    # SQLite models, DAOs, migrations
+  domain/schemas/       # Pydantic contracts several packages use
   llm/                  # LLM provider abstractions
   market_data/          # yfinance/FMP providers and normalization
-  services/             # Business logic
-  agents/.../tools/     # Workflow-facing Asset Snapshot tools
 
-tests/                            # pytest suite (25 tests)
-  test_health.py
-  test_chat.py
-  test_asset_snapshot_service.py
-  test_prompt_builder.py
+evals/                            # Quality checks with real models, one folder per feature
+  common/                         # Judge client and settings
+
+tests/                            # pytest suite, in folders that mirror app/
 
 scripts/
   pre-push                        # Git pre-push hook (cross-platform sh)
@@ -475,8 +479,11 @@ uv run ruff format app/ tests/
 # Check without changes
 uv run ruff format --check app/ tests/
 
+# Lint, and check which package may import which
+make lint
+
 # Lint and auto-fix
-uv run ruff check --fix app/ tests/
+make lint-fix
 ```
 
 A pre-push git hook runs the format check automatically before every push. To install it:

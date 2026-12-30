@@ -144,7 +144,7 @@ Install and verify the evaluation dependency and CLI:
 ```sh
 uv sync --group eval
 .venv/bin/python -m evals.thesis_rag.run --help
-.venv/bin/pytest -q tests/evals/test_thesis_rag_eval_skeleton.py tests/evals/test_thesis_rag_stage3.py
+.venv/bin/pytest -q tests/thesis/evals/test_thesis_rag_eval_skeleton.py tests/thesis/evals/test_thesis_rag_stage3.py
 ```
 
 The current stage-two dataset has exactly 30 distinct questions: ten per issuer, 21
@@ -186,7 +186,7 @@ evidence set is correct. New cases should start as `pending_manual_review`.
 
 ```sh
 .venv/bin/python -m evals.thesis_rag.verify_gold_dataset
-.venv/bin/pytest -q tests/evals/test_thesis_rag_gold_dataset.py
+.venv/bin/pytest -q tests/thesis/evals/test_thesis_rag_gold_dataset.py
 # Rebuild only after changing the curated cases or source documents:
 .venv/bin/python -m evals.thesis_rag.build_gold_dataset
 ```

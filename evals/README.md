@@ -56,10 +56,10 @@ is a sentence copied from a filing, listed in
 `sec_questions_v1.corpora.json` in the local database.
 
 ```bash
-.venv/bin/python -m evals.sec_questions.run --run-id base
+.venv/bin/python -m evals.sec_analyst.run --run-id base
 # Compare a setting without editing .env
 SEC_ANALYST_RERANK_ENABLED=false \
-  .venv/bin/python -m evals.sec_questions.run --run-id no_rerank
+  .venv/bin/python -m evals.sec_analyst.run --run-id no_rerank
 ```
 
 The top 20 passages are scored, as many as the answer step will read; `--top-k`
@@ -68,8 +68,8 @@ from the stored filings and pass it with `--corpora`. A new index replaces the o
 so point `SPIDER_AI_DB_PATH` and `SPIDER_AI_CHROMA_PATH` at a copy to compare two:
 
 ```bash
-.venv/bin/python -m evals.sec_questions.index --out /tmp/corpora.json
-.venv/bin/python -m evals.sec_questions.run --run-id new --corpora /tmp/corpora.json
+.venv/bin/python -m evals.sec_analyst.index --out /tmp/corpora.json
+.venv/bin/python -m evals.sec_analyst.run --run-id new --corpora /tmp/corpora.json
 ```
 
 Add `--reword` to also search the filing-style phrases the local chat model writes
@@ -92,12 +92,12 @@ FinanceBench questions", never as a FinanceBench score.
 
 ```bash
 # Download the pinned benchmark and join it with our notes
-.venv/bin/python -m evals.sec_questions.public --set financebench build
+.venv/bin/python -m evals.sec_analyst.public --set financebench build
 # Index the filings the app itself would pick on each question's date
-.venv/bin/python -m evals.sec_questions.public --set financebench index
+.venv/bin/python -m evals.sec_analyst.public --set financebench index
 # The one fair run: search, then answers
-.venv/bin/python -m evals.sec_questions.passages --set financebench --holdout
-.venv/bin/python -m evals.sec_questions.answers --set financebench --holdout --run-id first
+.venv/bin/python -m evals.sec_analyst.passages --set financebench --holdout
+.venv/bin/python -m evals.sec_analyst.answers --set financebench --holdout --run-id first
 ```
 
 - **The wording is the benchmark's own**, including "FY22". Three Ulta questions and one
@@ -173,12 +173,12 @@ new questions, three runs each, and left out: it did not help reliably.
 
 #### Which model rewords the question
 
-`python -m evals.sec_questions.rewording` compares local models on 33 tuning questions:
+`python -m evals.sec_analyst.rewording` compares local models on 33 tuning questions:
 the 23 above and ten written for this test, whose everyday words are far from the
 filing's ([`sec_questions_rewording.jsonl`](datasets/sec_questions_rewording.jsonl)).
 
 ```bash
-.venv/bin/python -m evals.sec_questions.rewording --run-id a --models none granite4.2:3b
+.venv/bin/python -m evals.sec_analyst.rewording --run-id a --models none granite4.2:3b
 ```
 
 Questions with every needed fact in the top 20, average of three rounds (five more for
@@ -259,10 +259,10 @@ The answers are tested on the same questions. Search runs once and is saved, so 
 and prompts can be compared on identical passages:
 
 ```bash
-.venv/bin/python -m evals.sec_questions.passages
-.venv/bin/python -m evals.sec_questions.answers --run-id base
+.venv/bin/python -m evals.sec_analyst.passages
+.venv/bin/python -m evals.sec_analyst.answers --run-id base
 SEC_ANALYST_ANSWER_MODEL=qwen3:14b \
-  .venv/bin/python -m evals.sec_questions.answers --run-id qwen
+  .venv/bin/python -m evals.sec_analyst.answers --run-id qwen
 ```
 
 Code counts what it can judge: answered or declined as expected, and needed facts among
@@ -273,7 +273,7 @@ search change.
 #### Which answers are right?
 
 ```bash
-.venv/bin/python -m evals.sec_questions.grade --set financebench --run-id first
+.venv/bin/python -m evals.sec_analyst.grade --set financebench --run-id first
 ```
 
 `grade.py` has a second model (`EVAL_SEC_JUDGE_MODEL`, default `gemma4:31b-cloud`) read
@@ -303,7 +303,7 @@ judge, never a judged run with a hand-graded one.
 #### One page per eval
 
 ```bash
-.venv/bin/python -m evals.sec_questions.report --run first --name 2026-12-28_first \
+.venv/bin/python -m evals.sec_analyst.report --run first --name 2026-12-28_first \
   --findings findings.md
 ```
 
@@ -316,7 +316,7 @@ locally and report none.
 
 #### Questions only an opinion can settle
 
-`python -m evals.sec_questions.judgement --run-id a [--holdout]` answers
+`python -m evals.sec_analyst.judgement --run-id a [--holdout]` answers
 [22 questions](datasets/sec_questions_judgement.jsonl): 16 opinions and six traps that sound
 like one but are settled by a figure ("best-selling product"). They were written from the
 filings and are not reviewed by a person yet. Both halves have been read by now, so the next
@@ -382,7 +382,7 @@ one about NVIDIA's stock is declined.
 #### Are figures given to the right thing?
 
 ```bash
-.venv/bin/python -m evals.sec_questions.figures [--model NAME] [--reasoning low] [--every N]
+.venv/bin/python -m evals.sec_analyst.figures [--model NAME] [--reasoning low] [--every N]
 ```
 
 A cited figure can be printed in the passage and still be misread. `FigureReader` has the
@@ -430,7 +430,7 @@ two wordings of this error one is caught.
 #### Are the table labels right?
 
 ```bash
-.venv/bin/python -m evals.sec_questions.table_labels
+.venv/bin/python -m evals.sec_analyst.table_labels
 ```
 
 The model gets each table number beside its column heading. Many numbers in a 10-K or
@@ -643,7 +643,7 @@ frozen providers into real production tools and assembles the real graph runner.
 ### 5. Production capability tools
 
 The frozen providers are injected into the real
-[`CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`](../app/agents/asset_snapshot/tools/__init__.py).
+[`CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`](../app/workflows/asset_snapshot/tools/__init__.py).
 The eval harness therefore exercises the same provider-facing contracts and
 normalized domain contexts as the application.
 
@@ -653,18 +653,18 @@ case cannot receive another case's cached evidence, even for the same ticker.
 Repeated calls within one execution can reuse successful normalized results;
 empty results remain retryable. Peer cache entries include enrichment, not just
 the discovered identities. Expiry and fresh mocked vendor requests are covered
-by [`test_tool_caching.py`](../tests/test_tool_caching.py).
+by [`test_tool_caching.py`](../tests/asset_snapshot/test_tool_caching.py).
 
 The tools remain production code. The eval layer does not create alternative
 benchmark-specific tool behavior or pass raw fixture JSON to the model.
 
 ### 6. Production graph execution
 
-The real [`StockSnapshotSubgraph`](../app/agents/asset_snapshot/stock/graph.py)
+The real [`StockSnapshotSubgraph`](../app/workflows/asset_snapshot/stock/graph.py)
 is injected into the real
-[`AssetSnapshotRouterGraph`](../app/agents/asset_snapshot/router/graph.py), then
+[`AssetSnapshotRouterGraph`](../app/workflows/asset_snapshot/router/graph.py), then
 invoked through
-[`AssetSnapshotGraphRunner`](../app/agents/asset_snapshot/runner.py).
+[`AssetSnapshotGraphRunner`](../app/workflows/asset_snapshot/runner.py).
 
 This preserves production orchestration, missing-data behavior, `data_scope`
 selection, prompt generation, structured LLM invocation, Pydantic validation,
@@ -673,14 +673,14 @@ and context-aware finalization. Only external market-data dependencies are froze
 ### 7. Generation and production validation
 
 The stock subgraph uses the production
-[`StockSnapshotPromptBuilder`](../app/llm/prompts/feature_snapshot_prompt_builder.py)
+[`StockSnapshotPromptBuilder`](../app/workflows/asset_snapshot/prompts/builder.py)
 and a `BaseChatModelClient`. Production output must validate against
-[`StockAssetSnapshot`](../app/domain/schemas/asset_snapshot.py).
+[`StockAssetSnapshot`](../app/workflows/asset_snapshot/schemas.py).
 
 #### Peer-context ablation
 
 The builder projects full enriched peer evidence into prompt-only fields via
-[`CompanyPeerPromptProjection`](../app/llm/prompts/company_peer_projection.py).
+[`CompanyPeerPromptProjection`](../app/workflows/asset_snapshot/prompts/peer_projection.py).
 Production and evals default to `compact`; this keeps ticker, name, sector,
 industry, and literal opening business text. Summaries have a 1,200-character,
 five-sentence budget, with a word-boundary fallback. Short summaries are preserved
@@ -718,9 +718,9 @@ DEBUG logs show `snapshot_prompt.peer_context` (count, characters, mode).
 Native model traces can expose token-usage metadata. Character reduction
 does not prove quality improvement or that the full prompt fits the context window.
 
-[`test_peer_prompt_projection.py`](../tests/test_peer_prompt_projection.py) covers
+[`test_peer_prompt_projection.py`](../tests/asset_snapshot/test_peer_prompt_projection.py) covers
 field whitelisting, truncation, missing profiles, provenance, and retained peers.
-[`test_evals_execution.py`](../tests/test_evals_execution.py) checks mode wiring,
+[`test_snapshot_execution.py`](../tests/evals/test_snapshot_execution.py) checks mode wiring,
 full evidence preservation through cache reuse, and one mocked generation call
 per run. Existing fixture contents and semantic expectations are not rewritten.
 
@@ -824,9 +824,9 @@ Report interpretation:
 
 The initial one-case pilot and its inconclusive pairwise result are documented in
 the [compression audit](../docs/asset_snapshot_prompt_compression.md#local-pilot-2026-09-16).
-[`test_prompt_compression.py`](../tests/test_prompt_compression.py) checks instruction
+[`test_prompt_compression.py`](../tests/asset_snapshot/test_prompt_compression.py) checks instruction
 coverage, matching schema examples/current policy, and unchanged dynamic context.
-[`test_prompt_comparison.py`](../tests/test_prompt_comparison.py) checks A/B isolation,
+[`test_prompt_comparison.py`](../tests/evals/test_prompt_comparison.py) checks A/B isolation,
 two-order decisions/ties, quote validation, controlled failures, CLI wiring, and reports.
 
 ### 8. Deterministic graders
@@ -909,10 +909,10 @@ prompt and is instructed not to use current market knowledge. It may use only th
 permitted stable secondary knowledge described above. Literal quote verification
 checks attribution to output, not factual truth: semantic judgments still need review.
 
-[`asset_snapshot/eval_llm.py`](asset_snapshot/eval_llm.py) provides
+[`common/judge_client.py`](common/judge_client.py) provides
 `EvalOllamaClient`, allowing `EVAL_JUDGE_MODEL` and `EVAL_JUDGE_BASE_URL` to be
 configured independently from the generation model.
-[`asset_snapshot/config.py`](asset_snapshot/config.py) loads those values from
+[`common/config.py`](common/config.py) loads those values from
 the process environment or the project `.env` file. Process environment values
 take precedence; empty values fall back to `OLLAMA_CHAT_MODEL` and
 `OLLAMA_BASE_URL`.
@@ -962,9 +962,9 @@ NON-BASELINE / UNREVIEWED DATASET RUN
 
 The normal test suite never calls live providers or a real judge model:
 
-- [`test_evals_dataset.py`](../tests/test_evals_dataset.py) tests schema and review gates.
-- [`test_evals_execution.py`](../tests/test_evals_execution.py) tests frozen production execution and reporting.
-- [`test_evals_graders.py`](../tests/test_evals_graders.py) tests deterministic graders and structured judge parsing.
+- [`test_snapshot_dataset.py`](../tests/evals/test_snapshot_dataset.py) tests schema and review gates.
+- [`test_snapshot_execution.py`](../tests/evals/test_snapshot_execution.py) tests frozen production execution and reporting.
+- [`test_snapshot_graders.py`](../tests/evals/test_snapshot_graders.py) tests deterministic graders and structured judge parsing.
 
 ## Logging and troubleshooting
 

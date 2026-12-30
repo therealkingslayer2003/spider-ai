@@ -2,7 +2,7 @@
 
 ## Isolated LangGraph workflow (stage 5)
 
-`SecFilingRagGraph` in `app/agents/asset_thesis/rag/graph.py` compiles a
+`SecFilingRagGraph` in `app/workflows/asset_thesis/rag/graph.py` compiles a
 four-node workflow: `prepare_corpus` → `retrieve` → `build_context` →
 `generate`. Each node delegates to the existing independent service. The caller
 provides a fixed asset, issuer, research ID, `as_of`, document-version selection,
@@ -28,7 +28,7 @@ retrieval, and fixed-evidence analytical generation. The Thesis analysis
 subgraphs use retrieval and packing through `SectionRetriever`; the isolated
 `SecFilingRagGraph` is not part of the Thesis endpoint.
 
-`app/domain/schemas/thesis_rag.py` holds filing-document, parsed-block, chunk,
+`app/filings/schemas.py` holds filing-document, parsed-block, chunk,
 corpus-manifest, and retrieved-evidence contracts. One accession may contain a
 primary HTML document and multiple exhibit documents, each with its own ID,
 filename, source URL, and content version. `published_at` records when the
@@ -44,7 +44,7 @@ a different index version creates a new corpus ID. Evidence excerpts carry the
 source locator needed for citations. Vector matches retain Chroma's distance
 unchanged, with lower values representing closer matches.
 
-`app/agents/asset_thesis/rag/capabilities.py` defines the ports for parsing,
+`app/filings/capabilities.py` defines the ports for parsing,
 splitting, embeddings, raw-file storage, SQL metadata, and vector indexing.
 `services.py` exposes independent ingestion and retrieval entry points for
 future CLI commands, tests, and graph nodes. `ingest_documents` accepts
@@ -164,7 +164,7 @@ changing the embedding model does not re-cut the filings.
 
 ### SEC analyst search
 
-`SecAnalystSearch` (`app/agents/sec_analyst/search.py`) runs fixed steps: reword the
+`SecAnalystSearch` (`app/workflows/sec_analyst/search.py`) runs fixed steps: reword the
 question, search every wording, merge by rank, rerank, keep `SEC_ANALYST_TOP_K` (20)
 passages. The reranker is
 [`gte-reranker-modernbert-base`](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base)
@@ -234,7 +234,7 @@ one as partial. If the sorting call fails, the question is treated as an ordinar
 
 ### SEC analyst answers
 
-`SecAnswerWriter` (`app/agents/sec_analyst/answer.py`) packs the 20 passages (about
+`SecAnswerWriter` (`app/workflows/sec_analyst/answer.py`) packs the 20 passages (about
 6,000 tokens) and asks `SEC_ANALYST_ANSWER_MODEL` once for four things: facts with the
 passages that state them, a reading, whether the question was answered, and what is
 missing. `checks.py` then tests the draft. A fact must cite supplied passages, and those
@@ -254,7 +254,7 @@ together with what the figure really is, and a fact still misread after that is 
 the reading that may rest on it. The reader corrects nothing itself. An earlier version
 that compared all facts in one call and rewrote them spoiled about as many as it fixed. If
 the call fails, the answer is used as it is. `SEC_ANALYST_CHECK_FIGURES` turns it off, and
-`evals.sec_questions.figures` measures whether another model is good enough at it.
+`evals.sec_analyst.figures` measures whether another model is good enough at it.
 
 Below a table a filing often explains only the changes: "revenue from government
 customers increased by $513 million". Search finds that paragraph by its words and can
@@ -354,7 +354,7 @@ The no-lookahead guarantee stays with each run, not with the corpus ID:
 - retrieval rejects a corpus whose `as_of` is after the request `as_of` and
   still checks every member document's `published_at` against the request.
 
-For MA, a second `tests.rag.thesis_prepare_cli` run with a later `as_of` and no
+For MA, a second `tests.thesis.rag.thesis_prepare_cli` run with a later `as_of` and no
 new filings returns the same corpus ID without embedding (13 s instead of 32 s
 end to end, including SEC and market-data fetches). Reuse across days depends on
 removing SEC's rotating edge script before hashing (see Storage above); without
@@ -473,7 +473,7 @@ matching `metadata.json`, then pass that folder name to `--fixture`. Inspect MA
 without writing storage after tokenizer setup:
 
 ```sh
-.venv/bin/python -m tests.rag.test_inspect_thesis_rag_cli --fixture MA --show 5
+.venv/bin/python -m tests.filings.test_inspect_filings_cli --fixture MA --show 5
 ```
 
 Add `--index` to store and index it using the fixture's `as_of` time. This
@@ -497,13 +497,13 @@ establish retrieval quality.
 To write an explicit debug record of an indexing run, run:
 
 ```sh
-.venv/bin/python -m tests.rag.test_inspect_thesis_rag_cli \
+.venv/bin/python -m tests.filings.test_inspect_filings_cli \
   --fixture MA --index --dump-debug --show 5
 ```
 
-The flag is available only in `tests/rag/test_inspect_thesis_rag_cli.py`, defaults off,
+The flag is available only in `tests/filings/test_inspect_filings_cli.py`, defaults off,
 and requires indexing. It creates a unique directory under
-`tests/rag/rag_pipeline_test_runs/` with sanitized document metadata, parsed
+`tests/filings/rag_pipeline_test_runs/` with sanitized document metadata, parsed
 blocks, chunk plaintext, counts, processing versions, timings, and embedding
 and index summaries. Each run also writes `pipeline.log` with the RAG INFO,
 DEBUG, and ERROR records, including a traceback on failure. The file handler
@@ -560,14 +560,14 @@ round trips, exhibit provenance, repeated writes, corpus isolation, byte
 integrity, `as_of` filtering, incomplete coverage, and interrupted-write
 recovery. The full test suite passed (518 passed, 11 skipped); targeted mypy
 passed. Ruff passed for changed files. Repository-wide Ruff still reports the
-pre-existing `UP042` in `app/domain/schemas/asset_snapshot.py`; with that
+pre-existing `UP042` in `app/workflows/asset_snapshot/schemas.py`; with that
 rule ignored, the whole `app/` and `tests/` tree passes. Chroma emits one
 upstream Python 3.14 deprecation warning in the test suite.
 
 ## Retrieval and analytical generation
 
 The baseline has three independently callable components under
-`app/agents/asset_thesis/rag/`. `SecFilingRetrievalService.retrieve` accepts an
+`app/filings/`. `SecFilingRetrievalService.retrieve` accepts an
 internal `FilingRetrievalRequest`: research ID, question, asset/CIK, the
 research `as_of`, selected corpus/index version, and `top_k`. It checks a ready
 corpus, its asset/issuer, that the corpus `as_of` is not after the research
@@ -654,7 +654,7 @@ Verify the local tokenizer against the exact LangChain/Ollama structured-output
 call using two prompts and one output token per call:
 
 ```sh
-.venv/bin/python -m tests.rag.test_verify_thesis_chat_tokenizer_cli
+.venv/bin/python -m tests.thesis.rag.test_verify_thesis_chat_tokenizer_cli
 ```
 
 The command requires the matching local tokenizer and prints local counts,
@@ -668,7 +668,7 @@ With the configured Ollama embedding and chat models available, run an
 isolated live smoke test against the MA fixture:
 
 ```sh
-.venv/bin/python -m tests.rag.test_thesis_rag_smoke_cli \
+.venv/bin/python -m tests.thesis.rag.test_thesis_rag_smoke_cli \
   --fixture MA \
   --question "What was Net Revenue for the three months ended June 30, 2026?" \
   --task answer --top-k 4 --json
@@ -676,13 +676,13 @@ isolated live smoke test against the MA fixture:
 
 The runner writes SQL, raw HTML and Chroma only in a temporary directory. Each
 successful invocation saves one complete JSON report under
-`tests/rag/rag_retrieval_test_runs/<report_id>.json`, including the fixture,
+`tests/thesis/rag/rag_retrieval_test_runs/<report_id>.json`, including the fixture,
 task, question, retrieval, packed context, answer, references and versions.
 The directory is gitignored. `--json` prints that same report to stdout;
 without it, the CLI prints a short summary and answer. The report path goes to
 stderr. It does not create debug dump files. The existing
 `--dump-debug` inspection flag remains the only path for persistent full
-pipeline dumps under `tests/rag/rag_pipeline_test_runs/`. Offline tests cover
+pipeline dumps under `tests/filings/rag_pipeline_test_runs/`. Offline tests cover
 scope/version gating, SQL/Chroma retrieval, ranking, context budgets,
 deduplication, empty evidence, and citation validation. An isolated live run
 with the configured local Ollama models retrieved four chunks and returned the
@@ -702,8 +702,8 @@ and the bounded reranker in isolated temporary SQL/Chroma stores with the local
 Ollama embedding model:
 
 ```sh
-.venv/bin/python -m tests.rag.test_thesis_rag_retrieval_eval_cli --fixture MA --top-k 4
-.venv/bin/python -m tests.rag.test_thesis_rag_retrieval_eval_cli --fixture MA --top-k 4 --rerank
+.venv/bin/python -m tests.filings.test_retrieval_eval_cli --fixture MA --top-k 4
+.venv/bin/python -m tests.filings.test_retrieval_eval_cli --fixture MA --top-k 4 --rerank
 ```
 
 On the configured local Nomic model, six labeled questions had relevant evidence
@@ -732,7 +732,7 @@ Context packing and generation call the same prompt builder.
 generation can be checked separately from retrieval. Run, for example:
 
 ```sh
-.venv/bin/python -m tests.rag.test_thesis_rag_generation_eval_cli \
+.venv/bin/python -m tests.thesis.rag.test_thesis_rag_generation_eval_cli \
   --fixture MA --case direct_net_revenue
 ```
 

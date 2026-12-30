@@ -1,9 +1,9 @@
 # Thesis Mode v1 LangGraph workflow
 
 This is the execution design behind
-[`AssetThesisService`](../app/services/asset_thesis_service.py) and the
+[`AssetThesisService`](../app/workflows/asset_thesis/service.py) and the
 [`StockAssetThesis`](../app/domain/schemas/asset_thesis.py) contract.
-[`app/agents/asset_thesis/graph.py`](../app/agents/asset_thesis/graph.py) runs
+[`app/workflows/asset_thesis/graph.py`](../app/workflows/asset_thesis/graph.py) runs
 the topology below end to end, and the endpoint returns the validated thesis.
 Its final node persists it. Checkpointing is not implemented yet;
 see [Implementation gaps](#implementation-gaps).
@@ -82,14 +82,14 @@ The order follows the reasoning chain: observation → economic mechanism → sc
 and horizon → affected consensus item → signal that would show it happening.
 Each stage needs the previous stage's output.
 
-- **`asset_overview` (T1)** builds the shared baseline. Implemented in `app/agents/asset_thesis/overview/` as `retrieve_baseline` → `generate_overview` → `finalize_overview`.
+- **`asset_overview` (T1)** builds the shared baseline. Implemented in `app/workflows/asset_thesis/overview/` as `retrieve_baseline` → `generate_overview` → `finalize_overview`.
   - Retrieval (`SectionRetriever`, shared with T3 and T4) runs a fixed, versioned set of questions (segments, the revenue disaggregation note, business description, MD&A drivers, latest-quarter change), interleaves their results by rank, adds the chunk that follows any short lead-in ending with a colon (the table it introduces), and packs everything against the complete T1 prompt.
   - The prompt also carries a Company Facts block with `F` labels and code-computed growth and margins for every period, named by fiscal year (FY2025 vs FY2024), so the model cites figures without doing arithmetic. A request's `snapshot_context` is background only and never cited.
   - One schema-enforced call writes a draft: the business description, drivers, historical context, business lines as printed (amount, scale, period), and one **working hypothesis**: the one material change most likely to make results differ from the consensus, with the sourced facts it rests on, the consensus item IDs it affects and its strongest alternative explanation. The statement and the alternative are marked as inference; without a sourced fact the hypothesis is `untested`.
   - Code finalizes: labels become stable evidence IDs, and each business line's **revenue share** is its scaled amount divided by the Company Facts total revenue for the same 12- or 3-month period. Without a matching total, or when the shares of one breakdown (category, region) and period sum past 100%, the shares are null with a reason.
   - A numeric guard (`numeric_check.py`) requires every percentage in a claim to match a code-computed figure or one printed in a supplied excerpt. Driver and history claims that fail are dropped and recorded in `dropped_claims`; the guard cannot catch a correct number attached to the wrong period.
   - Deferred: reusing a stored SQL Snapshot, and candidate catalysts (T3 owns catalysts in v1).
-- **`market_expectations` (T2)** (`app/agents/asset_thesis/consensus/`), called by the parent node of that name:
+- **`market_expectations` (T2)** (`app/workflows/asset_thesis/consensus/`), called by the parent node of that name:
   - **Consensus figures (code, `figures.py`):** up to four `ConsensusFigure` items, the **stance items** `revenue_current_year`, `revenue_next_year`, `eps_current_year`, `eps_next_year`. Fiscal years come from the revenue path, which puts analysts' "current year" on the issuer's SEC fiscal calendar; without a reported year there is no calendar and no item. Revenue growth comes from the path; EPS growth uses one source only (the provider's own year-ago EPS, or this year's consensus for next year).
   - **Guidance (one LLM call, `guidance.py`):** three fixed questions retrieve outlook passages; the model copies management's outlook as printed (metric, period, low/high, scale, unit, cited excerpt). Code drops an item without a cited excerpt, drops a result of a period already reported (guidance looks forward), clears low/high when the number is not printed in the cited excerpts, scales amounts, and turns percentages into decimals. For a fiscal-year revenue or EPS outlook it computes `vs_consensus` (EPS only on the basis analysts forecast, GAAP or adjusted, which code finds by comparing their prior-year EPS with the reported one): the midpoint against the consensus average, or for a growth outlook (1 + guided growth) / (1 + consensus growth) − 1. Guidance is evidence for the stances, never a stance of its own; company-specific KPIs belong to Snapshot.
 - **`current_catalysts` (T3) and `thesis_risks_and_invalidation` (T4)** run as an all-branch fan-out from `market_expectations`. Both read the same SEC corpus and the same baseline, and neither needs the other's output. Their retrieval focus differs:
@@ -98,7 +98,7 @@ Each stage needs the previous stage's output.
 
   Fan-out is logical; start with inference concurrency limited to one.
 
-  Both are implemented (`app/agents/asset_thesis/catalysts/`, `risks/`) and follow the T1 pattern: fixed versioned questions through `SectionRetriever`, one schema-enforced draft, then code checks. Shared pieces live in `analysis.py` and `baseline.py`:
+  Both are implemented (`app/workflows/asset_thesis/catalysts/`, `risks/`) and follow the T1 pattern: fixed versioned questions through `SectionRetriever`, one schema-enforced draft, then code checks. Shared pieces live in `analysis.py` and `baseline.py`:
   - **Baseline block (background, never cited):** the exposure map with shares and periods, the working hypothesis and its alternative, "what the price reflects" (each consensus figure by item ID with growth, analyst count and range), management guidance with its midpoint against consensus, and the analyst price targets. Its percentages are code-computed, so the numeric guard allows them. The Company Facts block (F labels) gives the denominators for materiality. The prompt explains which events move which item: revenue items by demand, pricing, products, customers, markets, deals and rules; EPS items by those plus costs, margins, legal costs, tax, interest and share count; effects after next fiscal year link no item.
   - **Exposure check (code):** `affected_business_line` must match an exposure-map line (case-insensitive) or becomes null with a note; a match adds the line's evidence. A `material` or `immaterial` judgment needs evidence the model cited in the exposure itself, otherwise it becomes `undetermined`.
   - **T3 checks:** a catalyst without supplied evidence is dropped; `disclosed_on` is the latest filing date among the cited sources (the model does not write it); duplicate item links are removed. Items whose text states an unsupported percentage are dropped.
@@ -187,7 +187,7 @@ until evals show that splitting helps.
 
 ## Data preparation subgraph
 
-Implemented in `app/agents/asset_thesis/data_preparation/`.
+Implemented in `app/workflows/asset_thesis/data_preparation/`.
 
 ```mermaid
 flowchart LR
@@ -202,7 +202,7 @@ flowchart LR
 - **Filings**: `SecFilingCorpusSelector` selects the latest 10-K, the latest later 10-Q, and 8-Ks with HTML exhibits from the 90 days before `as_of`, fetches them, and indexes them through `ingest_documents`. The corpus ID is idempotent, so a repeated selection reuses the ready corpus.
 - **Financials**: `CompanyFactsTool` normalizes SEC Company Facts (`app/market_data/sec_company_facts.py`): ordered concept fallbacks, latest-filed values for restated periods, only facts from filings available by `as_of`, missing values as null with a reason.
 - **Market data**: `MarketDataTool` prepares the yfinance daily history (closes and dividends), a quote, the next earnings date, and the benchmark's daily history for market-adjusted moves. The quote is the close of the last finished one-minute bar at or before `as_of` while the market is open, or the last session close when it is closed, so the price is never newer than `as_of`.
-- **Expectations** (`prepare_expectations`, after the three branches): `ExpectationsTool` stores one yfinance snapshot of what other market participants expect (`app/market_data/yfinance_expectations.py`). It covers analyst target changes, estimates and their revisions, rating counts, at-the-money straddles bracketing the next earnings date, short interest, and the dated split history. `app/agents/asset_thesis/data_preparation/expectations.py` turns the snapshot into `PreparedExpectations` in code:
+- **Expectations** (`prepare_expectations`, after the three branches): `ExpectationsTool` stores one yfinance snapshot of what other market participants expect (`app/market_data/yfinance_expectations.py`). It covers analyst target changes, estimates and their revisions, rating counts, at-the-money straddles bracketing the next earnings date, short interest, and the dated split history. `app/workflows/asset_thesis/data_preparation/expectations.py` turns the snapshot into `PreparedExpectations` in code:
   - each firm's latest target from the last 365 days, with bear/median/bull quartiles only from 8 firms. Targets announced before a split are divided by its ratio, so they are in the same share units as the split-adjusted price feed;
   - a **revenue path** on the issuer's SEC fiscal calendar: the last three reported years, then the consensus current and next year. Analysts' prior-year revenue must match a reported year within `THESIS_EXPECTATIONS_REVENUE_BASE_TOLERANCE`. Otherwise the path is marked `mismatch` (for example after a divestiture or restatement, or with a year not yet filed), and no growth is computed across the two sources;
   - the options-implied earnings move, with ordinary volatility removed using the expiry before earnings;
@@ -223,7 +223,7 @@ flowchart LR
 | Company Facts | No newer 10-K/10-Q or amendment is available by `as_of` |
 | Expectations | Observed within `THESIS_EXPECTATIONS_MAX_AGE_MINUTES` of `as_of`, found even behind later snapshots; otherwise a past `as_of` reuses the newest snapshot for its target history only |
 
-NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Because a replay of the same `as_of` reuses exactly these rows, the Thesis v1 evals freeze their inputs this way (`evals/thesis/README.md`). Run `uv run python -m tests.rag.thesis_prepare_cli --asset MA` to prepare an issuer live, or `uv run python -m tests.rag.thesis_expectations_cli --asset MA` to print only the expectations baseline (no indexing, no model calls).
+NYSE hours are approximated as weekdays 09:30–16:00 ET; a holiday costs one extra fetch, and an early-close day's close is labeled 16:00. Filing corpora are reused across runs whenever the selected document versions are unchanged: the corpus ID excludes the research `as_of`, and retrieval checks that the corpus and each document were published by the run's `as_of`. Because a replay of the same `as_of` reuses exactly these rows, the Thesis v1 evals freeze their inputs this way (`evals/thesis/README.md`). Run `uv run python -m tests.thesis.rag.thesis_prepare_cli --asset MA` to prepare an issuer live, or `uv run python -m tests.thesis.rag.thesis_expectations_cli --asset MA` to print only the expectations baseline (no indexing, no model calls).
 
 ## Execution and recovery
 

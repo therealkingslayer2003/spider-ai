@@ -33,6 +33,7 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "ruff>=0.6.0",
     "mypy>=1.11.0",
+    "import-linter>=2.18",
 ]
 eval = [
     "ragas==0.4.3",
@@ -54,3 +55,51 @@ asyncio_mode = "auto"
 markers = [
     "live_llm: tests that call the configured local LLM and require Ollama/model availability",
 ]
+
+# Which package may import which; checked by `make lint`.
+[tool.importlinter]
+root_packages = ["app", "evals"]
+
+[[tool.importlinter.contracts]]
+name = "Packages import only from the layers below them"
+type = "layers"
+containers = ["app"]
+layers = [
+    "api | cli",
+    "composition",
+    "workflows",
+    "infrastructure",
+    "grounding | filings",
+    "llm | market_data",
+    "core",
+    "domain",
+]
+# The Thesis contract quotes the snapshot it was built from.
+ignored_imports = [
+    "app.domain.schemas.asset_thesis -> app.workflows.asset_snapshot.schemas",
+]
+
+[[tool.importlinter.contracts]]
+name = "Workflows do not import each other"
+type = "independence"
+modules = [
+    "app.workflows.asset_snapshot",
+    "app.workflows.sec_analyst",
+    "app.workflows.asset_thesis",
+]
+# Thesis starts from a snapshot.
+ignored_imports = [
+    "app.domain.schemas.asset_thesis -> app.workflows.asset_snapshot.schemas",
+    "app.workflows.asset_thesis.** -> app.workflows.asset_snapshot.**",
+]
+
+[[tool.importlinter.contracts]]
+name = "Chat sits on top of the SEC analyst"
+type = "layers"
+layers = ["app.workflows.chat", "app.workflows.sec_analyst"]
+
+[[tool.importlinter.contracts]]
+name = "The app never imports the evals"
+type = "forbidden"
+source_modules = ["app"]
+forbidden_modules = ["evals"]

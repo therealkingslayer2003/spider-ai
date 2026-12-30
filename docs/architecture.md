@@ -8,19 +8,19 @@ The project is a FastAPI application that delegates LLM calls to a local Ollama
 service. The codebase uses a vertical agent package for the Asset Snapshot
 capability: the router graph, stock subgraph, graph state, nodes, runner,
 resolver, and workflow-facing tools live together under
-`app/agents/asset_snapshot/`.
+`app/workflows/asset_snapshot/`.
 
 Horizontal infrastructure remains outside the agent package. Market-data
 providers live in `app/market_data/`, LLM adapters live in `app/llm/`, Pydantic
-schemas live in `app/domain/schemas/`, and HTTP/service wiring lives in
-`app/api/` and `app/services/`. Local SQLAlchemy/SQLite persistence lives in
+schemas shared by several packages live in `app/domain/schemas/`, HTTP lives in
+`app/api/`, and services are built in `app/composition/`. SQLAlchemy/SQLite lives in
 `app/infrastructure/db/`.
 
 ### Request flow (high-level)
 
 ```
 Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
-                             -> Services (app/services)
+                             -> Services (app/workflows/<feature>/service.py)
                              -> AssetSnapshotGraphRunner
                              -> AssetSnapshotRouterGraph
                              -> StockSnapshotSubgraph
@@ -33,14 +33,14 @@ Client -> HTTP -> FastAPI endpoints (app/api/v1/endpoints)
 The terminal interface takes the same path without HTTP:
 
 ```
-app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.py)
+app/cli (SpiderApp -> LocalResearch) -> composition root (app/composition/terminal.py)
     /snapshot -> AssetSnapshotService -> ... as above
     /sec      -> SecAnalyst (company filings -> search -> cited answer)
 ```
 
 ## Main components
 
-- **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](app/api/v1/endpoints).
+- **API**: `app/main.py` mounts the v1 router (`/api/v1`) defined at [app/api/v1/router.py](../app/api/v1/router.py). Endpoints live under [app/api/v1/endpoints](../app/api/v1/endpoints).
 - **Terminal interface**: `app/cli/` is a Textual chat with two features, Asset Snapshot and the SEC analyst.
   - `commands.py` turns a typed line into an action and lists the slash commands; `app.py` is the screen and runs one request at a time; `blocks.py` lays out results; `theme.py` and `app.tcss` hold the grayscale palette and styles.
   - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
@@ -50,23 +50,42 @@ app/cli (SpiderApp -> LocalResearch) -> composition root (app/api/dependencies.p
   - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
   - A new feature needs a command, an action, a `Research` method and a block.
 - **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.
-- **Services**: `app/services/` owns application-level use cases. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
-- **Asset Snapshot agent**: `app/agents/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
-- **Capability tools**: `app/agents/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
+- **Composition root**: `app/composition/` builds every service, one module per feature, with shared clients in `shared.py`.
+- **Services**: each workflow's `service.py` is its application-level use case. `AssetSnapshotService` delegates to the Asset Snapshot graph runner; `ChatService` answers company questions through `SecAnalyst` and calls the LLM client directly for the rest.
+- **Asset Snapshot agent**: `app/workflows/asset_snapshot/` owns Asset Snapshot orchestration: router graph, stock subgraph, graph states, nodes, runner, resolver helpers, and capability tools.
+- **Capability tools**: `app/workflows/asset_snapshot/tools/` exposes provider-normalized data to graph nodes through concrete tool classes such as `CompanyProfileTool`, `CompanyPeersTool`, and `CompanyFundamentalsTool`, and owns their five-hour result caches.
 - **Schemas**: Pydantic models in `app/domain/schemas/` define request/response models and normalized provider context.
 - **Market data**: `app/market_data/` contains provider protocols, the yfinance profile provider, and optional FMP provider. Adapters fetch and normalize data without maintaining result caches.
 - **LLM clients**: Adapter layer in `app/llm/` (e.g. `ollama_client.py`) — wraps `langchain-ollama`/`ChatOllama`.
-- **Prompts**: `app/llm/prompts/` contains stock prompt construction and system prompts.
+- **Prompts**: `app/workflows/<feature>/prompts/` holds the prompts of one workflow, next to the code that uses them.
+- **Filing search**: `app/filings/` parses, splits, indexes, searches and reranks SEC filings, and packs passages into a prompt's token budget.
+- **Grounding**: `app/grounding/` holds structured generation with one repair, and the number checks.
 - **Core**: `app/core/` contains configuration, rich terminal logging, and shared utilities.
 - **Persistence**: `app/infrastructure/db/` contains the async SQLite engine,
   SQL migrations, typed ORM models, and focused DAO classes.
 
 ## Package boundaries
 
+Imports go one way, and `make lint` checks it (`[tool.importlinter]` in `pyproject.toml`):
+
+```text
+api, cli              entry points
+composition           builds the services
+workflows             asset_snapshot, sec_analyst, chat (each with its prompts, schemas, service)
+infrastructure        SQLite
+filings, grounding    shared filing search; shared checks on model output
+llm, market_data      model and data vendors
+core
+domain                contracts several packages use
+```
+
+Workflows do not import each other, except chat, which sits on the SEC analyst. The app
+never imports `evals`.
+
 The Asset Snapshot code follows a vertical feature-package style:
 
 ```text
-app/agents/asset_snapshot/
+app/workflows/asset_snapshot/
   runner.py                    # service-facing graph runner
   asset_resolver.py             # ambiguous stock input pre-check helpers
   router/
@@ -146,7 +165,7 @@ Thesis Mode runs at `POST /api/v1/asset/thesis`: `AssetThesisService` invokes
 `StockAssetThesis`; the service then saves it. See [Thesis Mode v1](thesis_mode_v1.md)
 for the contract and [the workflow](thesis_langgraph_workflow.md) for the graph.
 
-`EconomicThesisGraph` (`app/agents/asset_thesis/economic/`) is its intended
+`EconomicThesisGraph` (`app/workflows/asset_thesis/economic/`) is its intended
 replacement and is not behind a route yet. It reuses issuer lookup, Company Facts,
 and filing retrieval, then runs one model call per section:
 
@@ -292,7 +311,7 @@ FMP peer identities -> CompanyPeersTool -> CompanyProfileTool enrichment
        -> CompanyPeerPromptProjection -> StockSnapshotPromptBuilder -> LLM
 ```
 
-[`company_peer_projection.py`](../app/llm/prompts/company_peer_projection.py)
+[`peer_projection.py`](../app/workflows/asset_snapshot/prompts/peer_projection.py)
 defines an internal, immutable prompt-only `CompanyPeerPromptProjection` with
 exactly `ticker`, `name`, `sector`, `industry`, and `business_summary`. Ticker is
 optional to preserve the existing name-only peer contract. It is not a domain
@@ -391,7 +410,7 @@ data sources.
 
 ### Tool result caching
 
-[`InMemoryTTLCache`](../app/agents/asset_snapshot/tools/cache.py) is the only
+[`InMemoryTTLCache`](../app/workflows/asset_snapshot/tools/cache.py) is the only
 application result-cache implementation. Each capability tool owns a cache with
 a five-hour, non-sliding TTL measured from insertion:
 
@@ -415,7 +434,7 @@ entry. Nonempty peer lists with missing enrichment stay cached until their TTL
 expires. Cached contexts retain original `fetched_at` values, and tools deep-copy
 them on storage/return so consumers cannot modify shared evidence.
 
-The `@cache` decorators in `app/api/dependencies.py` reuse **objects**, not
+The `@cache` decorators in `app/composition/` reuse **objects**, not
 vendor responses. They keep provider/tool instances alive across API requests
 and must remain in place. Tool result caches are per-process, have lazy expiry,
 and reset on restart; they are not persisted or shared between workers. Concurrent
@@ -454,7 +473,7 @@ to the type checker. Only stock snapshot generation requests `StockAssetSnapshot
 chat, ambiguous resolution, and the semantic judge retain text generation.
 
 [`OllamaChatClient`](../app/llm/ollama_client.py) and
-[`EvalOllamaClient`](../evals/asset_snapshot/eval_llm.py) use the direct call:
+[`EvalOllamaClient`](../evals/common/judge_client.py) use the direct call:
 
 ```python
 structured_model = model.with_structured_output(response_schema)
@@ -776,7 +795,7 @@ Live resolver accuracy tests are opt-in. They call the configured Ollama server
 and skip when Ollama or the configured model is unavailable:
 
 ```bash
-RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py -m live_llm -vv
+RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/asset_snapshot/test_resolver_live.py -m live_llm -vv
 ```
 
 ## Troubleshooting notes
@@ -795,15 +814,17 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/test_asset_resolver_live.py
 - `app/api/v1/router.py` — API router mounting
 - `app/cli/*.py` — terminal interface (`python -m app.cli`; `scripts/spider-ai` from any folder)
 - `app/api/v1/endpoints/*.py` — endpoints (health, chat, asset snapshot)
-- `app/agents/asset_snapshot/router/*.py` — top-level Asset Snapshot router graph
-- `app/agents/asset_snapshot/stock/*.py` — implemented stock snapshot subgraph
-- `app/agents/asset_snapshot/runner.py` — router graph runner
-- `app/agents/asset_snapshot/*.py` — package-level Asset Snapshot helpers such as the resolver
-- `app/services/*.py` — service layer (business logic)
+- `app/workflows/asset_snapshot/router/*.py` — top-level Asset Snapshot router graph
+- `app/workflows/asset_snapshot/stock/*.py` — implemented stock snapshot subgraph
+- `app/workflows/asset_snapshot/runner.py` — router graph runner
+- `app/workflows/asset_snapshot/*.py` — package-level Asset Snapshot helpers such as the resolver
+- `app/composition/*.py` — builds the services, one module per feature
+- `app/filings/*.py` — SEC filing indexing and search
+- `app/grounding/*.py` — structured generation and number checks
 - `app/llm/*.py` — LLM client adapters (Ollama client)
 - `app/market_data/*.py` — yfinance/FMP providers and normalization
-- `app/agents/asset_snapshot/tools/*.py` — workflow-facing Asset Snapshot tools
-- `tests/test_asset_resolver_live.py` — opt-in live LLM resolver tests
+- `app/workflows/asset_snapshot/tools/*.py` — workflow-facing Asset Snapshot tools
+- `tests/asset_snapshot/test_resolver_live.py` — opt-in live LLM resolver tests
 - `pyproject.toml`, `uv.lock` — dependency declaration and lockfile
 - `Dockerfile`, `docker-compose.yml` — container build & orchestration
 

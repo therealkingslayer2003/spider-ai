@@ -4,9 +4,9 @@
 
 The Thesis graph topology and contract now match the agreed v1 design (commit `8a21fd9`), but every analytical step is a stub, so `POST /api/v1/asset/thesis` returns 501. This plan fills in the stubs in dependency order, reusing what already exists:
 - **SEC client.** `SecEdgarClient` and `select_filings` in `app/market_data/sec_edgar_provider.py`.
-- **RAG services.** Storage, explicit-document ingestion, retrieval and context packing in `app/agents/asset_thesis/rag/`.
+- **RAG services.** Storage, explicit-document ingestion, retrieval and context packing in `app/filings/`.
 - **LLM client.** `BaseChatModelClient.generate(..., response_schema=...)`.
-- **Persistence pattern.** The Snapshot persistence pattern in `app/services/snapshot_artifact_persistence_service.py`.
+- **Persistence pattern.** The Snapshot persistence pattern in `app/workflows/asset_snapshot/persistence.py`.
 
 When all phases are done, the endpoint returns a validated `StockAssetThesis`.
 
@@ -32,7 +32,7 @@ Implementation notes for Phases 0–1 (where the code differs from the text belo
    - revenue shares are computed by code from cited segment amounts;
    - assumption IDs are validated against `ValuationAssumptionId`;
    - the LLM never fills DCF values, labels or position metrics.
-2. **One evidence registry per prompt.** A new module `app/agents/asset_thesis/evidence.py`:
+2. **One evidence registry per prompt.** A new module `app/workflows/asset_thesis/evidence.py`:
    - assigns short labels: filing excerpts keep the context builder's `E1…`, Company Facts get `F1…`, prices get `P1…`;
    - renders these labels into the prompt;
    - after generation, checks that every cited label was supplied;
@@ -48,7 +48,7 @@ Implementation notes for Phases 0–1 (where the code differs from the text belo
 4. **The packer measures the real prompt.** The packer fits excerpts into ~14.2k input tokens by counting the *complete* rendered prompt. Today it can only render the RAG Q&A template. Section prompts are longer: they add the facts table, the exposure map, assumption values and longer instructions. Measuring them with the Q&A template under-counts by roughly 1–2k tokens, and Ollama then silently cuts part of the prompt.
    - `SecFilingContextBuilder.build` takes the section's prompt builder through a minimal `PackablePrompt` protocol: `version` plus `render(formatted_context) -> str`.
    - The existing `ThesisFilingPromptBuilder` already fits that shape, so RAG evals are unchanged.
-   - Each section gets its own prompt builder in `app/llm/prompts/thesis_*_prompt_builder.py`.
+   - Each section gets its own prompt builder in `app/workflows/asset_thesis/prompts/`.
 5. **Multi-question retrieval.** Each section runs a fixed, versioned list of retrieval questions through `SecFilingRetrievalService.retrieve`. It merges the excerpts by chunk ID, keeping the best rank, and packs them once. The questions live next to the section's prompt builder and are part of its version.
 6. **Small typed payloads live in state; the DB is the reusable store.** `PreparedThesisData` carries normalized financials and market data directly as typed payloads. The filing corpus stays a reference (`corpus_id`, `index_version`, `issuer_cik`) because its text and vectors live in the RAG stores.
 7. **Market data and Company Facts are stored, and reuse is judged against `as_of` (agreed option C).**
@@ -75,9 +75,9 @@ Implementation notes for Phases 0–1 (where the code differs from the text belo
 
 ## Phase 0: Shared plumbing
 
-- `app/agents/asset_thesis/evidence.py`: the prompt evidence registry, label rendering, label→stable-ID rewrite and the cited-evidence subset.
-- `app/agents/asset_thesis/generation.py`: `generate_section(llm, prompt, draft_schema, registry)` with the bounded retry from decision 3.
-- `SecFilingContextBuilder`: accept a `PackablePrompt`. Update `dependencies.py` and existing tests; the RAG eval prompt versions don't change.
+- `app/workflows/asset_thesis/evidence.py`: the prompt evidence registry, label rendering, label→stable-ID rewrite and the cited-evidence subset.
+- `app/grounding/generation.py`: `generate_section(llm, prompt, draft_schema, registry)` with the bounded retry from decision 3.
+- `SecFilingContextBuilder`: accept a `PackablePrompt`. Update `app/composition/thesis.py` and existing tests; the RAG eval prompt versions don't change.
 - Tests: label rewrite, invented label → retry → drop, budget packing with a fake prompt.
 
 ## Phase 1: Data preparation subgraph (`ThesisDataPreparationGraph`)
@@ -112,7 +112,7 @@ Topology: `resolve_issuer` → [filings ∥ financials ∥ quote] → `validate_
   - `quote` becomes `PreparedQuote`.
 
   `ThesisDataPreparationState` gains `evidence`, and the `prepare_data` wrapper returns it through `_child_evidence`.
-- **Wiring.** Add `@cache` factories in `dependencies.py` for the selector, normalizer, quote provider and data-prep graph, and inject them into `AssetThesisGraph`.
+- **Wiring.** Add `@cache` factories in `app/composition/thesis.py` for the selector, normalizer, quote provider and data-prep graph, and inject them into `AssetThesisGraph`.
 - **Tests.**
   - Fixture SEC JSON and HTML: selection, as_of cutoff, exhibit pickup.
   - Company Facts normalization: fallbacks, duplicates and amended filings, missing metric → null plus reason.
@@ -121,13 +121,13 @@ Topology: `resolve_issuer` → [filings ∥ financials ∥ quote] → `validate_
   - Freshness rules as a pure table of cases: open/closed market, weekend, `as_of` in the past, a newer 10-Q making facts stale, a payload version bump.
   - DAO round trip on the temp SQLite DB, and the tool reusing a fresh row without calling the provider.
   - Subgraph run with fakes.
-- **Dev CLI.** `python -m tests.rag.thesis_prepare_cli --asset MA --as-of …` prints coverage, gaps and eligibility, following the existing `tests/rag/*_cli.py` pattern.
+- **Dev CLI.** `python -m tests.thesis.rag.thesis_prepare_cli --asset MA --as-of …` prints coverage, gaps and eligibility, following the existing `tests/thesis/rag/*_cli.py` pattern.
 
 ## Phase 2: Asset Overview subgraph (T1)
 
 Nodes: `retrieve_baseline` → `generate_overview` → `finalize_overview`.
 
-Implementation notes: retrieval is the shared `SectionRetriever` (interleaving by rank, lead-in completion); growth and margins for every period are computed in code; a numeric guard drops list claims with percentages that neither code nor excerpts support; business-line shares of one breakdown and period must not exceed total revenue; the subgraph returns its retry and dropped-citation notes as `dropped_claims`. `THESIS_SECTION_RETRIEVAL_TOP_K` sets excerpts per question. `get_thesis_overview_graph()` and `tests/rag/thesis_overview_cli.py` run it live; the endpoint wiring waits for Phase 5. Live MA runs (2026-12-01) found the model miscalculating ratios, misreading period names, and copying amounts from other periods; those findings drove the guards above. A T1 run takes about 100–210 s locally.
+Implementation notes: retrieval is the shared `SectionRetriever` (interleaving by rank, lead-in completion); growth and margins for every period are computed in code; a numeric guard drops list claims with percentages that neither code nor excerpts support; business-line shares of one breakdown and period must not exceed total revenue; the subgraph returns its retry and dropped-citation notes as `dropped_claims`. `THESIS_SECTION_RETRIEVAL_TOP_K` sets excerpts per question. `get_thesis_overview_graph()` and `tests/thesis/rag/thesis_overview_cli.py` run it live; the endpoint wiring waits for Phase 5. Live MA runs (2026-12-01) found the model miscalculating ratios, misreading period names, and copying amounts from other periods; those findings drove the guards above. A T1 run takes about 100–210 s locally.
 - **Retrieval questions:** segment and revenue disaggregation, business description, MD&A drivers of results, the latest-quarter change.
 - **Draft schema.** Claims citing E/F labels, segment rows (line, reported amount, period, label), and a working hypothesis whose assumption IDs come from an enum in the schema. `snapshot_context` is rendered as background only, never as evidence.
 - **Finalize, in code.** It computes `revenue_share` from the cited segment amount and the total-revenue fact. If the amount or period doesn't match, the share is null with a reason. It then builds `ThesisAssetOverview` and returns the cited evidence.
@@ -142,7 +142,7 @@ Implementation notes: retrieval is the shared `SectionRetriever` (interleaving b
 
 Implementation notes: WACC is one configured value (9%) with terminal growth 2.5%, as chosen on 2026-12-02. `ThesisValuation.scenario_choices` records each chosen scenario and its rationale; the parent state gains `valuation_conclusion`. Live MA verification found MA's cover-page share count last tagged in 2010 (pre-split), so the Company Facts normalizer (v3) now rejects share counts older than about a year, sums share classes from one filing, and falls back to the latest diluted weighted-average count. The bridge uses the latest *reported* debt, cash and shares. `tests/rag/thesis_valuation_cli.py` runs data prep, T1 and T2 live. MA on 2026-12-02: value $461/share (range $375–$597) vs $672 price → overvalued; the price implies 21.1% growth vs 14.3% historical; P/E 39.3 vs a 37.5 own-history median. A beginner explanation of the model and its design decisions is in `docs/thesis_valuation_explained.md`.
 
-- `app/agents/asset_thesis/valuation/` holds pure functions with exhaustive unit tests:
+- `app/workflows/asset_thesis/valuation/` holds pure functions with exhaustive unit tests:
   - base assumptions from history (versioned policy);
   - FCFF DCF;
   - the EV → equity → per-share bridge;
@@ -166,7 +166,7 @@ Implementation notes: WACC is one configured value (9%) with terminal growth 2.5
 - **Earnings-date catalyst.** Built in code from the quote. This needs a new evidence kind, `market_calendar`.
 - **Deferred to evals:** retrieval form and section filters. If question-only retrieval mixes in the wrong forms, add an optional `forms` filter to `FilingRetrievalRequest`.
 
-Implementation notes: `catalysts/` and `risks/` share `analysis.py` (exposure draft and check, evidence labels, section context) and `baseline.py` (exposure map, hypothesis and valuation baseline rendered as uncited background whose percentages the numeric guard allows). The model never writes `disclosed_on`; code takes the latest filing date among the cited sources. Earnings evidence is `MarketCalendarEvidence` (`PreparedMarketData.next_earnings` replaces `next_earnings_date`), valid only on the `as_of` Eastern day. The T4 request is interleaved by rank with the original excerpts and skipped when it adds no excerpt to the prompt. `get_thesis_catalysts_graph()`, `get_thesis_risks_graph()` and `tests/rag/thesis_analysis_cli.py` (prep → T1 → T2 → T3 ∥ T4 → consistency check) run it live. MA on 2026-12-06: T3 + T4 took about 360 s; 4 catalysts (restructuring charge, debt issuance, litigation provisions, the code-built earnings date) and 6 risks; the evidence request ("estimated impact of the DOJ investigation") added 4 excerpts. Findings for evals: assumption links are sometimes wrong (debt issuance linked to capex and tax rate); prior-year charges appear as catalysts; and similar litigation risks are not merged. The run also showed the consistency check's catalyst key (disclosure date + cited IDs) merging distinct events that cite the same 10-Q excerpts; the key now includes the normalized title. Prompts v2 (`thesis-catalysts-v2`, `thesis-risks-v2`) are restructured for small models: headed sections, numbered rules, plain definitions, an assumption guide saying what moves each input (financing events link none; discount rate and terminal growth are never linked), a recency rule for catalysts, a merge-same-matter rule for risks, one worked example, and a checklist repeated after the excerpts. Ollama uses the response JSON schema only as a decoding grammar, so the model never sees Pydantic field descriptions; every field rule must be in the prompt text. The fixed instructions grew to about 1,350 tokens, which leaves less room for excerpts. One live MA run with v2 on 2026-12-08 (n=1, not an eval): the links became plausible (charges → operating_margin, acquisition → D&A, partnership → revenue_growth); no financing event or prior-year charge was listed; DOJ and EC merged into one risk. Still open: a generic litigation risk overlaps the DOJ risk; the currency risk lost its business line; one thesis gap describes our exposure map rather than the filings.
+Implementation notes: `catalysts/` and `risks/` share `analysis.py` (exposure draft and check, evidence labels, section context) and `baseline.py` (exposure map, hypothesis and valuation baseline rendered as uncited background whose percentages the numeric guard allows). The model never writes `disclosed_on`; code takes the latest filing date among the cited sources. Earnings evidence is `MarketCalendarEvidence` (`PreparedMarketData.next_earnings` replaces `next_earnings_date`), valid only on the `as_of` Eastern day. The T4 request is interleaved by rank with the original excerpts and skipped when it adds no excerpt to the prompt. `get_thesis_catalysts_graph()`, `get_thesis_risks_graph()` and `tests/thesis/rag/thesis_analysis_cli.py` (prep → T1 → T2 → T3 ∥ T4 → consistency check) run it live. MA on 2026-12-06: T3 + T4 took about 360 s; 4 catalysts (restructuring charge, debt issuance, litigation provisions, the code-built earnings date) and 6 risks; the evidence request ("estimated impact of the DOJ investigation") added 4 excerpts. Findings for evals: assumption links are sometimes wrong (debt issuance linked to capex and tax rate); prior-year charges appear as catalysts; and similar litigation risks are not merged. The run also showed the consistency check's catalyst key (disclosure date + cited IDs) merging distinct events that cite the same 10-Q excerpts; the key now includes the normalized title. Prompts v2 (`thesis-catalysts-v2`, `thesis-risks-v2`) are restructured for small models: headed sections, numbered rules, plain definitions, an assumption guide saying what moves each input (financing events link none; discount rate and terminal growth are never linked), a recency rule for catalysts, a merge-same-matter rule for risks, one worked example, and a checklist repeated after the excerpts. Ollama uses the response JSON schema only as a decoding grammar, so the model never sees Pydantic field descriptions; every field rule must be in the prompt text. The fixed instructions grew to about 1,350 tokens, which leaves less room for excerpts. One live MA run with v2 on 2026-12-08 (n=1, not an eval): the links became plausible (charges → operating_margin, acquisition → D&A, partnership → revenue_growth); no financing event or prior-year charge was listed; DOJ and EC merged into one risk. Still open: a generic litigation risk overlaps the DOJ risk; the currency risk lost its business line; one thesis gap describes our exposure map rather than the filings.
 
 ## Phase 5: Position, synthesis, assembly, persistence, endpoint
 
@@ -204,14 +204,14 @@ Implementation notes (where the code differs from the text above):
 
 | Phase | Files |
 |---|---|
-| 0 | `app/agents/asset_thesis/evidence.py` (new), `generation.py` (new), `rag/context_builder.py`, `app/api/dependencies.py` |
-| 1 | `app/agents/asset_thesis/subgraphs.py` → `data_preparation/` package (with `freshness.py` and the tools), `rag/services.py`, new `rag/corpus_selector.py`, `app/market_data/sec_edgar_provider.py`, new `sec_company_facts.py`, `yfinance_provider.py` + `providers.py`, `migrations/004_source_data_record.sql`, `models.py`, new DAO, `state.py`, `graph.py`, `core/config.py`, `.env.example` |
-| 2–4 | `app/agents/asset_thesis/{overview,catalysts,risks}/`, `app/llm/prompts/thesis_*_prompt_builder.py`, `valuation/` |
-| 5 | `graph.py`, `migrations/005_thesis_research_artifact.sql`, DAO, `app/services/`, endpoint, docs |
+| 0 | `app/workflows/asset_thesis/evidence.py` (new), `generation.py` (new), `app/filings/context_builder.py`, `app/composition/thesis.py` |
+| 1 | `app/workflows/asset_thesis/subgraphs.py` → `data_preparation/` package (with `freshness.py` and the tools), `rag/services.py`, new `rag/corpus_selector.py`, `app/market_data/sec_edgar_provider.py`, new `sec_company_facts.py`, `yfinance_provider.py` + `providers.py`, `migrations/004_source_data_record.sql`, `models.py`, new DAO, `state.py`, `graph.py`, `core/config.py`, `.env.example` |
+| 2–4 | `app/workflows/asset_thesis/{overview,catalysts,risks}/`, `app/workflows/asset_thesis/prompts/`, `valuation/` |
+| 5 | `graph.py`, `migrations/005_thesis_research_artifact.sql`, DAO, `service.py`, endpoint, docs |
 
 ## Verification
 
-- **Each phase:** `make test`, `make lint`, `make format-check` on the touched files, with new unit tests using fakes (frozen LLM, fixture SEC JSON/HTML, fake yfinance), following the `tests/rag/test_thesis_rag_graph.py` style.
+- **Each phase:** `make test`, `make lint`, `make format-check` on the touched files, with new unit tests using fakes (frozen LLM, fixture SEC JSON/HTML, fake yfinance), following the `tests/thesis/rag/test_thesis_rag_graph.py` style.
 - **Phase 1:** run the dev CLI live for MA against real SEC/yfinance (it needs `SEC_USER_AGENT` and local Ollama embeddings). Check the selected accession numbers, coverage and eligibility by hand.
 - **Phases 2–5:** a live run for MA with local Ollama through the per-phase CLIs; after Phase 5, through `POST /api/v1/asset/thesis` at `/docs`.
 - **Later:** Thesis evals under `evals/` for end-to-end grounding and label stability. They're not part of this plan's phases.

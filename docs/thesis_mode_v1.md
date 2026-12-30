@@ -22,13 +22,13 @@ versioned configuration.
 
 | Snapshot | Thesis |
 | --- | --- |
-| `app/domain/schemas/asset_snapshot.py` / `StockAssetSnapshot` | `app/domain/schemas/asset_thesis.py` / `StockAssetThesis` |
+| `app/workflows/asset_snapshot/schemas.py` / `StockAssetSnapshot` | `app/domain/schemas/asset_thesis.py` / `StockAssetThesis` |
 | `AssetSnapshotRequest` | `AssetThesisRequest` |
 | `app/api/v1/endpoints/asset_snapshot.py` / module `router` | `app/api/v1/endpoints/asset_thesis.py` / module `router` |
 | `AssetSnapshotService.get_snapshot` | `AssetThesisService.get_thesis` |
 | `AssetSnapshotGraphRunner` | `AssetThesisGraphRunner` |
 | `AssetSnapshotRouterGraph` | `AssetThesisGraph` shell |
-| `get_asset_snapshot_service` in `app/api/dependencies.py` | `get_asset_thesis_service` in the same composition root |
+| `get_asset_snapshot_service` in `app/composition/snapshot.py` | `get_asset_thesis_service` in `app/composition/thesis.py` |
 | `/asset/snapshot` in the v1 router | `/asset/thesis` in the same route family |
 
 The asynchronous service now delegates to an injected `AssetThesisGraphRunner`,

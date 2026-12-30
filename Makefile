@@ -6,7 +6,7 @@ help:
 	@echo "  make install-cli  - Add the spider-ai command, next to uv"
 	@echo "  make format       - Format code with ruff"
 	@echo "  make format-check - Check code formatting without changes"
-	@echo "  make lint         - Lint code with ruff"
+	@echo "  make lint         - Lint code with ruff and check the import rules"
 	@echo "  make test         - Run pytest"
 	@echo "  make clean        - Remove build artifacts"
 
@@ -24,10 +24,11 @@ format-check:
 	uv run ruff format --check app/ tests/
 
 lint:
-	uv run ruff check app/ tests/
+	uv run ruff check app/ evals/ tests/
+	uv run lint-imports
 
 lint-fix:
-	uv run ruff check --fix app/ tests/
+	uv run ruff check --fix app/ evals/ tests/
 
 test:
 	uv run pytest

@@ -6,7 +6,7 @@
 
 This guide explains how Spider-AI values a stock in Thesis mode (stage T2), why it works that way, and how the rest of the thesis reuses the result. It assumes no finance background. Every term is defined when it first appears, and the [glossary](#glossary) at the end collects them.
 
-Code: `app/agents/asset_thesis/valuation/`. Phase notes: `docs/thesis_implementation_plan.md` (Phase 3).
+Code: `app/workflows/asset_thesis/valuation/`. Phase notes: `docs/thesis_implementation_plan.md` (Phase 3).
 
 ## 1. What the valuation is for, and what it is not
 
@@ -310,7 +310,7 @@ Lesson: run the pipeline live, not only on fixtures.
 | `valuation/multiples.py` | Own-history multiples. |
 | `valuation/policy.py` | `ValuationPolicy`: the configured inputs and their safety checks. |
 | `valuation/service.py` | `ThesisValuationService`: eligibility branch, scenario choice (the only LLM call), assembly of `ThesisValuation`. |
-| `app/agents/asset_thesis/baseline.py` | Renders the valuation inputs for the T3 and T4 prompts. |
+| `app/workflows/asset_thesis/baseline.py` | Renders the valuation inputs for the T3 and T4 prompts. |
 
 Suggested reading order: this guide, then `dcf.py` (short, and it is the model), `assumptions.py`, `label.py`, then `service.py` to see how the pieces and the one LLM call fit together.
 
