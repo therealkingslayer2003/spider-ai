@@ -13,6 +13,7 @@ from app.domain.schemas.asset_thesis import (
     AssetThesisRequest,
     ConsensusFigure,
     ConsensusFreshness,
+    ConsensusSignal,
     MarketPriceEvidence,
     PositionMetric,
     StanceComparison,
@@ -32,24 +33,30 @@ from app.infrastructure.db.database import Database
 from app.workflows.asset_thesis.assembly import assemble_thesis
 from app.workflows.asset_thesis.consensus.comparison import compare_items, describe
 from app.workflows.asset_thesis.consensus.freshness import FreshnessPolicy
+from app.workflows.asset_thesis.consensus.signals import (
+    SignalPolicy,
+    build_signals,
+    confidence_limit,
+)
 from app.workflows.asset_thesis.consensus.stances import (
     StanceDraft,
     StancePolicy,
-    finalize_stances,
+    finalize_stance,
 )
 from app.workflows.asset_thesis.graph import AssetThesisGraph
-from app.workflows.asset_thesis.persistence import (
-    ThesisArtifactPersistenceService,
-)
+from app.workflows.asset_thesis.persistence import ThesisArtifactPersistenceService
 from app.workflows.asset_thesis.position import compute_position_metrics
-from app.workflows.asset_thesis.prompts.synthesis import (
-    ThesisSynthesisPromptBuilder,
-)
+from app.workflows.asset_thesis.prompts.stance import ThesisStancePromptBuilder
+from app.workflows.asset_thesis.prompts.synthesis import ThesisSynthesisPromptBuilder
 from app.workflows.asset_thesis.runner import AssetThesisGraphRunner
-from app.workflows.asset_thesis.synthesis import ThesisSynthesisService
-from app.workflows.asset_thesis.synthesis.inputs import render_inputs
+from app.workflows.asset_thesis.synthesis.inputs import (
+    Findings,
+    render_stance_inputs,
+)
 from app.workflows.asset_thesis.synthesis.metric_text import describe_metric
-from app.workflows.asset_thesis.synthesis.service import synthesis_schema
+from app.workflows.asset_thesis.synthesis.service import (
+    ThesisSynthesisService,
+)
 from tests.thesis.test_asset_thesis import (  # noqa: F401  (pytest fixtures)
     analysis_mocks,
     prepared_data,
@@ -59,6 +66,13 @@ from tests.thesis.test_thesis_overview import POLICY, _Model
 
 AS_OF = datetime(2026, 9, 27, 12, tzinfo=UTC)
 CIK = "0000000123"
+SIGNALS = SignalPolicy(
+    min_revisions=5,
+    revision_balance=0.4,
+    max_growth_gap=0.15,
+    growth_tolerance=0.01,
+    margin_tolerance=0.005,
+)
 
 
 def _fact(metric: str, end: str, value: float, *, quarter: bool = False):
@@ -244,29 +258,28 @@ def test_position_metrics_explain_missing_inputs(thesis_payload, prepared_data):
     assert target.value is None and "No analyst" in target.unavailable_reason
 
 
-def _synthesis_inputs(thesis, prepared, metrics):
-    return render_inputs(
-        comparisons=compare_items(
-            prepared,
-            thesis.market_expectations.consensus,
-            thesis.market_expectations.guidance,
-            guidance_tolerance=0.02,
-        ),
-        overview=thesis.asset_overview,
-        market=thesis.market_expectations,
-        metrics=metrics,
-        catalysts=thesis.current_catalysts,
-        risks=thesis.thesis_risks_and_invalidation,
-        evidence=thesis.sources_and_evidence,
+def _labels(thesis, market, metrics) -> dict[str, str]:
+    """Evidence ID -> label; every prompt starts with the business description."""
+    findings = Findings(
+        thesis.asset_overview,
+        market,
+        metrics,
+        thesis.current_catalysts,
+        thesis.thesis_risks_and_invalidation,
+        thesis.sources_and_evidence,
     )
+    inputs = render_stance_inputs(findings, market.consensus[0], StanceComparison(), [])
+    return {r.evidence_id: label for label, r in inputs.registry._records.items()}
 
 
 def _service(model: _Model) -> ThesisSynthesisService:
     return ThesisSynthesisService(
         model,  # type: ignore[arg-type]
+        ThesisStancePromptBuilder(),
         ThesisSynthesisPromptBuilder(),
         policy=POLICY,
         stance_policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
+        signal_policy=SIGNALS,
     )
 
 
@@ -275,14 +288,25 @@ def _thesis_draft(claim: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {name: claim for name in names} | changes
 
 
-def _stance(stance: str, label: str, **changes: Any) -> dict[str, Any]:
+def _point(text: str, *labels: str, **changes: Any) -> dict[str, Any]:
     return {
-        "facts": [{"text": "Renewals slowed.", "evidence_ids": [label]}],
-        "reasoning": "Slower renewals could hold growth back.",
-        "basis": "development",
+        "fact": {"text": text, "evidence_ids": list(labels)},
+        "effect": "That could hold growth back.",
+        "weight": "heavy",
+    } | changes
+
+
+def _stance(stance: str, label: str, **changes: Any) -> dict[str, Any]:
+    """A draft whose winning side has one sourced point."""
+    side = "case_below" if stance == "below" else "case_above"
+    return {
+        "case_above": [_point("Demand could grow.", label, weight="light")],
+        "case_below": [_point("Demand could weaken.", label, weight="light")],
+        "weighing": "Slower renewals could hold growth back.",
         "stance": stance,
-        "strength": "moderate",
+        "confidence": "medium",
         "would_change_if": None,
+        side: [_point("Renewals slowed.", label)],
     } | changes
 
 
@@ -320,40 +344,29 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     thesis = thesis.model_copy(update={"market_expectations": market})
     prepared = prepared_data.model_copy(update={"financials": _financials()})
     metrics = compute_position_metrics(prepared, market, AS_OF)
-    labels = {
-        record.evidence_id: label
-        for label, record in _synthesis_inputs(
-            thesis, prepared, metrics
-        ).registry._records.items()
-    }
+    labels = _labels(thesis, market, metrics)
     filing = labels["filing-2025-business"]
     model = _Model(
-        {
-            "stances": {
-                "revenue_next_year": _stance(
-                    "below",
-                    filing,
-                    facts=[
-                        {
-                            "text": f"Renewals are slowing ({filing}).",
-                            "evidence_ids": [],
-                        },
-                        {
-                            "text": "Analysts expect 5.0% growth.",
-                            "evidence_ids": [labels["estimates-example"]],
-                        },
-                        {"text": "Churn was 77.7%.", "evidence_ids": [filing]},
-                    ],
-                    reasoning="That could hold back revenue_next_year.",
-                    would_change_if={
-                        "signal": "Results show renewals recovering.",
-                        "direction_if_seen": "above",
-                        "form": "8-K",
-                        "item": "2.02",
-                    },
-                ),
-                "eps_next_year": _stance("above", filing),
+        _stance(
+            "below",
+            filing,
+            case_above=[
+                _point("Prices of add-ons rise 5.0%.", labels["estimates-example"]),
+                _point("Churn was 77.7%.", filing),
+            ],
+            case_below=[
+                _point(f"Renewals are slowing ({filing})."),
+                _point("Demand could weaken.", filing, weight="light"),
+            ],
+            weighing="That could hold back revenue_next_year.",
+            would_change_if={
+                "signal": "Results show renewals recovering.",
+                "direction_if_seen": "above",
+                "form": "8-K",
+                "item": "2.02",
             },
+        ),
+        {
             "investment_thesis": _thesis_draft(
                 {"text": "It sells software.", "evidence_ids": [filing]},
                 the_case={
@@ -378,7 +391,7 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
                 "text": "Price history is unavailable.",
                 "evidence_ids": [],
             },
-        }
+        },
     )
 
     outcome = await _service(model).synthesize(
@@ -393,31 +406,40 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
         evidence=thesis.sources_and_evidence,
     )
 
-    prompt = model.prompts[0]
+    # Two analysts cover EPS, so the model is asked about revenue only.
+    stance_prompt, prompt = model.prompts
+    assert "Costs, legal charges, financing and net income do not" in stance_prompt
+    assert "ended 2025-12-31): 20.0%" in stance_prompt
+    assert "Operating margin in" not in stance_prompt
+    assert "Our stance: below, low confidence." in prompt
     assert "- revenue_next_year (FY2027): $110, +5.0% vs FY2026; 5 analysts" in prompt
     assert "## Consensus freshness (catching_up)" in prompt
     assert "- Revenue growth in FY2025 (year ended 2025-12-31): 20.0%" in prompt
-    assert "Next-year items have no results yet" in prompt
     assert "watch: Disclosure of material contract losses (8-K item 1.02)" in prompt
 
     overview = outcome.short_thesis_overview
     revenue, eps = overview.stances
     assert (revenue.stance, revenue.check.status) == ("below", "kept")
-    assert revenue.reasoning.evidence_ids == [
-        "filing-2025-business",
-        "estimates-example",
-    ]
+    assert {"estimates-example", "filing-2025-business"} <= set(
+        revenue.reasoning.evidence_ids
+    )
     # Labels and item IDs leave the prose; the label still counts as a citation.
-    assert [fact.text for fact in revenue.facts] == [
-        "Renewals are slowing.",
-        "Analysts expect 5.0% growth.",
+    # What could happen may be argued, but it is labelled as an inference.
+    assert [(p.claim.text, p.kind) for p in revenue.case_below] == [
+        ("Renewals are slowing.", "fact"),
+        ("Demand could weaken.", "inference"),
+    ]
+    assert [p.claim.text for p in revenue.case_above] == [
+        "Prices of add-ons rise 5.0%."
     ]
     assert revenue.reasoning.text == "That could hold back next year's revenue."
-    assert (revenue.basis, revenue.strength) == ("development", "moderate")
+    # No computed signal backs the stance, so it keeps its direction at low confidence.
+    assert revenue.confidence == "low"
     assert revenue.would_change_if.where.form == "8-K"
     assert revenue.resolves_on == "revenue in the FY2027 10-K"
     # A consensus still catching up adds a note but does not change the stance.
-    assert "may not yet reflect recent events" in revenue.check.notes[0]
+    assert "Confidence lowered from medium to low" in revenue.check.notes[0]
+    assert "may not yet reflect recent events" in revenue.check.notes[1]
     assert (eps.stance, eps.check.status) == ("unclear", "downgraded")
     assert "only 2 analysts cover it" in eps.check.notes[0]
     assert eps.resolves_on == "EPS in the FY2027 10-K"
@@ -437,7 +459,7 @@ async def test_synthesis_checks_each_stance_and_replaces_claims_failing_checks(
     assert position.business_health.metrics == metrics.business_health
     assert len(outcome.notes) == 5
     assert any("valuation word 'undervalued'" in note for note in outcome.notes)
-    assert any("eps_next_year: above downgraded" in note for note in outcome.notes)
+    assert any("eps_next_year: no stance downgraded" in note for note in outcome.notes)
 
 
 async def test_synthesis_rejects_placeholders_and_checks_guidance(
@@ -464,32 +486,21 @@ async def test_synthesis_rejects_placeholders_and_checks_guidance(
         ],
     )
     claim = {"text": "Plain summary.", "evidence_ids": []}
-    labels = {
-        record.evidence_id: label
-        for label, record in _synthesis_inputs(
-            thesis.model_copy(update={"market_expectations": market}),
-            prepared_data,
-            compute_position_metrics(prepared_data, market, AS_OF),
-        ).registry._records.items()
-    }
+    filing = _labels(
+        thesis, market, compute_position_metrics(prepared_data, market, AS_OF)
+    )["filing-2025-business"]
     model = _Model(
+        _stance("below", filing),
+        _stance(
+            "below", filing, case_below=[_point("It lost [share] of sales.", filing)]
+        ),
         {
-            "stances": {
-                "revenue_next_year": _stance("below", labels["filing-2025-business"]),
-                "eps_next_year": _stance(
-                    "below",
-                    labels["filing-2025-business"],
-                    facts=[
-                        {"text": "It lost [share] of sales.", "evidence_ids": ["X1"]}
-                    ],
-                ),
-            },
             "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
             "recent_changes_summary": claim,
             "price_context_summary": claim,
-        }
+        },
     )
     outcome = await _service(model).synthesize(
         asset="EXAMPLE",
@@ -508,15 +519,57 @@ async def test_synthesis_rejects_placeholders_and_checks_guidance(
     assert revenue.stance == "unclear"
     assert "contradicts 'below'" in revenue.check.notes[0]
     # Placeholder text copied from a prompt is never a fact.
-    assert eps_stance.stance == "unclear" and eps_stance.facts == []
+    assert eps_stance.stance == "unclear" and eps_stance.case_below == []
     assert any("placeholder" in note for note in outcome.notes)
 
 
-def test_synthesis_schema_requires_every_figure():
-    schema = synthesis_schema(["revenue_next_year", "eps_next_year"])
-    assert list(schema.model_fields)[0] == "stances"
-    stances = schema.model_json_schema()["$defs"]["StancesDraft"]
-    assert stances["required"] == ["revenue_next_year", "eps_next_year"]
+def test_a_stance_draft_must_argue_both_sides():
+    schema = StanceDraft.model_json_schema()
+    names = list(schema["properties"])
+    assert names[:4] == ["case_above", "case_below", "weighing", "stance"]
+    assert all(schema["properties"][side]["minItems"] == 1 for side in names[:2])
+
+
+async def test_the_view_on_revenue_reaches_the_eps_prompt(
+    thesis_payload,  # noqa: F811
+    prepared_data,  # noqa: F811
+):
+    thesis = StockAssetThesis.model_validate(thesis_payload)
+    market = _market_expectations(
+        thesis_payload,
+        consensus=[
+            thesis_payload["market_expectations"]["consensus"][0],
+            _eps_figure() | {"analysts": 8},
+        ],
+    )
+    metrics = compute_position_metrics(prepared_data, market, AS_OF)
+    filing = _labels(thesis, market, metrics)["filing-2025-business"]
+    claim = {"text": "Plain summary.", "evidence_ids": []}
+    model = _Model(
+        _stance("below", filing),
+        _stance("below", filing),
+        {
+            "investment_thesis": _thesis_draft(claim),
+            "business_health_summary": claim,
+            "expectations_summary": claim,
+            "recent_changes_summary": claim,
+            "price_context_summary": claim,
+        },
+    )
+    await _service(model).synthesize(
+        asset="EXAMPLE",
+        as_of=AS_OF,
+        prepared=prepared_data,
+        overview=thesis.asset_overview,
+        market=market,
+        metrics=metrics,
+        catalysts=[],
+        risks=thesis.thesis_risks_and_invalidation,
+        evidence=thesis.sources_and_evidence,
+    )
+    revenue_prompt, eps_prompt, _ = model.prompts
+    assert "Our view on revenue" not in revenue_prompt
+    assert "same year: below the consensus, low confidence." in eps_prompt
 
 
 def _figure(item: str = "revenue_current_year", **changes: Any) -> ConsensusFigure:
@@ -639,39 +692,144 @@ def test_adjusted_eps_is_compared_through_the_analysts_own_figures(prepared_data
     assert compare(financials.year_to_date).pace is None
 
 
-@pytest.mark.parametrize(
-    ("stance", "basis", "comparison", "reason"),
-    [
-        ("above", "reported_results", {"pace": "ahead"}, None),
-        ("in_line", "reported_results", {"pace": "ahead"}, None),
-        ("above", "reported_results", {"pace": "behind"}, "does not show 'above'"),
-        ("above", "reported_results", {"pace": "on_pace"}, "does not show 'above'"),
-        ("below", "reported_results", {}, "cannot be compared like for like"),
-        ("above", "guidance", {}, "no company guidance"),
-        ("above", "guidance", {"guidance_reading": "in_line"}, "reads in line"),
-        ("above", "guidance", {"guidance_reading": "above"}, None),
-        ("above", "development", {"pace": "on_pace"}, None),
-        ("in_line", "development", {"pace": "on_pace"}, None),
-        ("in_line", "development", {}, "does not show a result in line"),
-        ("above", "none", {}, "names no basis"),
-    ],
-)
-def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, reason):
-    draft = StanceDraft.model_validate(_stance(stance, "filing", basis=basis))
-    [result], _ = finalize_stances(
-        {"revenue_current_year": draft},
-        [_figure()],
-        {"revenue_current_year": StanceComparison(**comparison)},
+def _finalize(draft: dict[str, Any], figure=None, comparison=None, signals=()):
+    return finalize_stance(
+        StanceDraft.model_validate(draft),
+        figure or _figure(),
+        StanceComparison(**(comparison or {})),
+        [_signal(s) if s is None or isinstance(s, str) else s for s in signals],
         ConsensusFreshness(label="priced_in", explanation="Priced in."),
         policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
         sourced_ids={"filing"},
         next_earnings=None,
         problem=lambda claim: None,
     )
-    if reason is None:
-        assert (result.stance, result.check.notes) == (stance, [])
-    else:
-        assert result.stance == "unclear" and reason in result.check.notes[0]
+
+
+def _signal(reading: str | None) -> ConsensusSignal:
+    return ConsensusSignal(
+        name="growth_trend", reading=reading, text="Computed.", evidence_ids=["filing"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("stance", "signals", "limit"),
+    [
+        ("above", ["above", "above"], "high"),
+        ("above", ["above", "above", "in_line"], "high"),
+        ("above", ["above", None], "medium"),
+        ("above", ["above", "below"], "low"),
+        ("above", ["below"], "low"),
+        ("above", [], "low"),
+        ("in_line", ["in_line"], "medium"),
+        ("in_line", ["in_line", "above"], "low"),
+    ],
+)
+def test_signals_cap_confidence_and_never_change_the_stance(stance, signals, limit):
+    assert confidence_limit(stance, [_signal(s) for s in signals]) == limit
+    draft = _stance(stance, "filing", confidence="high")
+    result, _ = _finalize(draft, signals=signals)
+    assert (result.stance, result.confidence) == (stance, limit)
+    modest, _ = _finalize(draft | {"confidence": "low"}, signals=signals)
+    assert modest.confidence == "low"
+
+
+def test_a_stance_needs_support_on_its_own_side():
+    against = _stance("below", "filing") | {"stance": "above"}
+    result, _ = _finalize(against)
+    assert (result.stance, result.confidence) == ("unclear", None)
+    assert "is on its side" in result.check.notes[0]
+    # A computed signal is support enough.
+    assert _finalize(against, signals=["above"])[0].confidence == "medium"
+    guided, _ = _finalize(
+        _stance("above", "filing"),
+        comparison={"guidance_reading": "below", "guidance_vs_consensus": -0.05},
+    )
+    assert "contradicts 'above'" in guided.check.notes[0]
+
+
+def test_a_guess_is_never_heavy_and_our_own_view_is_no_fact():
+    draft = _stance(
+        "above",
+        "filing",
+        case_above=[
+            _point("Our view on revenue: above the consensus.", "filing"),
+            _point("Demand could grow.", "filing", weight="heavy"),
+        ],
+    )
+    result, notes = _finalize(draft, signals=["above"])
+    [point] = result.case_above
+    assert (point.kind, point.weight) == ("inference", "light")
+    assert "own view" in notes[0]
+
+
+def test_a_point_that_repeats_a_computed_signal_is_dropped():
+    signal = _signal("above").model_copy(
+        update={"text": "Revenue grew +18.0% so far and +20.9% in the latest quarter."}
+    )
+    draft = _stance(
+        "above",
+        "filing",
+        case_above=[
+            _point("Revenue grew +20.9% in the latest quarter.", "filing"),
+            _point("A new plant opened in May 2026.", "filing"),
+        ],
+    )
+    result, notes = _finalize(draft, signals=[signal])
+    assert [p.claim.text for p in result.case_above] == [
+        "A new plant opened in May 2026."
+    ]
+    assert "repeats a computed signal" in notes[0]
+
+
+def test_next_year_signals_compare_growth_margins_and_revisions(prepared_data):  # noqa: F811
+    revenue = _figure("revenue_next_year", fiscal_year=2027, growth=0.05)
+    eps = _figure("eps_next_year", fiscal_year=2027, growth=0.2)
+
+    def signals(revenue=revenue, up=9, down=1, quarters=None):
+        financials = _year_to_date(66, 60)
+        if quarters:
+            financials = financials.model_copy(update={"quarterly": quarters})
+        prepared = prepared_data.model_copy(
+            update={
+                "financials": financials,
+                "expectations": SimpleNamespace(
+                    estimates=[],
+                    revisions=[
+                        SimpleNamespace(
+                            period="next_year", up_30_days=up, down_30_days=down
+                        )
+                    ],
+                ),
+            }
+        )
+        built = build_signals(prepared, [revenue, eps], {}, SIGNALS)
+        return {s.name: s for found in built.values() for s in found}
+
+    # 66 against 60 so far, 33 against 30 in the quarter: 10% both times.
+    found = signals()
+    assert found["growth_trend"].reading == "above"
+    assert "growth is steady" in found["growth_trend"].text
+    assert "+10.0% in the first 6 months" in found["growth_trend"].text
+    assert found["estimate_revisions"].reading == "above"
+    # EPS must outgrow sales and the margin rose from 20% to 27.3%.
+    assert found["margin_support"].reading == "in_line"
+    assert "faster than sales" in found["margin_support"].text
+
+    def trend(growth: float):
+        figure = revenue.model_copy(update={"growth": growth})
+        return signals(figure)["growth_trend"].reading
+
+    assert (trend(0.105), trend(0.2), trend(-0.2)) == ("in_line", "below", None)
+    assert signals(up=5, down=4)["estimate_revisions"].reading is None
+    assert "estimate_revisions" not in signals(up=2, down=1)
+    thinner = [
+        _fact("revenue", "2026-06-30", 33, quarter=True),
+        _fact("revenue", "2025-06-30", 30, quarter=True),
+        _fact("operating_income", "2026-06-30", 5, quarter=True),
+        _fact("operating_income", "2025-06-30", 6, quarter=True),
+    ]
+    assert signals(quarters=thinner)["margin_support"].reading == "below"
 
 
 @pytest.mark.parametrize(
@@ -683,28 +841,17 @@ def test_stance_stands_only_on_a_valid_comparison(stance, basis, comparison, rea
     ],
 )
 def test_a_signal_must_be_able_to_prove_the_stance_wrong(signal, direction, kept):
-    draft = StanceDraft.model_validate(
-        _stance(
-            "above",
-            "filing",
-            would_change_if={
-                "signal": signal,
-                "direction_if_seen": direction,
-                "form": "10-K",
-                "item": None,
-            },
-        )
+    draft = _stance(
+        "above",
+        "filing",
+        would_change_if={
+            "signal": signal,
+            "direction_if_seen": direction,
+            "form": "10-K",
+            "item": None,
+        },
     )
-    [result], _ = finalize_stances(
-        {"eps_current_year": draft},
-        [_figure("eps_current_year", eps_basis="adjusted")],
-        {},
-        ConsensusFreshness(label="priced_in", explanation="Priced in."),
-        policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
-        sourced_ids={"filing"},
-        next_earnings=None,
-        problem=lambda claim: None,
-    )
+    result, _ = _finalize(draft, _figure("eps_current_year", eps_basis="adjusted"))
     assert (result.would_change_if is not None) is kept
 
 
@@ -712,27 +859,10 @@ def test_a_signal_must_be_able_to_prove_the_stance_wrong(signal, direction, kept
     ("basis", "stance"), [("adjusted", "unclear"), ("gaap", "below")]
 )
 def test_a_one_off_charge_says_nothing_about_adjusted_eps(basis, stance):
-    draft = StanceDraft.model_validate(
-        _stance(
-            "below",
-            "filing",
-            facts=[
-                {
-                    "text": "It recorded charges of $156 million for settlements.",
-                    "evidence_ids": ["filing"],
-                }
-            ],
-        )
-    )
-    [result], notes = finalize_stances(
-        {"eps_current_year": draft},
-        [_figure("eps_current_year", eps_basis=basis)],
-        {},
-        ConsensusFreshness(label="priced_in", explanation="Priced in."),
-        policy=StancePolicy(min_analysts=3, guidance_tolerance=0.02),
-        sourced_ids={"filing"},
-        next_earnings=None,
-        problem=lambda claim: None,
+    charge = _point("It recorded charges of $156 million.", "filing")
+    result, notes = _finalize(
+        _stance("below", "filing", case_below=[charge]),
+        _figure("eps_current_year", eps_basis=basis),
     )
     assert result.stance == stance
     assert any("one-off item" in n for n in notes) == (basis == "adjusted")
@@ -810,15 +940,16 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
         "evidence": [*thesis.sources_and_evidence, unused],
     }
     claim = {"text": "Plain summary.", "evidence_ids": []}
+    point = _point("Plain point.")
     model = _Model(
+        _stance("above", "E1", case_above=[point], case_below=[point]),
         {
-            "stances": {"revenue_next_year": _stance("unclear", "E1", facts=[])},
             "investment_thesis": _thesis_draft(claim),
             "business_health_summary": claim,
             "expectations_summary": claim,
             "recent_changes_summary": claim,
             "price_context_summary": claim,
-        }
+        },
     )
 
     class ExpectationsGraph(AssetThesisGraph):
@@ -852,7 +983,8 @@ async def test_parent_graph_runs_position_synthesis_and_assembly(
     assert result.corpus_id == "corpus-1"
     assert result.dropped_claims[0] == "risks: dropped one"
     # No point of the investment thesis had a source: the overview's idea stands in.
-    assert sum("cites no source" in note for note in result.dropped_claims) == 4
+    # The other two are the stance's own points.
+    assert sum("cites no source" in note for note in result.dropped_claims) == 6
 
 
 @pytest.fixture
@@ -927,3 +1059,87 @@ async def test_graph_persists_the_assembled_thesis_and_maps_save_failures(
     assert await AssetThesisGraph().persist_thesis(state) == {
         "research_artifact_id": None
     }
+
+
+def test_reported_eps_above_the_highest_estimate_means_analysts_left_a_gain_out(
+    prepared_data,  # noqa: F811
+):
+    from app.workflows.asset_thesis.consensus.figures import _leaves_out_one_off
+
+    def check(reported: float) -> bool:
+        item = _fact("revenue", "2026-09-30", reported).model_copy(
+            update={"metric": "eps_diluted", "unit": "USD_per_share"}
+        )
+        financials = _financials().model_copy(update={"year_to_date": [item]})
+        estimate = AnalystEstimate(
+            period="current_year",
+            metric="eps",
+            average=4.2,
+            low=3.6,
+            high=4.8,
+            analysts=20,
+            year_ago=1.4,
+        )
+        return _leaves_out_one_off(
+            prepared_data.model_copy(update={"financials": financials}), estimate
+        )
+
+    assert check(7.36)
+    assert not check(3.1)
+
+
+def test_an_announcement_date_is_not_the_date_of_the_event():
+    from app.workflows.asset_thesis.catalysts.graph import _without_announcement_date
+
+    filed = date(2026, 10, 28)
+    text, cut = _without_announcement_date(
+        "The CFO will depart from the role on October 28, 2026, and advise to July.",
+        filed,
+    )
+    assert text == "The CFO will depart from the role, and advise to July."
+    assert cut == [filed]
+    later = "On October 28, 2026 it announced the CFO will leave on March 1, 2027."
+    assert _without_announcement_date(later, filed) == (later, [])
+
+
+def test_net_income_growth_driven_by_one_off_items_is_not_offered():
+    from app.workflows.asset_thesis.overview.facts import build_facts_block
+
+    def net_income_line(value: float) -> str:
+        financials = _financials()
+        quarterly = [
+            i.model_copy(update={"value": value})
+            if i.metric == "net_income" and i.period_end.year == 2026
+            else i
+            for i in financials.quarterly
+        ]
+        evidence = [
+            SimpleNamespace(evidence_id=e)
+            for i in [*financials.annual, *quarterly]
+            for e in i.evidence_ids
+        ]
+        block = build_facts_block(
+            SimpleNamespace(
+                annual=financials.annual,
+                quarterly=quarterly,
+                fiscal_year_ends=financials.fiscal_year_ends,
+                evidence=evidence,
+            )
+        )
+        return next(
+            line
+            for line in block.text.splitlines()
+            if "net_income" in line and "quarter ended" in line
+        )
+
+    assert "20.0%" in net_income_line(6)
+    assert "outside operations" in net_income_line(60)
+
+
+def test_costs_are_not_argued_as_moving_revenue():
+    from app.workflows.asset_thesis.synthesis.inputs import _only_a_cost
+
+    accrual = "It accrued liabilities of $1.0 billion for the patent case."
+    assert _only_a_cost("revenue_next_year", accrual)
+    assert not _only_a_cost("eps_next_year", accrual)
+    assert not _only_a_cost("revenue_next_year", "Export controls limit sales.")

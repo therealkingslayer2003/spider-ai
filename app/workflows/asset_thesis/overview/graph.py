@@ -14,9 +14,7 @@ from app.domain.schemas.asset_thesis import (
     WorkingHypothesis,
 )
 from app.filings.context_builder import SecFilingContextBuilder
-from app.filings.schemas import (
-    FilingPackedContext,
-)
+from app.filings.schemas import FilingPackedContext
 from app.grounding.generation import GenerationPolicy
 from app.grounding.numeric_check import (
     allowed_percentages,
@@ -26,7 +24,6 @@ from app.grounding.numeric_check import (
 )
 from app.llm.base import BaseChatModelClient
 from app.workflows.asset_snapshot.schemas import StockAssetSnapshot
-from app.workflows.asset_thesis.claim_text import is_speculation
 from app.workflows.asset_thesis.evidence import PromptEvidence
 from app.workflows.asset_thesis.generation import generate_section
 from app.workflows.asset_thesis.overview.draft import (
@@ -248,11 +245,8 @@ def _check_numbers(
                 f"dropped {field} claim that states a move the wrong way round: "
                 f"{moves[0]}"
             )
-        elif field == "hypothesis fact" and is_speculation(claim.text):
-            notes.append(f"dropped {field} that is speculation: {claim.text[:80]}")
-        else:
-            return True
-        return False
+            return False
+        return True
 
     for field, claim in [
         ("business description", draft.business_description),

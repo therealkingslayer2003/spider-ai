@@ -63,7 +63,11 @@ _RULES = """\
 6. Do not predict the share price or how the market will react.
 7. Name the period of every figure as the source does. A three-month figure is
    a quarter, never a fiscal year.
-8. In sentences, write "revenue this fiscal year", not an item ID, and keep
+8. In "On May 5 the company announced that X will leave", May 5 is when it was
+   announced, not when X leaves. Keep the two dates apart.
+9. A lawsuit is often named after its first defendant, which may be another
+   company. Say what this company is accused of, not the case name.
+10. In sentences, write "revenue this fiscal year", not an item ID, and keep
    labels such as E1 in evidence_ids only."""
 
 

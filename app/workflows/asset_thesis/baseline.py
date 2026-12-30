@@ -104,9 +104,10 @@ def build_baseline_block(
 
 
 def money(value: float, unit: str) -> str:
+    sign = "-" if value < 0 else ""
     if unit == "USD_per_share":
-        return f"${value:,.2f} per share"
+        return f"{sign}${abs(value):,.2f} per share"
     for size, word in ((1e9, "billion"), (1e6, "million")):
         if abs(value) >= size:
-            return f"${value / size:,.2f} {word}"
-    return f"${value:,.0f}"
+            return f"{sign}${abs(value) / size:,.2f} {word}"
+    return f"{sign}${abs(value):,.0f}"

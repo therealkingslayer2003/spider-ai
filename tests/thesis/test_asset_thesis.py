@@ -494,6 +494,7 @@ def test_thesis_dependency_chain_wires_every_stage_and_persistence(monkeypatch):
         "guidance",
         "catalysts",
         "risks",
+        "stance",
         "synthesis",
     }
 

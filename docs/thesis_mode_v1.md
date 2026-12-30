@@ -4,7 +4,7 @@
 graph, saves the validated result, and returns `StockAssetThesis`. A run takes
 minutes on local Ollama. Invalid requests return 422. Execution and persistence
 failures use the `ServiceError` / 502 boundary, separately from research
-uncertainty (a completed thesis can still hold `unclear` stances).
+uncertainty (a completed thesis can hold low-confidence and `unclear` stances).
 
 ```json
 {"asset": " nvda ", "asset_type": "stock"}
@@ -74,11 +74,13 @@ are decimals (`0.10` is 10%); amounts are unscaled USD and per-share values USD
 per share.
 
 `short_thesis_overview.stances` holds one `ExpectationStance` per consensus
-figure: `above`, `in_line`, `below` or `unclear`, the reasoning, the development
-that would change it (`would_change_if`, with where it would show up), the report
-that will grade it (`resolves_on`), and the code check (`kept` or `downgraded`,
-with notes). `unclear` is a completed research judgment; it never stands in for
-a failed run. The thesis never calls the stock undervalued or overvalued and sets
+figure: `above`, `in_line`, `below` or `unclear`, its `confidence`, the computed
+`signals`, the case for each side (`case_above`, `case_below`), the reasoning that
+weighs them, the development that would change it (`would_change_if`, with where it
+would show up), the report that will grade it (`resolves_on`), and the code check
+(`kept` or `downgraded`, with notes). A mixed picture is a stance with low
+confidence; only code writes `unclear`, when a check rejects the stance. It never
+stands in for a failed run. The thesis never calls the stock undervalued or overvalued and sets
 no price target.
 
 Every missing numeric value must be `null` with a nonblank `unavailable_reason`;

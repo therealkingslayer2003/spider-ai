@@ -22,6 +22,9 @@ _ANNUAL_METRICS = (
 )
 _QUARTERLY_METRICS = ("revenue", "operating_income", "net_income")
 _GROWTH_METRICS = ("revenue", "operating_income", "net_income")
+# Net and operating income growth further apart than this: a gain or loss on a sale,
+# an impairment, or tax drove net income, and its growth rate misleads.
+_ONE_OFF_GAP = 0.5
 _MARGINS = (("operating margin", "operating_income"), ("net margin", "net_income"))
 
 
@@ -39,6 +42,11 @@ def fiscal_year_name(end: date) -> str:
 def quarter_amounts(financials: PreparedFinancials | None) -> list[float]:
     """Reported three-month amounts, for the check that no one calls them a year's."""
     return [i.value for i in financials.quarterly if i.value] if financials else []
+
+
+def outside_operations(net_income_growth: float, operating_growth: float) -> bool:
+    """Net income moved so unlike operating income that one-off items drove it."""
+    return abs(net_income_growth - operating_growth) > _ONE_OFF_GAP
 
 
 def build_facts_block(financials: PreparedFinancials | None) -> FactsBlock:
@@ -143,7 +151,21 @@ class _Computed:
                 f"(from {ta}, {tb})"
             )
             return
-        self._add(f"{metric} growth, {period}", a.value / b.value - 1, ta, tb)
+        rate = a.value / b.value - 1
+        if metric == "net_income":
+            now, before = (
+                table.get(("operating_income", end)) for end in (newer, older)
+            )
+            if now and before and now.value is not None and (before.value or 0) > 0:
+                operating = now.value / before.value - 1
+                if outside_operations(rate, operating):
+                    self.lines.append(
+                        f"- net_income, {period}: no growth rate, because items "
+                        "outside operations (a sale, an impairment, or tax) drove "
+                        f"the change (from {ta}, {tb})"
+                    )
+                    return
+        self._add(f"{metric} growth, {period}", rate, ta, tb)
 
     def margins(self, table, end, period: str) -> None:
         revenue = table.get(("revenue", end))

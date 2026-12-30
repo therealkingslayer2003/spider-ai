@@ -39,6 +39,8 @@ _INFERENCE_FIELDS = (
     ".potential_business_impact",
     ".potential_impact",
     ".reasoning",
+    ".inference",
+    ".effect",
 )
 
 
@@ -158,10 +160,22 @@ def _claim_fields(
             context[f"comparison:{figure.item}"] = "Computed by code: " + (
                 " ".join(describe(stance.comparison)) or "(no comparison)"
             )
-        for j, fact in enumerate(stance.facts):
-            yield claim(
-                "stances", f"short_thesis_overview.stances[{i}].facts[{j}]", fact
+        for signal in stance.signals:
+            context[f"signal:{figure.item}:{signal.name}"] = (
+                f"Computed by code: {signal.text}"
             )
+        for side in ("case_above", "case_below"):
+            for j, point in enumerate(getattr(stance, side)):
+                path = f"short_thesis_overview.stances[{i}].{side}[{j}]"
+                suffix = ".inference" if point.kind == "inference" else ".claim"
+                yield claim("stances", path + suffix, point.claim)
+                yield (
+                    "stances",
+                    f"{path}.effect",
+                    point.effect,
+                    list(point.claim.evidence_ids),
+                    context,
+                )
         yield claim(
             "stances",
             f"short_thesis_overview.stances[{i}].reasoning",

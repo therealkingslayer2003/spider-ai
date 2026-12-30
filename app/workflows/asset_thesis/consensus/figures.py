@@ -54,7 +54,10 @@ def consensus_figures(prepared: PreparedThesisData) -> list[ConsensusFigure]:
                     low=point.low,
                     high=point.high,
                     analysts=point.analysts or 1,
-                    growth=point.growth,
+                    # Last year's total still includes a business since sold.
+                    growth=None
+                    if period == "current_year" and _revenue_restated(prepared)
+                    else point.growth,
                     evidence_ids=list(point.evidence_ids),
                 )
             )
@@ -65,6 +68,9 @@ def consensus_figures(prepared: PreparedThesisData) -> list[ConsensusFigure]:
     }
     current = eps.get("current_year")
     basis = consensus_eps_basis(prepared, current.year_ago if current else None)
+    crosses_basis = basis == "gaap" and _leaves_out_one_off(prepared, current)
+    if crosses_basis:
+        basis = "adjusted"
     for period, offset in _PERIODS.items():
         estimate = eps.get(period)
         if estimate is None:
@@ -78,7 +84,11 @@ def consensus_figures(prepared: PreparedThesisData) -> list[ConsensusFigure]:
                 low=estimate.low,
                 high=estimate.high,
                 analysts=estimate.analysts,
-                growth=_eps_growth(estimate, current, period),
+                growth=(
+                    None
+                    if crosses_basis and period == "current_year"
+                    else _eps_growth(estimate, current, period)
+                ),
                 eps_basis=basis,
                 evidence_ids=ids,
             )
@@ -93,6 +103,35 @@ _ITEM_ORDER: tuple[StanceItemId, ...] = (
     "eps_current_year",
     "eps_next_year",
 )
+
+
+def _revenue_restated(prepared: PreparedThesisData) -> bool:
+    financials = prepared.financials
+    return financials is not None and "revenue" in financials.restated_metrics
+
+
+def _leaves_out_one_off(
+    prepared: PreparedThesisData, current: AnalystEstimate | None
+) -> bool:
+    """Months reported so far already pass the highest full-year estimate.
+
+    Last year's EPS matches the reported one, so the basis looks like GAAP, but
+    analysts cannot be counting this year's gain (a business sold, for example).
+    """
+    financials = prepared.financials
+    if financials is None or current is None:
+        return False
+    so_far = max(
+        (i for i in financials.year_to_date if i.metric == "eps_diluted"),
+        key=lambda i: i.period_end,
+        default=None,
+    )
+    return (
+        so_far is not None
+        and so_far.value is not None
+        and current.high > 0
+        and so_far.value > current.high
+    )
 
 
 def _eps_growth(
