@@ -32,19 +32,14 @@ from app.domain.schemas.economic_thesis import (
     cited_refs,
 )
 from app.domain.schemas.sec_entity import SecEntity
-from app.filings.corpus_selector import (
-    CorpusSelection,
-    SecFilingCorpusSelector,
-)
+from app.filings.corpus_selector import CorpusSelection, SecFilingCorpusSelector
 from app.grounding.generation import GenerationPolicy
 from app.llm.base import BaseChatModelClient
 from app.llm.tracing import llm_stage
-from app.market_data.sec_edgar_provider import (
-    SecEdgarClient,
-    latest_periodic_accession,
-)
+from app.market_data.sec_edgar_provider import SecEdgarClient, latest_periodic_accession
 from app.workflows.asset_thesis.data_preparation.readiness import corpus_reference
 from app.workflows.asset_thesis.data_preparation.tools import MarketDataTool
+from app.workflows.asset_thesis.economic.checks import quarter_of
 from app.workflows.asset_thesis.economic.data import FinancialHistoryTool, PeersTool
 from app.workflows.asset_thesis.economic.filing_changes import new_passages
 from app.workflows.asset_thesis.economic.filings import (
@@ -61,8 +56,10 @@ from app.workflows.asset_thesis.economic.letter import (
 from app.workflows.asset_thesis.economic.references import ReferenceBook
 from app.workflows.asset_thesis.economic.sections import SectionWriter, analysis_text
 from app.workflows.asset_thesis.economic.sheet import FactSheet, SheetBuilder
+from app.workflows.asset_thesis.economic.special_costs import SpecialCost
 from app.workflows.asset_thesis.economic.trends import Trends
 from app.workflows.asset_thesis.economic.watch import (
+    NextReport,
     forecast_conflicts,
     next_report,
     watch_candidates,
@@ -122,6 +119,7 @@ class EconomicState(TypedDict, total=False):
     calendar_gaps: list[str]
     peers: list[PeerFigures]
     peer_gaps: list[str]
+    special_costs: list[SpecialCost]
     writer: SectionWriter
     builder: SheetBuilder
     sheet: FactSheet
@@ -270,7 +268,7 @@ class EconomicThesisGraph:
     # -- facts -----------------------------------------------------------------
 
     async def write_facts(self, state: EconomicState) -> EconomicState:
-        trends = Trends(state["history"])
+        trends = Trends(state["history"], state.get("special_costs", ()))
         recent = state["recent"]
         book = ReferenceBook()
         builder = SheetBuilder(
@@ -282,11 +280,19 @@ class EconomicThesisGraph:
             retrieved_at=state["as_of"],
         )
         label = stock_label(trends, self._label_policy)
+        sheet = builder.build(state["peers"])
+        sheet.leadership = builder.leadership(recent.events)
+        if sheet.leadership:
+            sheet.anchors["leadership"] = sheet.leadership[0][0]
+        writer = SectionWriter(self._llm, self._copier, book, self._policy)
+        writer.anchors = sheet.anchors
+        if trends.latest is not None:
+            writer.latest = quarter_of(builder.quarter(trends.latest))
         return {
             "builder": builder,
-            "sheet": builder.build(state["peers"]),
+            "sheet": sheet,
             "label": label,
-            "writer": SectionWriter(self._llm, self._copier, book, self._policy),
+            "writer": writer,
             "frame": CompanyFrame(
                 name=state["entity"].name,
                 asset=state["asset"],
@@ -348,9 +354,14 @@ class EconomicThesisGraph:
         passages = await self._passages(
             state, _CATALYSTS, [*self._new(state), *self._letter(state)]
         )
+        report = self._report(state)
         with llm_stage("catalysts"):
             catalysts = await state["writer"].catalysts(
-                state["frame"], state["sheet"], state["changes"], passages
+                state["frame"],
+                state["sheet"],
+                state["changes"],
+                passages,
+                report.when if report else "The date is not known.",
             )
         return {"catalysts": catalysts}
 
@@ -377,16 +388,18 @@ class EconomicThesisGraph:
                 state["frame"],
                 state["sheet"],
                 state["changes"],
+                state["catalysts"],
                 state["plans"],
                 passages,
             )
         return {"risks": risks}
 
-    async def write_conclusions(self, state: EconomicState) -> EconomicState:
+    def _report(self, state: EconomicState) -> NextReport | None:
         calendar = state.get("calendar")
-        report = next_report(
-            state["builder"], calendar.event_date if calendar else None
-        )
+        return next_report(state["builder"], calendar.event_date if calendar else None)
+
+    async def write_conclusions(self, state: EconomicState) -> EconomicState:
+        report = self._report(state)
         candidates = (
             watch_candidates(state["builder"], state["letter"], report)
             if report
@@ -471,6 +484,7 @@ class EconomicThesisGraph:
         first: Iterable[Passage] = (),
         *,
         carried: Iterable[str] = (),
+        limit: int | None = None,
     ) -> list[str]:
         """Carried, then ``first``, then retrieved passages, within the limit.
 
@@ -479,7 +493,7 @@ class EconomicThesisGraph:
         """
         book = state["writer"].book
         kept = list(carried)
-        room = self._limits.passages - len(book.text(kept))
+        room = (limit or self._limits.passages) - len(book.text(kept))
         corpus = corpus_reference(state["entity"], state["selection"])
         if corpus is None:
             raise ServiceError(f"The filing index of {state['asset']} is not ready.")

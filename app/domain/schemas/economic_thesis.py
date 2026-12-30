@@ -1,8 +1,9 @@
 """The economic thesis: what the business is, what is changing, what to watch.
 
 Six sections. Code writes the figures, the stock label, and every threshold;
-the model explains them. A fact cites numbered references (``F`` figures, ``E``
-filing passages); a reading of the facts is kept in its own field.
+the model explains them and picks which threshold tests its reading. A fact cites
+numbered references (``F`` figures, ``E`` filing passages); a reading of the facts
+is kept in its own field.
 """
 
 from datetime import date
@@ -110,8 +111,8 @@ class Uncertainty(BaseModel):
     question: Text
     why_open: Fact
     reading: Text = Field(description="What we believe now.")
-    holds_if: Text
-    breaks_if: Text
+    holds_if: Text = Field(description="Written by code from the chosen threshold.")
+    breaks_if: Text = Field(description="Written by code: every other result.")
 
 
 class WatchItem(BaseModel):
@@ -121,11 +122,12 @@ class WatchItem(BaseModel):
         default=None, description="The uncertainty this item helps to answer."
     )
     measure: Text
-    level: Text = Field(
-        description="Written by code: the threshold and where it is now."
+    level: Text = Field(description="Written by code: where it is now.")
+    threshold: Text = Field(
+        description="Written by code: which result holds the reading, which breaks it."
     )
-    if_better: Text
-    if_worse: Text
+    if_holds: Text
+    if_breaks: Text
     when: Text
     where: Text
     refs: Refs

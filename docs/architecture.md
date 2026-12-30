@@ -176,9 +176,66 @@ resolve_issuer -> index_filings | read_recent | load_history | load_calendar
 ```
 
 Code computes every figure and writes it as a numbered sentence (`F1`); filing
-passages are `E1`. A section's facts must match the references they cite, and its
-readings may only use numbers the prompt contains. `generate_checked` retries once
-with the problems listed and then drops only the items that still fail.
+passages are `E1`. A section's facts must match the references they cite; its
+readings may only use numbers of the facts their own item cites, and their
+direction words ("faster", "slower") must agree with them. A number keeps the
+period of the sentence that prints it, a date must be one the sources give, and a
+reported quarter is not told as a forecast. Code also writes the facts a model
+gets wrong when it reads one line at a time: where cash came from and went, the
+leadership changes in filing order with their reasons, and that a sold business is
+left out of both periods compared; a reading on cash or leadership must cite them.
+Code sets the thresholds of the open questions: the model picks one and a side,
+the reading must point the way that side does, a bar beyond management's forecast
+needs a passage that says why, and code words both outcomes, so every result counts
+for one of them. `generate_checked` retries once with the problems listed and then
+drops only the items that still fail.
+
+`ChainThesisGraph` (`chain_graph.py`, contract `economic_chains.py`) is a prototype
+that keeps the same sources and figures but changes what the model is asked for.
+The model makes no forecast and retells no facts. It picks the figures and filing
+sentences that matter and explains how one leads to the next; code prints each pick
+word for word, so a direction, period, or owner cannot be retold wrongly:
+
+```text
+... -> read_special_costs -> write_facts -> read_letters
+  -> write_business (claims checked) -> write_chains -> check_chains
+  -> write_chain_conclusions -> assemble_chains
+```
+
+`read_special_costs` copies costs the results letter names but the SEC's data does
+not tag, such as a legal settlement booked in running costs; code checks the amount
+is printed and gives every margin with and without it, so a one-time charge is not
+read as a trend.
+
+`write_business` picks the figures that show how the company earns today and what
+speaks for and against it, and names its bets: the markets and products management
+is putting money into, with their size today. A checking call drops a bet the filings
+contradict, because every later step builds on the bets.
+
+A chain starts from one to three picked facts and follows up to four links, in the
+model's own words, to a bet, a business line, or the whole business. Its potential
+size is judged against picked figures. For a passage the model copies a sentence;
+code finds that sentence in the passage and prints it whole, with any condition the
+copy left out. Two chains from the same facts in the same direction are one.
+
+A separate checking call sees only the references a chain cites, marks each link
+supported, inferred, or contradicted, and corrects the size. Code cuts a chain at a
+contradicted link, but only when the checker quotes the words that contradict it.
+Open questions test inferred links, and what to watch is the disclosure or event that
+would confirm or break a chain; code adds when that source next reports and the
+chain's size.
+
+Code checks only what needs no understanding: a picked sentence is in its passage, a
+number in the model's own words is printed in the material shown (rounding allowed),
+cited IDs were shown, and shown links cite something. After one retry the answer with
+more usable items is kept, so a longer answer is not punished for having more to
+correct, and an item that still fails is dropped alone.
+
+`ECONOMIC_CHAIN_MODE=split` finds and checks chains one topic at a time, each with
+its own passages and figures; only the news and bet topics see the bets in full,
+because a small model otherwise repeats the bets in every topic. It then leaves out
+chains that tell the same story twice. `single` does it once with all material. Both
+ask how each new bet could fail on its own terms, not only whether it can be paid for.
 
 ## Asset Snapshot workflow
 

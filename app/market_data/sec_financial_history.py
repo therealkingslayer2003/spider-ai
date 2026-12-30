@@ -27,7 +27,7 @@ from app.domain.schemas.economic_data import (
 )
 from app.market_data.sec_fact_reader import CompanyFactReader, SecFact, latest_filed
 
-HISTORY_VERSION = "financial-history-v2"
+HISTORY_VERSION = "financial-history-v3"
 _EASTERN = ZoneInfo("America/New_York")
 _YEAR = range(350, 381)
 _QUARTER = range(80, 101)
@@ -72,6 +72,26 @@ _DURATIONS: dict[str, tuple[str, ...]] = {
     "dividends": ("PaymentsOfDividends", "PaymentsOfDividendsCommonStock"),
     "buybacks": ("PaymentsForRepurchaseOfCommonStock",),
     "acquisitions": ("PaymentsToAcquireBusinessesNetOfCashAcquired",),
+    "business_sales": (
+        "ProceedsFromDivestitureOfBusinessesNetOfCashDivested",
+        "ProceedsFromDivestitureOfBusinesses",
+    ),
+    # A sold business's investing cash, where its sale price usually sits.
+    "sold_business_investing": (
+        "CashProvidedByUsedInInvestingActivitiesDiscontinuedOperations",
+    ),
+    "debt_raised": (
+        "ProceedsFromDebtNetOfIssuanceCosts",
+        "ProceedsFromIssuanceOfLongTermDebt",
+        "ProceedsFromIssuanceOfSeniorLongTermDebt",
+        "ProceedsFromConvertibleDebt",
+    ),
+    "debt_repaid": (
+        "RepaymentsOfDebt",
+        "RepaymentsOfLongTermDebt",
+        "RepaymentsOfConvertibleDebt",
+        "RepaymentsOfSeniorDebt",
+    ),
 }
 _PER_SHARE_METRICS = {
     "eps_diluted": ("EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"),

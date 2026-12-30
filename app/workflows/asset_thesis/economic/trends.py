@@ -5,10 +5,12 @@ one accounting basis. Profit is read with and without one-off costs, because a
 write-down or a layoff charge moves a margin without changing the business.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from app.domain.schemas.economic_data import FinancialHistory, PeriodFigure, Span
+from app.workflows.asset_thesis.economic.special_costs import SpecialCost
 
 _YEAR = timedelta(days=364)
 
@@ -50,8 +52,11 @@ class Margin:
 
 
 class Trends:
-    def __init__(self, history: FinancialHistory) -> None:
+    def __init__(
+        self, history: FinancialHistory, stated_costs: Iterable[SpecialCost] = ()
+    ) -> None:
         self.history = history
+        self.stated_costs = list(stated_costs)
         self.profit = history.profit_measure
         self.latest = history.latest_quarter_end
         self.year_end = history.year_ends[0] if history.year_ends else None
@@ -94,7 +99,9 @@ class Trends:
 
         Tags overlap: restructuring may already contain the write-down. The
         combined tag is used when present, otherwise the largest single one, so
-        the result can be too low but never counts a cost twice.
+        the result can be too low but never counts a cost twice. For the same
+        reason the costs the results letter names replace the tagged ones only
+        when they add up to more.
         """
         get = self.history.get
         combined = get("restructuring_and_impairment", span, end)
@@ -114,10 +121,14 @@ class Trends:
         found = [
             p for p in (largest, get("litigation", span, end)) if p and p.value > 0
         ]
-        return (
-            sum(p.value for p in found),
-            [e for p in found for e in p.evidence_ids],
-        )
+        tagged = sum(p.value for p in found)
+        stated = [] if span == "year" else self._stated(end)
+        if (total := sum(c.amount for c in stated)) > tagged:
+            return total, [c.evidence.evidence_id for c in stated]
+        return tagged, [e for p in found for e in p.evidence_ids]
+
+    def _stated(self, end: date | None) -> list[SpecialCost]:
+        return [c for c in self.stated_costs if c.end == (end or self.latest)]
 
     @property
     def recent_span(self) -> Span:

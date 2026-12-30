@@ -13,22 +13,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.domain.schemas.economic_thesis import OutlookCheck, OutlookItem, Text
+from app.workflows.asset_thesis.economic.printed import (
+    SCALE,
+    Scale,
+    in_text,
+    printed_amount,
+)
 from app.workflows.asset_thesis.economic.references import ReferenceBook
 from app.workflows.asset_thesis.economic.trends import Trends
 from app.workflows.asset_thesis.economic.words import money, per_share, quarter_name
 
-Scale = Literal["none", "thousand", "million", "billion", "trillion"]
-_SCALE = {
-    "none": 1.0,
-    "thousand": 1e3,
-    "million": 1e6,
-    "billion": 1e9,
-    "trillion": 1e12,
-}
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
-_SCALED = re.compile(
-    r"(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|trillion)", re.IGNORECASE
-)
 _EXTRA_WEEK = re.compile(r"(?:additional|extra|14th|53rd) week|1?4-week|53-week")
 # The statements already give these, and their changes are often in points.
 _STATEMENT = re.compile(
@@ -52,6 +46,7 @@ _KIND_WORDS = {
     "operating_margin": re.compile(r"\bmargin\b", re.IGNORECASE),
     "eps": re.compile(r"\bshare\b|\beps\b", re.IGNORECASE),
 }
+_TAKE_RATE = re.compile(r"\btake[- ]rate\b", re.IGNORECASE)
 _FILLER = {"total", "net", "the", "of", "and", "growth", "consolidated", "reported"}
 
 
@@ -135,7 +130,10 @@ def anchored[T: MeasuresDraft | OutlooksDraft](
     if isinstance(draft, MeasuresDraft):
         rows = [_anchored(row, row.name, refs, book) for row in draft.measures]
         return draft.model_copy(update={"measures": rows})
-    rows = [_anchored(row, row.measure, refs, book) for row in draft.outlook]
+    rows = [
+        _of_its_column(_anchored(row, row.measure, refs, book), book)
+        for row in draft.outlook
+    ]
     return draft.model_copy(update={"outlook": rows})
 
 
@@ -176,6 +174,16 @@ def letter_problems(
         missing = _unprinted(row, book)
         if missing:
             problems.append(f"'{name}': {missing} is not printed in {row.ref}")
+        elif isinstance(row, OutlookDraft) and _two_columns(row, book):
+            problems.append(
+                f"'{name}': {row.value:g} and {row.range_end:g} are in two columns, "
+                "one per period; copy each column as its own row with its own quarter"
+            )
+        elif isinstance(row, OutlookDraft) and _quarter_unnamed(row, book):
+            problems.append(
+                f"'{name}': {row.ref} forecasts a quarter, not the full year; give "
+                "its quarter"
+            )
     lines = [m.name for m in measures if _STATEMENT.search(m.name)]
     # With enough real measures left, dropping these costs less than a retry.
     if lines and len(measures) - len(lines) < 3:
@@ -184,6 +192,95 @@ def letter_problems(
             "customers, units, production, or selling prices instead"
         )
     return problems
+
+
+_QUARTER_WORDS = re.compile(
+    r"\b(?:first|second|third|fourth|next)[- ]quarter\b|\bQ[1-4]\b", re.IGNORECASE
+)
+_YEAR_WORDS = re.compile(
+    r"\bfull[- ]year\b|\bfiscal (?:year|20\d\d)\b|\bannual\b|\bFY ?(?:20)?\d\d\b",
+    re.IGNORECASE,
+)
+
+
+_SENTENCES = re.compile(r"(?<=[.;!?])\s+(?=[A-Z•])|\n+")
+_BARE_YEAR = re.compile(r"\b20\d\d\b")
+_COLUMN_PERIOD = re.compile(
+    r"\b(?:Q([1-4])|FY|Full[- ]Year|Fiscal(?: Year)?)\s*'?((?:20)?\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def _quarter_unnamed(row: OutlookDraft, book: ReferenceBook) -> bool:
+    """An outlook given for a year where the letter only speaks of a quarter.
+
+    The sentence that prints the number decides; its neighbours may forecast
+    another period. A sentence that names no period takes the passage's.
+    """
+    reference = book.get(row.ref)
+    if row.quarter is not None or reference is None:
+        return False
+    number = f"{row.value:g}"
+    for sentence in _SENTENCES.split(reference.text):
+        if not _printed(number, sentence):
+            continue
+        if _QUARTER_WORDS.search(sentence):
+            return not _YEAR_WORDS.search(sentence)
+        if _YEAR_WORDS.search(sentence) or _BARE_YEAR.search(sentence):
+            return False
+    text = reference.text
+    return bool(_QUARTER_WORDS.search(text)) and not _YEAR_WORDS.search(text)
+
+
+def _of_its_column(row: OutlookDraft, book: ReferenceBook) -> OutlookDraft:
+    """Take the period from the heading above the number: "Q4 26 | FY 26".
+
+    A row that prints the number once settles it, whatever period was copied.
+    """
+    reference = book.get(row.ref)
+    if reference is None or "|" not in reference.text:
+        return row
+    heading: list[str] = []
+    for line in reference.text.splitlines():
+        cells = line.split("|")
+        named = [c for c in cells if _COLUMN_PERIOD.search(c)]
+        if len(named) >= 2:
+            heading = named
+            continue
+        if len(cells) < 2 or not _key(row.measure.replace("_", " ")) <= _key(cells[0]):
+            continue
+        where = [i for i, c in enumerate(cells[1:]) if _printed(f"{row.value:g}", c)]
+        if len(where) != 1 or len(cells) - 1 != len(heading):
+            continue
+        quarter, year = _COLUMN_PERIOD.search(heading[where[0]]).groups()
+        return row.model_copy(
+            update={
+                "quarter": int(quarter) if quarter else None,
+                "fiscal_year": 2000 + int(year[-2:]),
+            }
+        )
+    return row
+
+
+def _two_columns(row: OutlookDraft, book: ReferenceBook) -> bool:
+    """A table prints Q4 and full year side by side: "~25.6% | ~25.8%"."""
+    reference = book.get(row.ref)
+    if reference is None or row.range_end is None or "|" not in reference.text:
+        return False
+    if re.search(r"\blow\b.*\bhigh\b", reference.text, re.IGNORECASE):
+        return False
+    low, high = f"{row.value:g}", f"{row.range_end:g}"
+    for line in reference.text.splitlines():
+        cells = line.split("|")
+        where_low = [i for i, c in enumerate(cells) if _printed(low, c)]
+        where_high = [i for i, c in enumerate(cells) if _printed(high, c)]
+        if where_low and where_high and not set(where_low) & set(where_high):
+            return True
+    return False
+
+
+def _printed(number: str, text: str) -> bool:
+    return re.search(rf"(?<![\d.]){re.escape(number)}(?![\d])", text) is not None
 
 
 def letter_figures(
@@ -233,7 +330,7 @@ def letter_figures(
                 refs=(row.ref, *([before.ref] if before else [])),
             )
         )
-    result.outlook = _outlook(current, book, result.notes)
+    result.outlook = _once(_outlook(current, book, result.notes))
     if prior:
         for item in _outlook(prior, book, result.notes):
             check = _check(item, result.measures, trends)
@@ -252,10 +349,13 @@ def _without_unprinted_change(row: MeasureDraft, book: ReferenceBook) -> Measure
 
 def _scale(row: MeasureDraft, book: ReferenceBook) -> float:
     """Gas is printed in MMCFD, which is millions, next to oil in thousands."""
+    if row.unit == "percent":
+        # 26.2% is never 26.2 billion percent.
+        return 1.0
     reference = book.get(row.ref)
     if reference and "cubic feet" in (row.counted or "") and "MMCF" in reference.text:
         return 1e6
-    return _SCALE[row.scale]
+    return SCALE[row.scale]
 
 
 def _counted(row: MeasureDraft) -> str | None:
@@ -269,27 +369,16 @@ def _unprinted(row: MeasureDraft | OutlookDraft, book: ReferenceBook) -> str | N
     reference = book.get(row.ref)
     if reference is None:
         return f"reference {row.ref}"
-    printed = {float(n.replace(",", "")) for n in _NUMBER.findall(reference.text)}
-    numbers = (
-        [row.value, row.change_percent]
+    if not printed_amount(row.value, row.scale, row.ref, book):
+        return f"{row.value:g}"
+    others = (
+        [row.change_percent]
         if isinstance(row, MeasureDraft)
-        else [row.value, row.range_end, row.plus_minus]
+        else [row.range_end, row.plus_minus]
     )
-    for number in numbers:
-        if number is None or abs(number) in printed:
-            continue
-        size = abs(number) * _SCALE[row.scale]
-        if size in _in_words(reference.text):
-            continue
-        # A table in thousands prints 2,646,893 for what is $2.647 billion.
-        if number == row.value and any(
-            abs(size - p * unit) <= 0.001 * size
-            for p in printed
-            if p >= 1000
-            for unit in (1e3, 1e6)
-        ):
-            continue
-        return f"{number:g}"
+    for number in others:
+        if number is not None and not in_text(number, row.scale, reference.text):
+            return f"{number:g}"
     return None
 
 
@@ -298,14 +387,6 @@ def _same_unit(before: MeasureDraft, row: MeasureDraft) -> bool:
     if before.unit == row.unit:
         return True
     return before.scale == row.scale != "none" and "percent" in (before.unit, row.unit)
-
-
-def _in_words(text: str) -> set[float]:
-    """ "350 thousand" is 350,000, however the model split it into value and scale."""
-    return {
-        float(number.replace(",", "")) * _SCALE[word.lower()]
-        for number, word in _SCALED.findall(text)
-    }
 
 
 def _match(row: MeasureDraft, earlier: list[MeasureDraft]) -> MeasureDraft | None:
@@ -340,7 +421,10 @@ def _outlook(
         if missing or row.value > end:
             notes.append(f"letter: dropped outlook '{row.measure}' ({missing})")
             continue
-        size = 1.0 if row.unit == "percent" else _SCALE[row.scale]
+        if _quarter_unnamed(row, book):
+            notes.append(f"letter: dropped outlook '{row.measure}' (no quarter)")
+            continue
+        size = 1.0 if row.unit == "percent" else SCALE[row.scale]
         low, high = row.value * size, end * size
         if row.plus_minus and row.plus_minus_unit == "basis_points":
             low, high = low - row.plus_minus / 100, high + row.plus_minus / 100
@@ -367,6 +451,22 @@ def _outlook(
             )
         )
     return result
+
+
+def _once(outlook: list[Outlook]) -> list[Outlook]:
+    """An adjusted forecast equal to the reported one says nothing new."""
+    reported = {
+        (o.kind, o.item.period, o.item.low, o.item.high)
+        for o in outlook
+        if not o.adjusted
+    }
+    return [
+        o
+        for o in outlook
+        if not (
+            o.adjusted and (o.kind, o.item.period, o.item.low, o.item.high) in reported
+        )
+    ]
 
 
 def _period(row: OutlookDraft) -> str:
@@ -411,16 +511,7 @@ def _check(
         gross = trends.history.get("gross_profit", "quarter", trends.latest)
         actual = gross.value / revenue.value * 100 if gross else None
     elif outlook.kind == "other":
-        wanted = _key(outlook.item.measure)
-        found = next(
-            (
-                m
-                for m in measures
-                if m.value is not None
-                and (wanted <= _key(m.name) or _key(m.name) <= wanted)
-            ),
-            None,
-        )
+        found = measure_named(measures, outlook.item.measure)
         if found is not None and (found.unit == "percent") == (
             outlook.item.unit == "percent"
         ):
@@ -444,6 +535,20 @@ def _check(
         ),
         result=result,
         refs=refs,
+    )
+
+
+def measure_named(measures: list[Measure], name: str) -> Measure | None:
+    """The reported measure a forecast names: "Take rate" for "take_rate"."""
+    wanted = _key(name.replace("_", " "))
+    return next(
+        (
+            m
+            for m in measures
+            if m.value is not None
+            and (wanted <= _key(m.name) or _key(m.name) <= wanted)
+        ),
+        None,
     )
 
 
@@ -475,6 +580,12 @@ def letter_facts(
             parts.append(f"{measured(m.prior_value, m.unit)} the quarter before")
         if parts:
             text = f"{m.name}: {', '.join(parts)}."
+            if _TAKE_RATE.search(m.name):
+                text += (
+                    " A take rate is revenue divided by the value of what buyers "
+                    "spend on the platform, so it counts ads, payments, and services "
+                    "as well as fees; it is not a commission rate."
+                )
             measures.append((book.figure(text, book.sources(m.refs)), text))
     outlook = []
     for o in figures.outlook:

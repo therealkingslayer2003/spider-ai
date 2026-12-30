@@ -81,8 +81,9 @@ def render(thesis: EconomicThesis) -> str:
             f"**{w.measure}**",
             *([f"- Answers: {w.question}"] if w.question else []),
             f"- Level: {w.level}{_refs(w.refs)}",
-            f"- Better: {w.if_better}",
-            f"- Worse: {w.if_worse}",
+            f"- Test: {w.threshold}",
+            f"- If it holds: {w.if_holds}",
+            f"- If it breaks: {w.if_breaks}",
             f"- When: {w.when}",
             f"- Where: {w.where}",
         ]

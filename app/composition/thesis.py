@@ -41,6 +41,7 @@ from app.workflows.asset_thesis.data_preparation.tools import (
     ExpectationsTool,
     MarketDataTool,
 )
+from app.workflows.asset_thesis.economic.chain_graph import ChainMode, ChainThesisGraph
 from app.workflows.asset_thesis.economic.data import FinancialHistoryTool, PeersTool
 from app.workflows.asset_thesis.economic.filings import RecentFilingsReader
 from app.workflows.asset_thesis.economic.graph import EconomicThesisGraph, PassageLimits
@@ -284,6 +285,48 @@ def get_thesis_freshness_policy() -> FreshnessPolicy:
     )
 
 
+def _economic_parts(
+    llm: BaseChatModelClient, copier: BaseChatModelClient
+) -> dict[str, object]:
+    """What every economic thesis graph is built from."""
+    settings = get_settings()
+    sec = get_sec_client()
+    history = FinancialHistoryTool(sec, get_source_data_repository())
+    return {
+        "sec": sec,
+        "corpus_selector": SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
+        "recent_filings": RecentFilingsReader(
+            sec,
+            SecHtmlFilingParser(),
+            get_filing_chunk_splitter(),
+            letter_max_chars=settings.economic_letter_max_chars,
+            max_events=settings.economic_events,
+        ),
+        "history": history,
+        "market_data": get_thesis_market_data_tool(),
+        "peers": PeersTool(
+            get_optional_fmp_provider(),
+            sec,
+            history,
+            max_candidates=settings.economic_peer_candidates,
+            max_peers=settings.economic_peers,
+        ),
+        "retriever": get_thesis_section_retriever(),
+        "llm": llm,
+        "copier": copier,
+        "label_policy": LabelPolicy(
+            fast_growth=settings.economic_fast_growth,
+            cyclical_drop=settings.economic_cyclical_drop,
+        ),
+        "limits": PassageLimits(
+            passages=settings.economic_passages_max_chars,
+            new=settings.economic_new_passages_max_chars,
+            letter=settings.economic_letter_excerpt_max_chars,
+        ),
+        "policy": get_generation_policy(),
+    }
+
+
 def build_economic_thesis_graph(
     llm: BaseChatModelClient, copier: BaseChatModelClient
 ) -> EconomicThesisGraph:
@@ -291,41 +334,20 @@ def build_economic_thesis_graph(
 
     ``copier`` only copies numbers out of results letters.
     """
+    return EconomicThesisGraph(**_economic_parts(llm, copier))
+
+
+def build_chain_thesis_graph(
+    llm: BaseChatModelClient,
+    copier: BaseChatModelClient,
+    mode: ChainMode | None = None,
+) -> ChainThesisGraph:
+    """The chain thesis prototype; ``mode`` defaults to the configured one."""
     settings = get_settings()
-    sec = get_sec_client()
-    history = FinancialHistoryTool(sec, get_source_data_repository())
-    return EconomicThesisGraph(
-        sec=sec,
-        corpus_selector=SecFilingCorpusSelector(sec, get_filing_ingestion_service()),
-        recent_filings=RecentFilingsReader(
-            sec,
-            SecHtmlFilingParser(),
-            get_filing_chunk_splitter(),
-            letter_max_chars=settings.economic_letter_max_chars,
-            max_events=settings.economic_events,
-        ),
-        history=history,
-        market_data=get_thesis_market_data_tool(),
-        peers=PeersTool(
-            get_optional_fmp_provider(),
-            sec,
-            history,
-            max_candidates=settings.economic_peer_candidates,
-            max_peers=settings.economic_peers,
-        ),
-        retriever=get_thesis_section_retriever(),
-        llm=llm,
-        copier=copier,
-        label_policy=LabelPolicy(
-            fast_growth=settings.economic_fast_growth,
-            cyclical_drop=settings.economic_cyclical_drop,
-        ),
-        limits=PassageLimits(
-            passages=settings.economic_passages_max_chars,
-            new=settings.economic_new_passages_max_chars,
-            letter=settings.economic_letter_excerpt_max_chars,
-        ),
-        policy=get_generation_policy(),
+    return ChainThesisGraph(
+        mode=mode or settings.economic_chain_mode,
+        topic_max_chars=settings.economic_chain_topic_max_chars,
+        **_economic_parts(llm, copier),
     )
 
 

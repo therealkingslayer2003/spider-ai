@@ -26,11 +26,15 @@ class RelayChatClient(BaseChatModelClient):
         folder.mkdir(parents=True, exist_ok=True)
 
     async def generate(
-        self, message: str, *, response_schema: type[BaseModel] | None = None
+        self,
+        message: str,
+        *,
+        response_schema: type[BaseModel] | None = None,
+        system: str | None = None,
     ) -> str | BaseModel:
         self._count += 1
         name = f"{self._count:02d}"
-        text = message
+        text = f"{system}\n\n{message}" if system else message
         if response_schema is not None:
             schema = json.dumps(response_schema.model_json_schema(), indent=1)
             text += f"\n\n## Answer format\nOne JSON object with this schema:\n{schema}"

@@ -1,18 +1,25 @@
-"""The menu of things to watch: code sets every level, the model picks.
+"""The menu of things to watch: code sets every level and threshold, the model picks.
 
-A small model names good topics but invents their thresholds. So code prepares
-each candidate with the level that keeps the current trend, the level a year ago,
-or management's own forecast, and the report where it will appear.
+A small model names good topics but invents their thresholds, and two outcomes it
+writes in words often leave a gap or overlap. So code prepares each candidate with
+where it is now and the bars a result can be judged against: the level that keeps
+the current trend, the same quarter a year ago, or management's own forecast. An
+open question picks one bar and a side; "at or above" and "below" leave no gap.
+A year-ago figure from before a business was sold is shown but never offered as a
+bar, because it is not like for like.
 """
 
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Literal
 
 from app.workflows.asset_thesis.economic.letter import (
     LetterFigures,
     Outlook,
+    amount,
     amount_range,
+    measure_named,
     measured,
 )
 from app.workflows.asset_thesis.economic.sheet import LinePoint, SheetBuilder
@@ -27,7 +34,24 @@ from app.workflows.asset_thesis.economic.words import (
 _QUARTER = range(80, 101)
 # A forecast this far from the last quarter is a turn, not rounding.
 _GAP = 0.01
+# A rate such as a take rate moves in tenths of a point.
+_POINTS = 0.3
 _MIN_SHARE = 0.15
+# A 14-week quarter has one-thirteenth more selling time than a 13-week one.
+_WEEK_SHARE = 13 / 14
+
+
+@dataclass(frozen=True)
+class Bar:
+    """A threshold a result is judged against, written by code.
+
+    ``outside`` says the bar lies above or below management's own forecast, so a
+    reading that the result clears it bets against management.
+    """
+
+    id: str
+    text: str
+    outside: Literal["above", "below"] | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +60,7 @@ class WatchCandidate:
     measure: str
     level: str
     refs: tuple[str, ...]
+    bars: tuple[Bar, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -113,23 +138,66 @@ def forecast_conflicts(
                 f"Management expects a gross margin of {amount_range(margin)} in "
                 f"{report.period}, {word} the {share(now)} of the last quarter."
             )
+    for outlook in letter.outlook:
+        item = outlook.item
+        if outlook.kind != "other" or item.unit != "percent":
+            continue
+        found = measure_named(letter.measures, item.measure)
+        if item.period != report.period or found is None or found.unit != "percent":
+            continue
+        last = found.value or 0.0
+        if item.high < last - _POINTS or item.low > last + _POINTS:
+            word = "below" if item.high < last else "above"
+            rows.append(
+                f"Management expects {item.measure} of {amount_range(item)} in "
+                f"{report.period}, {word} the {last:g}% of the last quarter."
+            )
     return rows
 
 
 def watch_candidates(
     sheet: SheetBuilder, letter: LetterFigures, report: NextReport
 ) -> list[WatchCandidate]:
-    found: list[tuple[str, str, tuple[str, ...]]] = []
+    found: list[tuple[str, str, tuple[str, ...], list]] = []
     found += _revenue(sheet, letter, report)
     found += _lines(sheet, letter, report)
-    found += _margin(sheet)
+    found += _margin(sheet, report)
     found += _other_outlook(letter, report)
-    found += _measures(sheet, letter)
+    found += _measures(letter, report)
     found += _cash(sheet, report)
-    return [
-        WatchCandidate(f"W{number}", measure, level, refs)
-        for number, (measure, level, refs) in enumerate(found, 1)
-    ]
+    candidates = []
+    for measure, level, refs, bars in found:
+        if not bars:
+            continue
+        number = len(candidates) + 1
+        candidates.append(
+            WatchCandidate(
+                f"W{number}",
+                measure,
+                level,
+                refs,
+                tuple(
+                    Bar(f"W{number}{chr(97 + i)}", *_bar(item))
+                    for i, item in enumerate(bars)
+                ),
+            )
+        )
+    return candidates
+
+
+def _bar(item: str | tuple[str, str | None]) -> tuple[str, str | None]:
+    return (item, None) if isinstance(item, str) else item
+
+
+def _outside(value: float, expected: Outlook | None, base: float = 1.0):
+    """Where ``value`` lies against the forecast, both divided by ``base``."""
+    if expected is None:
+        return None
+    if value > expected.item.high / base * (1 + _GAP):
+        return "above"
+    if value < expected.item.low / base * (1 - _GAP):
+        return "below"
+    return None
 
 
 def _revenue(sheet, letter: LetterFigures, report: NextReport):
@@ -143,31 +211,55 @@ def _revenue(sheet, letter: LetterFigures, report: NextReport):
     ) or (year_ago is not None and latest is not None and latest.now.old_basis)
     expected = _forecast(letter, report)
     measure = f"Revenue in {report.period}"
+    keep = (
+        year_ago.value * (1 + latest.growth)
+        if comparable and year_ago and latest and latest.growth is not None
+        else None
+    )
+    keep_bar = (
+        [
+            (
+                f"{money(keep)}, which keeps the last quarter's growth of "
+                f"{rate(latest.growth)}",
+                _outside(keep, expected),
+            )
+        ]
+        if keep is not None and latest and latest.growth is not None
+        else []
+    )
     if expected is not None:
+        low, high = expected.item.low, expected.item.high
         text = f"Management expects {amount_range(expected.item)}."
         if comparable and year_ago:
-            growth = _growth_range(expected, year_ago.value)
             text += (
                 f" A year earlier it was {money(year_ago.value)}, so that is growth "
-                f"of {growth}"
+                f"of {_growth_range(expected, year_ago.value)}"
             )
             if latest and latest.growth is not None:
                 text += f", after {rate(latest.growth)} in the last quarter"
             text += "."
-        if expected.extra_week:
-            text += (
-                " The quarter has an extra week, which alone adds about 8% to growth."
-            )
-        return [(measure, text, tuple(expected.item.refs))]
-    if not comparable or latest is None or latest.growth is None or year_ago is None:
+            if expected.extra_week:
+                text += (
+                    " The quarter has an extra week; without it the forecast means "
+                    "growth of about "
+                    f"{_growth_range(expected, year_ago.value, _WEEK_SHARE)}."
+                )
+        elif expected.extra_week:
+            text += " The quarter has an extra week."
+        bars = [f"{money(low)}, the low end of management's forecast"]
+        if high > low:
+            bars.append(f"{money(high)}, the top of management's forecast")
+        return [(measure, text, tuple(expected.item.refs), bars + keep_bar)]
+    if keep is None or year_ago is None or latest is None or latest.growth is None:
         return []
-    needed = year_ago.value * (1 + latest.growth)
     return [
         (
             measure,
-            f"{money(needed)} would keep growth at the last quarter's "
-            f"{rate(latest.growth)}; a year earlier it was {money(year_ago.value)}.",
+            f"{money(keep)} would keep growth at the last "
+            f"quarter's {rate(latest.growth)}; a year earlier it was "
+            f"{money(year_ago.value)}.",
             (),
+            [*keep_bar, f"{money(year_ago.value)}, the level a year earlier"],
         )
     ]
 
@@ -194,12 +286,16 @@ def _implied_growth(sheet, letter, report) -> str | None:
         return None
     if year_ago.old_basis != latest.old_basis:
         return None
-    week = ", helped by an extra week" if expected.extra_week else ""
-    return _growth_range(expected, year_ago.value) + week
+    growth = _growth_range(expected, year_ago.value)
+    if not expected.extra_week:
+        return growth
+    underlying = _growth_range(expected, year_ago.value, _WEEK_SHARE)
+    return f"{growth}, or about {underlying} without its extra week"
 
 
-def _growth_range(expected: Outlook, base: float) -> str:
-    low, high = rate(expected.item.low / base - 1), rate(expected.item.high / base - 1)
+def _growth_range(expected: Outlook, base: float, factor: float = 1.0) -> str:
+    low = rate(expected.item.low * factor / base - 1)
+    high = rate(expected.item.high * factor / base - 1)
     return low if low == high else f"{low} to {high}"
 
 
@@ -268,9 +364,20 @@ def _lines(sheet, letter: LetterFigures, report: NextReport):
         growth = point.growth or 0
         prior = sheet.prior_growth(point)
         text = f"It {moved(growth)} in the last quarter"
+        base = None if changed_basis else _year_ago_line(sheet, point, report)
+        bars: list[str | tuple[str, str | None]] = [
+            (
+                f"growth of {rate(growth)}, the last quarter's pace",
+                _line_outside(sheet, letter, report, point, total, growth),
+            )
+        ]
         if prior is not None:
             text += f", after {rate(prior.growth or 0)} the quarter before"
-        base = None if changed_basis else _year_ago_line(sheet, point, report)
+            bars.append(
+                f"growth of {rate(prior.growth or 0)}, the pace the quarter before"
+            )
+        if growth > 0:
+            bars.append("growth of +0.0%, no growth")
         implied = _implied_growth(sheet, letter, report)
         if base and base > 0:
             bases[point.line.key] = base
@@ -282,7 +389,14 @@ def _lines(sheet, letter: LetterFigures, report: NextReport):
                 f"{report.period}, against {money(base)} a year earlier"
             )
         name = re.sub(r"\s+revenues?$", "", point.line.name, flags=re.IGNORECASE)
-        rows.append((f"{name} revenue growth", f"{text}.", ()))
+        rows.append(
+            (
+                f"{name} revenue growth in {report.period}, year over year",
+                f"{text}.",
+                (),
+                bars,
+            )
+        )
     for point in points:
         profits = [f for f in point.line.figures if f.metric == "profit"]
         now = next(
@@ -298,19 +412,33 @@ def _lines(sheet, letter: LetterFigures, report: NextReport):
         )
         if now and before and (now.value < 0 or point.now.value >= _MIN_SHARE * total):
             word = "lost" if now.value < 0 else "earned"
+            bars = [f"{money(now.value)}, the last quarter's result"]
+            if now.value < 0:
+                bars.append("$0, break-even")
             rows.append(
                 (
-                    f"{point.line.name} profit",
+                    f"{point.line.name} profit in {report.period}",
                     f"It {word} {money(abs(now.value))} in the last quarter; a year "
                     f"earlier the result was {money(before.value)}.",
                     (),
+                    bars,
                 )
             )
-    rows += _balance(sheet, points, bases)
+    rows += _balance(sheet, points, bases, report)
     return rows
 
 
-def _balance(sheet, points: list[LinePoint], bases: dict[str, float]):
+def _line_outside(sheet, letter, report, point: LinePoint, total: float, growth):
+    """A line that is most of the company cannot outgrow the company's forecast."""
+    year_ago = sheet.trends.history.get(
+        "revenue", "quarter", report.end - timedelta(days=364)
+    )
+    if point.now.value < 0.5 * total or year_ago is None or year_ago.value <= 0:
+        return None
+    return _outside(1 + growth, _forecast(letter, report), year_ago.value)
+
+
+def _balance(sheet, points: list[LinePoint], bases: dict[str, float], report):
     """If the slower line keeps its pace, how fast the other one must grow."""
     latest = sheet.trends.compared("revenue", "quarter", sheet.trends.latest)
     pair = [p for p in points if p.line.key in bases]
@@ -322,52 +450,78 @@ def _balance(sheet, points: list[LinePoint], bases: dict[str, float]):
     needed = ((a + b) * (1 + target) - a * (1 + (slow.growth or 0))) / b - 1
     return [
         (
-            f"Balance between {slow.line.name} and {fast.line.name}",
+            f"{fast.line.name} growth in {report.period}, against {slow.line.name}",
             f"If {slow.line.name} keeps growing {rate(slow.growth or 0)}, "
             f"{fast.line.name} must grow about {rate(needed)} for total growth to stay "
             f"at {rate(target)}; it grew {rate(fast.growth or 0)} in the last quarter.",
             (),
+            [
+                f"growth of {rate(needed)} for {fast.line.name}, which keeps total "
+                f"growth at {rate(target)}"
+            ],
         )
     ]
 
 
-def _margin(sheet):
+def _margin(sheet, report: NextReport):
     trends = sheet.trends
     now = trends.margin("quarter", trends.latest)
     if now is None or trends.latest is None:
         return []
     before = trends.margin("quarter", now.period.end - timedelta(days=364))
+    ago = trends.margin("quarter", report.end - timedelta(days=364))
     text = f"{share(now.without_one_offs)} in the last quarter without special costs"
     if before and before.period.old_basis == now.period.old_basis:
         text += f", against {share(before.without_one_offs)} a year earlier"
-    return [(f"{sheet.profit_word.capitalize()} as a share of revenue", f"{text}.", ())]
+    bars = [f"{share(now.without_one_offs)}, the last quarter's level"]
+    if ago and ago.period.old_basis == now.period.old_basis:
+        text += f"; in {report.year_ago} it was {share(ago.without_one_offs)}"
+        bars.append(f"{share(ago.without_one_offs)}, the level in {report.year_ago}")
+    return [
+        (
+            f"{sheet.profit_word.capitalize()} as a share of revenue, without special "
+            f"costs, in {report.period}",
+            f"{text}.",
+            (),
+            bars,
+        )
+    ]
 
 
 def _other_outlook(letter: LetterFigures, report: NextReport):
     rows = []
     for outlook in letter.outlook:
-        if outlook.kind in ("revenue", "eps") or outlook.item.period != report.period:
+        item = outlook.item
+        if outlook.kind in ("revenue", "eps") or item.period != report.period:
             continue
         if outlook.adjusted and any(
             o.kind == outlook.kind and not o.adjusted and o.kind != "other"
             for o in letter.outlook
         ):
             continue
-        rows.append(
-            (
-                f"{outlook.item.measure} in {report.period}",
-                f"Management expects {amount_range(outlook.item)}.",
-                tuple(outlook.item.refs),
+        text = f"Management expects {amount_range(item)}."
+        bars = [f"{amount(item.low, item.unit)}, the low end of management's forecast"]
+        if item.high > item.low:
+            bars.append(
+                f"{amount(item.high, item.unit)}, the top of management's forecast"
             )
+        else:
+            bars[0] = f"{amount(item.low, item.unit)}, management's forecast"
+        found = measure_named(letter.measures, item.measure)
+        if found is not None and found.unit == "percent" == item.unit:
+            text += f" It was {found.value:g}% in the last quarter."
+        rows.append(
+            (f"{item.measure} in {report.period}", text, tuple(item.refs), bars)
         )
     return rows[:4]
 
 
-def _measures(sheet, letter: LetterFigures):
+def _measures(letter: LetterFigures, report: NextReport):
     rows = []
     for measure in letter.measures:
         if measure.change is not None:
             text = f"It changed {measure.change:+g}% in the last quarter"
+            bars = [f"a change of {measure.change:+g}%, the last quarter's"]
             if measure.prior_change is not None:
                 text += f", after {measure.prior_change:+g}% the quarter before"
         elif measure.value is not None and measure.prior_value is not None:
@@ -376,32 +530,42 @@ def _measures(sheet, letter: LetterFigures):
             text = (
                 f"It was {now} in the last quarter, after {before} the quarter before"
             )
+            bars = [f"{now}, the last quarter's level"]
         else:
             continue
-        rows.append((measure.name, f"{text}.", measure.refs))
+        rows.append(
+            (f"{measure.name} in {report.period}", f"{text}.", measure.refs, bars)
+        )
     return rows[:6]
 
 
 def _cash(sheet, report: NextReport):
     """One quarter, like the next report; nine months say nothing about twelve."""
-    rows = []
+    history = sheet.trends.history
+    texts, bars = [], []
     for end, label in (
         (sheet.trends.latest, "in the last quarter"),
-        (
-            report.end - timedelta(days=364),
-            f"in {report.year_ago}",
-        ),
+        (report.end - timedelta(days=364), f"in {report.year_ago}"),
     ):
-        flow = sheet.trends.history.get("operating_cash_flow", "quarter", end)
-        spent = sheet.trends.history.get("capital_spending", "quarter", end)
-        if flow is not None and spent is not None:
-            rows.append(f"{money(flow.value - spent.value)} {label}")
-    if not rows:
+        flow = history.get("operating_cash_flow", "quarter", end)
+        spent = history.get("capital_spending", "quarter", end)
+        if flow is None or spent is None:
+            continue
+        value = money(flow.value - spent.value)
+        texts.append(f"{value} {label}")
+        if label.startswith("in the last") or not _sold_business(sheet):
+            bars.append(f"{value}, the level {label.removeprefix('in ')}")
+    if not texts:
         return []
-    return [
-        (
-            f"Cash left after capital spending in {report.period}",
-            f"It was {' and '.join(rows)}.",
-            (),
+    text = f"It was {' and '.join(texts)}."
+    if len(texts) == 2 and _sold_business(sheet):
+        text += (
+            f" The {report.year_ago} figure still includes the business since sold, "
+            "so it is not like for like."
         )
-    ]
+    return [(f"Cash left after capital spending in {report.period}", text, (), bars)]
+
+
+def _sold_business(sheet) -> bool:
+    """Cash flows are not restated when a business is sold; income is."""
+    return sheet.sold_business

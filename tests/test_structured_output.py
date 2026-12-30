@@ -67,6 +67,16 @@ def test_chat_output_limit_is_passed_to_ollama_and_below_the_window() -> None:
         Settings(ollama_num_ctx=4096, ollama_num_predict=4096)
 
 
+def test_reasoning_true_becomes_the_configured_level_for_its_model() -> None:
+    from app.core.config import Settings
+    from app.llm.ollama_client import reasoning_level
+
+    settings = Settings(ollama_reasoning_levels={"gpt-oss": "medium"})
+
+    assert reasoning_level("gpt-oss:20b", settings) == "medium"
+    assert reasoning_level("qwen3:14b", settings) is True
+
+
 @pytest.mark.asyncio
 async def test_plain_generation_remains_unstructured(client, model_call):
     model_call.return_value = model_result("An ordinary chat answer.")

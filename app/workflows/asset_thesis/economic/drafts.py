@@ -1,5 +1,7 @@
 """What the model fills in at each step; code turns drafts into the contract."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.domain.schemas.economic_thesis import (
@@ -9,7 +11,6 @@ from app.domain.schemas.economic_thesis import (
     EconomicRisk,
     Fact,
     Text,
-    Uncertainty,
 )
 
 
@@ -40,16 +41,20 @@ class RisksDraft(BaseModel):
     risks: list[EconomicRisk] = Field(min_length=1, max_length=5)
 
 
-class WatchDraft(BaseModel):
-    question: int = Field(ge=1, le=3)
-    candidate: Text | None
+class UncertaintyDraft(BaseModel):
+    """The model picks a code-written threshold; code words the two outcomes."""
+
+    question: Text
+    why_open: Fact
+    reading: Text
+    bar: Text | None = Field(description="A threshold ID such as W1b, or null.")
+    holds_when: Literal["at_or_above", "below", "happens", "does_not_happen"]
     event: Text | None
-    refs: list[Text]
-    if_better: Text
-    if_worse: Text
+    event_refs: list[Text]
+    if_holds: Text
+    if_breaks: Text
 
 
 class ConclusionsDraft(BaseModel):
     in_short: list[Text] = Field(min_length=1, max_length=3)
-    uncertainties: list[Uncertainty] = Field(min_length=1, max_length=3)
-    watch: list[WatchDraft] = Field(min_length=1, max_length=3)
+    uncertainties: list[UncertaintyDraft] = Field(min_length=1, max_length=3)

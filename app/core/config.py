@@ -96,7 +96,18 @@ class Settings(BaseSettings):
     ollama_num_predict: int = Field(default=8192, gt=0)
     # True returns a thinking model's reasoning with its answer (needed for
     # traces); None keeps the model default. Non-thinking models need None.
-    ollama_chat_reasoning: bool | None = None
+    # gpt-oss takes a level instead: low, medium, or high.
+    ollama_chat_reasoning: bool | Literal["low", "medium", "high"] | None = None
+    # Sampling each model family's makers recommend, by model-name prefix, as JSON:
+    # {"qwen3": {"temperature": 0.6, "top_p": 0.95, "top_k": 20}}. The longest
+    # matching prefix wins; a model with none uses ollama_temperature.
+    ollama_sampling: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # The level a model that thinks in levels uses when reasoning is true, by
+    # model-name prefix, as JSON: {"gpt-oss": "medium"}. High reasoning on gpt-oss
+    # spent whole answers on re-checking and returned nothing.
+    ollama_reasoning_levels: dict[str, Literal["low", "medium", "high"]] = Field(
+        default_factory=dict
+    )
     # Plain-text LLM traces, one file per Thesis run; None writes none.
     llm_trace_dir: Path | None = None
     fmp_enabled: bool = False
@@ -171,6 +182,9 @@ class Settings(BaseSettings):
     economic_peer_candidates: int = Field(default=8, ge=0)
     economic_peers: int = Field(default=4, ge=0)
     economic_events: int = Field(default=4, ge=0)
+    # Chain thesis prototype: one chain call on all material, or one per topic.
+    economic_chain_mode: Literal["single", "split"] = "split"
+    economic_chain_topic_max_chars: int = Field(default=12000, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

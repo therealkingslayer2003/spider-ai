@@ -52,16 +52,21 @@ async def generate_checked[T: BaseModel](
     stage: str,
     policy: GenerationPolicy,
     worth: Callable[[T], tuple[int, ...]] | None = None,
+    system: str | None = None,
+    usable: Callable[[T], int] | None = None,
 ) -> SectionGeneration[T]:
     """Generate a draft; when code finds problems, retry once with the list.
 
     A second draft without problems is returned. Otherwise the draft worth more after
     the caller's repairs is, or, without ``worth``, the one with fewer problems.
+    When the caller drops bad items instead, ``usable`` counts the good ones and the
+    draft with more of them is returned, even over one without problems: counting
+    problems would reward writing less.
     ``problems`` may be async, for a check that asks a model itself.
     """
     notes: list[str] = []
     try:
-        draft = await generate_once(llm, prompt, schema, policy, stage)
+        draft = await generate_once(llm, prompt, schema, policy, stage, system)
         found = await _found(problems, draft)
     except SCHEMA_ERRORS as exc:
         logger.warning("generation.schema_retry stage=%s error=%s", stage, exc)
@@ -71,7 +76,7 @@ async def generate_checked[T: BaseModel](
     notes.append(f"{stage}: retried ({'; '.join(found)})")
     try:
         second = await generate_once(
-            llm, retry_prompt(prompt, found), schema, policy, stage
+            llm, retry_prompt(prompt, found), schema, policy, stage, system
         )
     except SCHEMA_ERRORS as exc:
         if draft is None:
@@ -81,7 +86,11 @@ async def generate_checked[T: BaseModel](
         notes.append(f"{stage}: retry failed validation; kept the first answer")
         return SectionGeneration(draft=draft, notes=notes)
     left = await _found(problems, second)
-    if draft is None or not left:
+    if draft is None:
+        draft = second
+    elif usable is not None:
+        draft = second if usable(second) >= usable(draft) else draft
+    elif not left:
         draft = second
     elif worth is not None:
         draft = second if worth(second) >= worth(draft) else draft
@@ -103,11 +112,14 @@ async def generate_once[T: BaseModel](
     schema: type[T],
     policy: GenerationPolicy,
     stage: str,
+    system: str | None = None,
 ) -> T:
+    # Only clients that take standing instructions are sent them.
+    extra = {"system": system} if system else {}
     for attempt in range(policy.infra_retries + 1):
         try:
             with llm_stage(stage):
-                return await llm.generate(prompt, response_schema=schema)
+                return await llm.generate(prompt, response_schema=schema, **extra)
         except _INFRA_ERRORS as exc:
             if attempt == policy.infra_retries:
                 raise ServiceError(f"The {stage} step model call failed.") from exc

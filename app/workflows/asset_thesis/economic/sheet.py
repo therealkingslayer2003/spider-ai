@@ -6,6 +6,7 @@ writes the sentence, and the model only explains it. Each sentence has an ``F``
 number to cite.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -17,8 +18,9 @@ from app.domain.schemas.economic_data import (
     PeerFigures,
     Span,
 )
+from app.workflows.asset_thesis.economic.filings import Passage
 from app.workflows.asset_thesis.economic.references import ReferenceBook
-from app.workflows.asset_thesis.economic.trends import Compared, Trends
+from app.workflows.asset_thesis.economic.trends import Compared, Margin, Trends
 from app.workflows.asset_thesis.economic.words import (
     against,
     fiscal_year,
@@ -48,11 +50,15 @@ class FactSheet:
     peers: list[tuple[str, str]] = field(default_factory=list)
     measures: list[tuple[str, str]] = field(default_factory=list)
     outlook: list[tuple[str, str]] = field(default_factory=list)
+    leadership: list[tuple[str, str]] = field(default_factory=list)
+    # The fact a reading about this topic must cite: "cash", "leadership".
+    anchors: dict[str, str] = field(default_factory=dict)
 
     def render(self, *topics: str) -> str:
         names = {
             "results": "Results",
             "tensions": "Figures that point in different directions",
+            "leadership": "Leadership changes the company reported",
             "lines": "Business lines",
             "cash": "Cash and debt",
             "peers": "Peers",
@@ -103,6 +109,10 @@ class SheetBuilder:
         self._book = book
         self._retrieved_at = retrieved_at
         self._records = {r.evidence_id: r for r in self.history.evidence}
+        self._records |= {
+            c.evidence.evidence_id: c.evidence for c in trends.stated_costs
+        }
+        self.anchors: dict[str, str] = {}
 
     def build(self, peers: list[PeerFigures]) -> FactSheet:
         sheet = FactSheet()
@@ -111,6 +121,7 @@ class SheetBuilder:
         sheet.cash = self._cash()
         sheet.peers = self._peers(peers)
         sheet.tensions = self._tensions()
+        sheet.anchors = self.anchors
         return sheet
 
     # -- results ---------------------------------------------------------------
@@ -181,6 +192,7 @@ class SheetBuilder:
             row = self._margin_change(span, end, profit)
             if row:
                 rows.append(row)
+        rows += self._sold_basis()
         rows += self._yardstick()
         rows += self._costs()
         rows += self._per_share()
@@ -224,11 +236,38 @@ class SheetBuilder:
             change = now.without_one_offs - before.without_one_offs
             text += (
                 f" It is after special costs (restructuring, write-downs, legal) of "
-                f"{money(now.one_off)} now and {money(before.one_off)} then. Without "
-                f"them: {share(now.without_one_offs)} against "
-                f"{share(before.without_one_offs)}, {points(change)}."
+                f"{money(now.one_off)} now and {_or_none(before.one_off)} then"
+                f"{self._named(now)}. Without them: {share(now.without_one_offs)} "
+                f"against {share(before.without_one_offs)}, {points(change)}. A "
+                "business line's profit may carry the same costs."
             )
         return self._fact(text, [*now.evidence_ids, *before.evidence_ids])
+
+    def _named(self, margin: Margin) -> str:
+        names = [
+            c.name
+            for c in self.trends.stated_costs
+            if c.evidence.evidence_id in margin.evidence_ids
+        ]
+        return f"; now: {', '.join(names)}" if names else ""
+
+    def _sold_basis(self) -> list[tuple[str, str]]:
+        """A model credits a margin gain to a sale the figures already leave out."""
+        span, end = self.trends.recent_span, self.trends.recent_end
+        pair = self.trends.compared("revenue", span, end)
+        if not self.sold_business or pair is None:
+            return []
+        if pair.now.old_basis or pair.before.old_basis:
+            return []
+        return [
+            self._fact(
+                "The company sold a business. Revenue, costs, and margins for "
+                f"{self.period(span, pair.now.end)} and a year earlier both leave it "
+                "out, so no change between them comes from the sale. The sale shows "
+                "in net income (as discontinued operations) and in cash.",
+                _ids(pair),
+            )
+        ]
 
     def _yardstick(self) -> list[tuple[str, str]]:
         """Lets the reader size a lawsuit or a deal without any arithmetic."""
@@ -481,6 +520,9 @@ class SheetBuilder:
                 rows.append(
                     self._fact(f"{text}.", [e for _, f in paid for e in f.evidence_ids])
                 )
+        flows = self._sources_and_uses(span, end)
+        rows += flows
+        self.anchors.update({"cash": flows[0][0]} if flows else {})
         balances = []
         ids = []
         for metric, name in (
@@ -516,10 +558,120 @@ class SheetBuilder:
             )
         return rows
 
+    def _sources_and_uses(self, span: Span, end: date | None) -> list[tuple[str, str]]:
+        """Every large flow in one sentence, so cash is not read from one line.
+
+        A model told that buybacks exceed free cash flow calls cash short, while
+        the sale of a business brought in more than both.
+        """
+        get = self.history.get
+        flows = {
+            metric: figure
+            for metric in (
+                "operating_cash_flow",
+                "business_sales",
+                "sold_business_investing",
+                "debt_raised",
+                "capital_spending",
+                "buybacks",
+                "dividends",
+                "acquisitions",
+                "debt_repaid",
+            )
+            if (figure := get(metric, span, end)) and abs(figure.value) > 0
+        }
+        flow = flows.get("operating_cash_flow")
+        if flow is None:
+            return []
+        names = {
+            "operating_cash_flow": "operations",
+            "business_sales": "selling businesses",
+            "sold_business_investing": "the investing cash of businesses since "
+            "sold, sale price included",
+            "debt_raised": "new borrowing",
+            "capital_spending": "capital spending",
+            "buybacks": "buybacks",
+            "dividends": "dividends",
+            "acquisitions": "acquisitions",
+            "debt_repaid": "repaying debt",
+        }
+        uses = {"capital_spending", "buybacks", "dividends", "acquisitions"}
+        uses.add("debt_repaid")
+        came = [(m, f) for m, f in flows.items() if m not in uses and f.value > 0]
+        went = [(m, f) for m, f in flows.items() if m in uses]
+        went += [(m, f) for m, f in flows.items() if m not in uses and f.value < 0]
+        if len(came) < 2 and not went:
+            return []
+        text = f"Where cash came from and went in {self.period(span, flow.end)}: "
+        text += "in, " + ", ".join(f"{money(f.value)} from {names[m]}" for m, f in came)
+        if went:
+            text += "; out, " + ", ".join(
+                f"{money(abs(f.value))} on {names[m]}" for m, f in went
+            )
+        text += "."
+        ids = [e for f in flows.values() for e in f.evidence_ids]
+        held = self._held(self.trends.latest), self._held(self.trends.year_end)
+        if held[0] and held[1] and self.trends.year_end != self.trends.latest:
+            text += (
+                f" Cash and short-term investments went from {money(held[1][0])} at "
+                f"the end of {fiscal_year(self.trends.year_end)} to "
+                f"{money(held[0][0])} on {self.trends.latest}."
+            )
+            ids += held[0][1] + held[1][1]
+        text += (
+            " Buying and selling investments only moves cash into or out of "
+            "securities and is left out here."
+        )
+        return [self._fact(text, ids)]
+
+    def leadership(self, events: list[Passage]) -> list[tuple[str, str]]:
+        """Officer changes in filing order, with the reasons the filings give.
+
+        Events arrive gravest first, so a model reads a reinstatement before the
+        resignation it undoes, or misses why someone left.
+        """
+        filings: dict[str, list[Passage]] = {}
+        for passage in events:
+            filings.setdefault(passage.evidence.evidence_id, []).append(passage)
+        told = []
+        sources = []
+        for group in sorted(filings.values(), key=lambda g: g[0].evidence.filed_on):
+            text = " ".join(p.text for p in group)
+            if "5.02" not in text[:400]:
+                continue
+            said = [
+                _short(s)
+                for s in _SENTENCE.split(text.replace("\n", " "))
+                if _OFFICER.search(s) and not _heading(s)
+            ][:3]
+            if said:
+                told.append(f"{group[0].evidence.filed_on} 8-K: {' '.join(said)}")
+                sources.append(group[0].evidence)
+        if not told:
+            return []
+        text = (
+            "Leadership changes in the company's 8-K filings, oldest first; the last "
+            f"one shows who holds each role now. {' '.join(told)}"
+        )
+        return [(self._book.figure(text, sources), text)]
+
+    def _held(self, on: date | None) -> tuple[float, list[str]] | None:
+        if on is None:
+            return None
+        cash = self.history.get("cash", "instant", on)
+        if cash is None:
+            return None
+        invested = self.history.get("short_term_investments", "instant", on)
+        total = cash.value + (invested.value if invested else 0)
+        return total, cash.evidence_ids + (invested.evidence_ids if invested else [])
+
     # -- peers -----------------------------------------------------------------
 
     def _peers(self, peers: list[PeerFigures]) -> list[tuple[str, str]]:
         rows = []
+        own = self._own_year() if peers else None
+        if own is not None:
+            rows.append(own)
         for peer in peers:
             text = f"{peer.name} ({peer.ticker}), twelve months to {peer.period_end}: "
             text += f"revenue {money(peer.revenue)}"
@@ -529,6 +681,34 @@ class SheetBuilder:
                 text += f"; {self.profit_word} {share(peer.profit_margin)} of revenue"
             rows.append((self._book.figure(f"{text}.", peer.evidence), f"{text}."))
         return rows
+
+    def _own_year(self) -> tuple[str, str] | None:
+        """The company over the same twelve months as its peers, not one quarter."""
+        latest = self.trends.latest
+        if latest is None:
+            return None
+        revenue = [
+            f for f in self.history.series("revenue", "quarter") if f.end <= latest
+        ][:8]
+        profit = {f.end: f for f in self.history.series(self.trends.profit, "quarter")}
+        last = revenue[:4]
+        if len(last) < 4 or len({f.old_basis for f in last}) > 1:
+            return None
+        if any(f.end not in profit for f in last):
+            return None
+        total = sum(f.value for f in last)
+        if total <= 0:
+            return None
+        text = f"This company, twelve months to {last[0].end}: revenue {money(total)}"
+        ids = [e for f in last for e in f.evidence_ids]
+        earlier = revenue[4:]
+        if len(earlier) == 4 and len({f.old_basis for f in revenue}) == 1:
+            text += f", {rate(total / sum(f.value for f in earlier) - 1)}"
+            ids += [e for f in earlier for e in f.evidence_ids]
+        earned = sum(profit[f.end].value for f in last)
+        ids += [e for f in last for e in profit[f.end].evidence_ids]
+        text += f"; {self.profit_word} {share(earned / total)} of revenue."
+        return self._fact(text, ids)
 
     def _internal_sales(self, points: list[LinePoint], total: float) -> str:
         """Lines that sell to each other add up to more than the company."""
@@ -555,13 +735,20 @@ class SheetBuilder:
         if margin and before and flow and flow.growth is not None:
             up, cash_up = margin.profit > before.profit, flow.growth > 0
             moved_much = abs(margin.profit - before.profit) > 0.03 * abs(before.profit)
+            special = (
+                f" The profit is after {money(margin.one_off)} of special costs, "
+                "which are not always paid in the same period."
+                if margin.one_off > _SMALL * margin.revenue
+                else ""
+            )
             if up != cash_up and moved_much and abs(flow.growth) > 0.03:
                 rows.append(
                     self._fact(
                         f"In {period} {self.profit_word} "
                         f"{'rose' if up else 'fell'} to {money(margin.profit)} from "
                         f"{money(before.profit)}, but cash from operations "
-                        f"{'rose' if cash_up else 'fell'} {share(abs(flow.growth))}.",
+                        f"{'rose' if cash_up else 'fell'} {share(abs(flow.growth))}."
+                        f"{special}",
                         [*margin.evidence_ids, *before.evidence_ids, *_ids(flow)],
                     )
                 )
@@ -638,6 +825,23 @@ class SheetBuilder:
             return self.period("quarter", figure.end)
         return self.period("year" if figure.days > 340 else "year_to_date", figure.end)
 
+    @property
+    def sold_business(self) -> bool:
+        """Net income differs from income of the business still owned.
+
+        Cash flows are not restated when a business is sold; income is.
+        """
+        trends = self.trends
+        net = self.history.get("net_income", trends.recent_span, trends.recent_end)
+        ongoing = self.history.get(
+            "continuing_income", trends.recent_span, trends.recent_end
+        )
+        return bool(
+            net
+            and ongoing
+            and abs(net.value - ongoing.value) > 0.01 * abs(ongoing.value)
+        )
+
     def _years_on_old_basis(self) -> bool:
         years = self.history.series("revenue", "year")[:1]
         recent = self.history.series("revenue", "quarter")[:1]
@@ -648,8 +852,35 @@ class SheetBuilder:
         return self._book.figure(text, [*records, *extra]), text
 
 
+_SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z])")
+_OFFICER = re.compile(
+    r"\b(?:resign\w*|reinstat\w*|appoint\w*|interim|terminat\w*|retire\w*|"
+    r"depart\w*|step(?:s|ped)? down|succeed\w*|due to|named)\b",
+    re.IGNORECASE,
+)
+_SAID_CHARS = 260
+
+
+def _heading(sentence: str) -> bool:
+    """ "Item 5.02. Departure of Directors or Certain Officers;" names no one."""
+    if sentence.lstrip().lower().startswith("item "):
+        return True
+    return not re.search(r"\b[a-z][a-z'’-]{3,}\b", sentence)
+
+
+def _short(sentence: str) -> str:
+    sentence = " ".join(sentence.split())
+    if len(sentence) <= _SAID_CHARS:
+        return sentence
+    return sentence[:_SAID_CHARS].rsplit(" ", 1)[0] + " ..."
+
+
 def _ids(pair: Compared) -> list[str]:
     return [*pair.now.evidence_ids, *pair.before.evidence_ids]
+
+
+def _or_none(cost: float) -> str:
+    return money(cost) if cost else "none"
 
 
 def _change(pair: Compared) -> str:

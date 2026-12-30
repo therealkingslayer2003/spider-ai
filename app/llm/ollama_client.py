@@ -3,11 +3,11 @@ import time
 from typing import cast, overload
 
 from langchain_core.exceptions import OutputParserException
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.llm.base import BaseChatModelClient
 from app.llm.tracing import record_llm_call, tracing_active
 
@@ -34,23 +34,30 @@ class OllamaChatClient(BaseChatModelClient):
         self._settings = get_settings()
         if reasoning is None:
             reasoning = self._settings.ollama_chat_reasoning
-
         self._model_name = model or self._settings.ollama_chat_model
+        if reasoning is True:
+            reasoning = reasoning_level(self._model_name, self._settings)
         self._llm = ChatOllama(
             model=self._model_name,
             base_url=self._settings.ollama_base_url,
-            temperature=self._settings.ollama_temperature,
             num_ctx=num_ctx or self._settings.ollama_num_ctx,
             num_predict=num_predict or self._settings.ollama_num_predict,
             reasoning=reasoning if can_think else None,
+            **sampling(self._model_name, self._settings),
         )
 
     @overload
-    async def generate(self, message: str, *, response_schema: None = None) -> str: ...
+    async def generate(
+        self,
+        message: str,
+        *,
+        response_schema: None = None,
+        system: str | None = None,
+    ) -> str: ...
 
     @overload
     async def generate[T: BaseModel](
-        self, message: str, *, response_schema: type[T]
+        self, message: str, *, response_schema: type[T], system: str | None = None
     ) -> T: ...
 
     async def generate(
@@ -58,7 +65,12 @@ class OllamaChatClient(BaseChatModelClient):
         message: str,
         *,
         response_schema: type[BaseModel] | None = None,
+        system: str | None = None,
     ) -> str | BaseModel:
+        messages: str | list[BaseMessage] = (
+            [SystemMessage(system), HumanMessage(message)] if system else message
+        )
+        traced = f"{system}\n\n{message}" if system else message
         if self._settings.app_log_flow_steps:
             logger.info(
                 "llm.generate.start model=%s prompt_chars=%s",
@@ -83,7 +95,7 @@ class OllamaChatClient(BaseChatModelClient):
                 structured_model = self._llm.with_structured_output(
                     response_schema, include_raw=True
                 )
-                result = await structured_model.ainvoke(message)
+                result = await structured_model.ainvoke(messages)
                 raw = result["raw"]
                 if result["parsing_error"] is not None:
                     raise result["parsing_error"]
@@ -91,13 +103,13 @@ class OllamaChatClient(BaseChatModelClient):
                     raise OutputParserException("The model returned no output.")
                 output = cast(BaseModel, result["parsed"])
             else:
-                raw = await self._llm.ainvoke(message)
+                raw = await self._llm.ainvoke(messages)
                 output = str(raw.content)
         except Exception as exc:
             logger.exception("llm.generate.failed model=%s", self._model_name)
-            await self._trace(message, started, raw, None, error=repr(exc))
+            await self._trace(traced, started, raw, None, error=repr(exc))
             raise
-        await self._trace(message, started, raw, output)
+        await self._trace(traced, started, raw, output)
 
         if self._settings.app_log_flow_steps:
             logger.info(
@@ -156,3 +168,19 @@ class OllamaChatClient(BaseChatModelClient):
             return value
 
         return value[: max_chars - 3].rstrip() + "..."
+
+
+def reasoning_level(model: str, settings: Settings) -> bool | str:
+    """A model that thinks in levels gets its configured level for ``True``."""
+    prefixes = [p for p in settings.ollama_reasoning_levels if model.startswith(p)]
+    if not prefixes:
+        return True
+    return settings.ollama_reasoning_levels[max(prefixes, key=len)]
+
+
+def sampling(model: str, settings: Settings) -> dict[str, float]:
+    """The sampling a model's makers recommend; thinking models loop when too cold."""
+    prefixes = [p for p in settings.ollama_sampling if model.startswith(p)]
+    if not prefixes:
+        return {"temperature": settings.ollama_temperature}
+    return dict(settings.ollama_sampling[max(prefixes, key=len)])
