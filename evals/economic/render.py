@@ -1,7 +1,7 @@
 """The economic thesis as a readable page: six sections, then the references."""
 
-from app.agents.asset_thesis.economic.letter import amount_range
 from app.domain.schemas.economic_thesis import EconomicThesis, Fact
+from app.workflows.asset_thesis.economic.letter import amount_range
 
 
 def render(thesis: EconomicThesis) -> str:

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from html import escape
 
 from app.domain.schemas.asset_thesis import ThesisClaim
-from app.domain.schemas.thesis_rag import FilingEvidenceExcerpt
+from app.filings.schemas import FilingEvidenceExcerpt
 from evals.thesis_rag.models import (
     RagEvalCase,
     RagEvalRunArtifact,

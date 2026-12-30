@@ -12,8 +12,6 @@ from collections.abc import Iterator
 
 from pydantic import BaseModel
 
-from app.agents.asset_thesis.consensus.comparison import describe
-from app.agents.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from app.domain.schemas.asset_thesis import (
     CompanyFactEvidence,
     FilingEvidence,
@@ -22,6 +20,8 @@ from app.domain.schemas.asset_thesis import (
     StockAssetThesis,
     ThesisClaim,
 )
+from app.workflows.asset_thesis.consensus.comparison import describe
+from app.workflows.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from evals.thesis.models import Claim, RunArtifact
 
 # Sentences code writes when it removes a generated one; never judged.

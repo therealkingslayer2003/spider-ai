@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from app.domain.schemas.thesis_rag import FilingChunk, FilingCorpusManifest
+from app.filings.schemas import FilingChunk, FilingCorpusManifest
 from evals.thesis_rag.models import (
     RagEvalCase,
     RagEvalChunkMapping,

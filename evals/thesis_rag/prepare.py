@@ -6,22 +6,22 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 
-from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
-from app.agents.asset_thesis.rag.embeddings import build_filing_embeddings
-from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
-from app.agents.asset_thesis.rag.raw_store import FileRawFilingStore
-from app.agents.asset_thesis.rag.services import SecFilingIngestionService
-from app.agents.asset_thesis.rag.splitter import (
+from app.core.config import get_settings
+from app.filings.chroma_index import ChromaFilingVectorIndex
+from app.filings.embeddings import build_filing_embeddings
+from app.filings.html_parser import SecHtmlFilingParser
+from app.filings.raw_store import FileRawFilingStore
+from app.filings.schemas import FilingDocument
+from app.filings.services import SecFilingIngestionService
+from app.filings.splitter import (
     SecFilingChunkSplitter,
     SplitterSettings,
 )
-from app.agents.asset_thesis.rag.storage import FilingCorpusStorageService
-from app.core.config import get_settings
-from app.domain.schemas.thesis_rag import FilingDocument
+from app.filings.storage import FilingCorpusStorageService
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.llm.tokenization import NomicTokenCounter
-from evals.asset_snapshot.config import get_eval_settings
+from evals.common.config import get_eval_settings
 from evals.thesis_rag.build_gold_dataset import SOURCE_DIR, load_annotations
 from evals.thesis_rag.catalog import PreparedCorpusCatalog, load_catalog
 from evals.thesis_rag.dataset import DatasetLoader

@@ -11,8 +11,8 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
-from evals.asset_snapshot.config import get_eval_settings
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
+from evals.common.config import get_eval_settings
+from evals.common.judge_client import EvalOllamaClient
 from evals.thesis_rag.dataset import DatasetLoader, validate_chunk_mapping
 from evals.thesis_rag.evaluation import (
     CONTEXT_PRECISION_PROMPT_VERSION,

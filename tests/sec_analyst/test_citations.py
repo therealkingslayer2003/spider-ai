@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents.sec_analyst.citations import with_right_sources
+from app.workflows.sec_analyst.citations import with_right_sources
 
 PASSAGES = {
     "E1": "Gross margin rose on product mix and tariff refunds.",

@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from app.core.logging import configure_logging
-from evals.asset_snapshot.config import get_eval_settings
+from evals.common.config import get_eval_settings
 from evals.thesis.claims import extract_claims
 from evals.thesis.judge import (
     JUDGE_VERSION,

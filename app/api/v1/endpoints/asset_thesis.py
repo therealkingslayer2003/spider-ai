@@ -1,10 +1,10 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.routing import APIRouter
 
-from app.api.dependencies import get_asset_thesis_service
+from app.composition.thesis import get_asset_thesis_service
 from app.core.exceptions import ServiceError
 from app.domain.schemas.asset_thesis import AssetThesisRequest, StockAssetThesis
-from app.services.asset_thesis_service import AssetThesisService
+from app.workflows.asset_thesis.service import AssetThesisService
 
 router = APIRouter()
 

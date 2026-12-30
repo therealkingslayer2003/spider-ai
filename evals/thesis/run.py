@@ -17,11 +17,8 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from app.agents.asset_thesis.consensus import THESIS_METHOD_VERSION
-from app.agents.asset_thesis.evidence import filing_evidence_id
-from app.agents.asset_thesis.graph import AssetThesisGraph
-from app.api.dependencies import (
-    get_database,
+from app.composition.shared import get_database
+from app.composition.thesis import (
     get_thesis_catalysts_graph,
     get_thesis_data_preparation_graph,
     get_thesis_freshness_policy,
@@ -36,6 +33,9 @@ from app.core.logging import configure_logging
 from app.domain.schemas.asset_thesis import AssetThesisRequest, StockAssetThesis
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.llm.tracing import llm_trace
+from app.workflows.asset_thesis.consensus import THESIS_METHOD_VERSION
+from app.workflows.asset_thesis.evidence import filing_evidence_id
+from app.workflows.asset_thesis.graph import AssetThesisGraph
 from evals.thesis.behaviour import check_run, render_markdown, summarize
 from evals.thesis.freeze import fingerprint, load_cases
 from evals.thesis.models import REPORTS, FreezeManifest, RunArtifact

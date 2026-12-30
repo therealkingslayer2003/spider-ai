@@ -9,7 +9,7 @@ import yfinance  # type: ignore[import-untyped]
 
 from app.core.config import get_settings
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )

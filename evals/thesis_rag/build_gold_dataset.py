@@ -12,15 +12,15 @@ from typing import Literal, cast
 from bs4 import BeautifulSoup, Tag
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl
 
-from app.agents.asset_thesis.rag.identity import make_document_id
-from app.domain.schemas.thesis_rag import (
+from app.filings.identity import make_document_id
+from app.filings.schemas import (
     FilingDocumentVersion,
     FilingEvidenceSource,
     FilingForm,
     Sha256,
     Text,
 )
-from app.llm.prompts.thesis_filing_prompt_builder import AnalysisTask
+from app.workflows.asset_thesis.prompts.filing import AnalysisTask
 from evals.thesis_rag.dataset import DatasetLoader, dataset_digest, dataset_version
 from evals.thesis_rag.models import (
     SCHEMA_VERSION,

@@ -1,9 +1,14 @@
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
-from app.domain.schemas.health import HealthResponse
 
 router = APIRouter()
+
+
+class HealthResponse(BaseModel):
+    status: str
+    service: str
 
 
 @router.get("", response_model=HealthResponse)

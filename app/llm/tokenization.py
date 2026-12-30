@@ -152,8 +152,7 @@ class EstimatedChatTokenCounter:
         if not model.strip():
             raise ValueError("The chat model is required")
         self.version = (
-            f"estimated-chat:{model};word-punctuation-or-utf8-bytes-v1;"
-            "prompt=text-only"
+            f"estimated-chat:{model};word-punctuation-or-utf8-bytes-v1;prompt=text-only"
         )
 
     def count_text(self, text: str) -> int:

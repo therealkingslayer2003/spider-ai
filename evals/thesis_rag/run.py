@@ -11,20 +11,20 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from app.agents.asset_thesis.rag.chroma_index import ChromaFilingVectorIndex
-from app.agents.asset_thesis.rag.embeddings import build_filing_embeddings
-from app.agents.asset_thesis.rag.reranking import (
-    HybridFilingCandidateRanker,
-    LexicalFilingReranker,
-)
-from app.agents.asset_thesis.rag.retrieval import SecFilingRetrievalService
-from app.api.dependencies import (
+from app.composition.thesis import (
     get_filing_analytical_generator,
     get_filing_context_builder,
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.domain.schemas.thesis_rag import (
+from app.filings.chroma_index import ChromaFilingVectorIndex
+from app.filings.embeddings import build_filing_embeddings
+from app.filings.reranking import (
+    HybridFilingCandidateRanker,
+    LexicalFilingReranker,
+)
+from app.filings.retrieval import SecFilingRetrievalService
+from app.filings.schemas import (
     FilingCorpusVersion,
     FilingEvidenceExcerpt,
     FilingRetrievalRequest,
@@ -32,8 +32,8 @@ from app.domain.schemas.thesis_rag import (
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.filing_metadata_repository import SqlFilingMetadataRepository
 from app.llm.tokenization import NomicTokenCounter
-from evals.asset_snapshot.config import get_eval_settings
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
+from evals.common.config import get_eval_settings
+from evals.common.judge_client import EvalOllamaClient
 from evals.thesis_rag.dataset import DatasetLoader, validate_chunk_mapping
 from evals.thesis_rag.evaluation import (
     CONTEXT_PRECISION_PROMPT_VERSION,

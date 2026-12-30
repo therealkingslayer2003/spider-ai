@@ -1,5 +1,5 @@
-from app.agents.sec_analyst.figure_reader import has_figures
-from evals.sec_questions.figures import LabelledFact, load_facts, summary
+from app.workflows.sec_analyst.figure_reader import has_figures
+from evals.sec_analyst.figures import LabelledFact, load_facts, summary
 
 
 def test_every_labelled_fact_can_be_checked() -> None:

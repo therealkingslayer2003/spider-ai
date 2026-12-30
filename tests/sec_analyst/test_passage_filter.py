@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents.sec_analyst.passage_filter import (
+from app.workflows.sec_analyst.passage_filter import (
     lists_exhibits,
     says_nothing,
     without_copies,

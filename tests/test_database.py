@@ -7,25 +7,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import (
-    AssetType,
-    PeerRelationship,
-    StockAssetSnapshot,
-    StructuralDriver,
-    StructuralRisk,
-)
-from app.domain.schemas.asset_snapshot_evidence import AssetSnapshotEvidence
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )
 from app.domain.schemas.company_peer_context import CompanyPeer, CompanyPeersContext
-from app.infrastructure.db.dao import (
-    AssetDao,
-    AssetTypeDao,
-    EvidenceDao,
-    ResearchArtifactDao,
-    SnapshotResearchArtifactDao,
-)
+from app.infrastructure.db.dao import AssetDao, AssetTypeDao, ResearchArtifactDao
 from app.infrastructure.db.database import Database
 from app.infrastructure.db.models import (
     AssetModel,
@@ -33,6 +20,14 @@ from app.infrastructure.db.models import (
     EvidenceModel,
     ResearchArtifactModel,
     SnapshotResearchArtifactModel,
+)
+from app.workflows.asset_snapshot.dao import EvidenceDao, SnapshotResearchArtifactDao
+from app.workflows.asset_snapshot.schemas import (
+    AssetSnapshotEvidence,
+    PeerRelationship,
+    StockAssetSnapshot,
+    StructuralDriver,
+    StructuralRisk,
 )
 
 
@@ -389,19 +384,19 @@ def test_application_lifespan_initializes_fresh_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.api import dependencies
+    from app.composition import shared as shared_setup
     from app.core.config import get_settings
     from app.main import create_app
 
     path = tmp_path / "lifespan" / "spider-ai.db"
     monkeypatch.setenv("SPIDER_AI_DB_PATH", str(path))
     get_settings.cache_clear()
-    dependencies.get_database.cache_clear()
+    shared_setup.get_database.cache_clear()
 
     try:
         with TestClient(create_app()) as client:
             assert client.get("/api/v1/health").status_code == 200
         assert path.exists()
     finally:
-        dependencies.get_database.cache_clear()
+        shared_setup.get_database.cache_clear()
         get_settings.cache_clear()

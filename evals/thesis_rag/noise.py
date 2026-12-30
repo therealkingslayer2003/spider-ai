@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.domain.schemas.thesis_rag import FilingEvidenceExcerpt, Sha256
+from app.filings.schemas import FilingEvidenceExcerpt, Sha256
 from evals.thesis_rag.models import RagEvalCase, RagEvalDataset
 
 

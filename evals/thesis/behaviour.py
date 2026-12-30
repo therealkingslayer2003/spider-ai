@@ -15,8 +15,8 @@ from statistics import mean
 
 from pydantic import BaseModel, Field
 
-from app.agents.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from app.domain.schemas.asset_thesis import StockAssetThesis
+from app.workflows.asset_thesis.consensus.freshness import SCHEDULED_EARNINGS_TITLE
 from evals.thesis.claims import extract_claims
 from evals.thesis.models import RunArtifact
 

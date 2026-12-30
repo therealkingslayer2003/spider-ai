@@ -9,16 +9,15 @@ from time import perf_counter
 
 from pydantic import BaseModel
 
-from app.api.dependencies import get_filing_context_builder
+from app.composition.thesis import get_filing_context_builder
 from app.core.config import get_settings
-from app.domain.schemas.thesis_rag import (
-    FilingCorpusVersion,
+from app.filings.schemas import FilingCorpusVersion, FilingRetrievalRequest
+from app.workflows.asset_thesis.rag.schemas import (
     FilingGenerationResult,
     FilingResearchAnswer,
-    FilingRetrievalRequest,
 )
-from evals.asset_snapshot.config import get_eval_settings
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
+from evals.common.config import get_eval_settings
+from evals.common.judge_client import EvalOllamaClient
 from evals.thesis_rag.dataset import DatasetLoader
 from evals.thesis_rag.judges import SemanticJudges
 from evals.thesis_rag.models import (

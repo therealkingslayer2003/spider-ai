@@ -12,20 +12,20 @@ from pydantic import (
     model_validator,
 )
 
-from app.domain.schemas.thesis_rag import (
+from app.filings.schemas import (
     Cik,
     FilingCorpusVersion,
     FilingEvidenceBundle,
     FilingEvidenceExcerpt,
     FilingEvidenceSource,
     FilingForm,
-    FilingGenerationResult,
     FilingPackedContext,
     FilingRetrievalRequest,
     Sha256,
     Text,
 )
-from app.llm.prompts.thesis_filing_prompt_builder import AnalysisTask
+from app.workflows.asset_thesis.prompts.filing import AnalysisTask
+from app.workflows.asset_thesis.rag.schemas import FilingGenerationResult
 
 SCHEMA_VERSION: Final[Literal["thesis-rag-eval-v1"]] = "thesis-rag-eval-v1"
 JUDGE_RUBRIC_VERSION: Final = "thesis-rag-judges-v7-claim-only-citation-v1"

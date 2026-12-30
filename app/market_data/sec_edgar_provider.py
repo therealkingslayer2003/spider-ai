@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.core.exceptions import ServiceError
-from app.domain.schemas.thesis_data import SecEntity
+from app.domain.schemas.sec_entity import SecEntity
 
 PERIODIC_FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A"})
 

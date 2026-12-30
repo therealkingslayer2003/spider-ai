@@ -20,8 +20,8 @@ from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from evals.asset_snapshot.config import get_eval_settings
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
+from evals.common.config import get_eval_settings
+from evals.common.judge_client import EvalOllamaClient
 from evals.thesis.claims import extract_claims
 from evals.thesis.models import Claim, JudgedClaim, RunArtifact, Verdict
 

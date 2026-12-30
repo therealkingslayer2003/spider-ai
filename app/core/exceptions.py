@@ -1,6 +1,6 @@
 from fastapi import HTTPException, status
 
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 
 
 class LLMUnavailableError(Exception):

@@ -3,14 +3,14 @@
 from time import perf_counter
 from typing import Literal
 
-from app.agents.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
-from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
-from app.agents.asset_thesis.rag.retrieval import SecFilingRetrievalService
-from app.domain.schemas.thesis_rag import (
+from app.filings.retrieval import SecFilingRetrievalService
+from app.filings.schemas import (
     FilingEvidenceBundle,
     FilingEvidenceExcerpt,
     FilingRetrievalRequest,
 )
+from app.workflows.asset_thesis.rag.analysis import SecFilingAnalyticalGenerator
+from app.workflows.asset_thesis.rag.answer_context import FilingAnswerContextBuilder
 from evals.thesis_rag.evaluation import (
     DeterministicChecks,
     DeterministicRetrievalMetrics,
@@ -31,7 +31,7 @@ class EvalRunner:
     def __init__(
         self,
         retrieval: SecFilingRetrievalService,
-        context_builder: SecFilingContextBuilder,
+        context_builder: FilingAnswerContextBuilder,
         generation: SecFilingAnalyticalGenerator,
         checks: DeterministicChecks,
         ragas: RagasEvaluator,

@@ -14,12 +14,13 @@ from pydantic import (
     model_validator,
 )
 
-from app.domain.schemas.asset_snapshot import AssetType, StockAssetSnapshot
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.market_expectations import (
     ExpectationReading,
     RevenuePath,
     TargetSummary,
 )
+from app.workflows.asset_snapshot.schemas import StockAssetSnapshot
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Rate = Annotated[

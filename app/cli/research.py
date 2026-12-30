@@ -10,16 +10,16 @@ from typing import Any, Protocol
 import httpx
 from pydantic import ValidationError
 
-from app.agents.sec_analyst.analyst import CompanyAnswer
 from app.cli.models import Feature, LocalModel
 from app.cli.setup import save_env
 from app.core.config import get_settings
 from app.core.exceptions import ServiceError
-from app.domain.schemas.asset_snapshot import (
+from app.domain.schemas.asset_type import AssetType
+from app.workflows.asset_snapshot.schemas import (
     AssetSnapshotRequest,
-    AssetType,
     StockAssetSnapshot,
 )
+from app.workflows.sec_analyst.analyst import CompanyAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class Research(Protocol):
 
 
 class LocalResearch:
-    """Builds the services from the API's composition root.
+    """Builds the services from the composition root.
 
     Importing it takes seconds, so it happens in ``start``, off the event loop, while
     the chat is already on screen.
@@ -56,7 +56,9 @@ class LocalResearch:
         self._dependencies: Any = None
 
     async def start(self) -> None:
-        dependencies = await asyncio.to_thread(import_module, "app.api.dependencies")
+        dependencies = await asyncio.to_thread(
+            import_module, "app.composition.terminal"
+        )
         await dependencies.get_database().initialize()
         self._dependencies = dependencies
 

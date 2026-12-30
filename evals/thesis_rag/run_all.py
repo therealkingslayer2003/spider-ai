@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.core.logging import configure_logging
-from evals.asset_snapshot.config import get_eval_settings
+from evals.common.config import get_eval_settings
 from evals.thesis_rag.catalog import load_catalog, resolve_catalog_path
 from evals.thesis_rag.consolidated_report import CorpusRun, write_consolidated_report
 from evals.thesis_rag.dataset import DatasetLoader

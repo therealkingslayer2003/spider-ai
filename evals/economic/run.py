@@ -14,13 +14,13 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from app.agents.asset_thesis.economic.graph import EconomicThesisGraph
-from app.api.dependencies import (
+from app.composition.thesis import (
     build_economic_thesis_graph,
     get_economic_thesis_graph,
 )
 from app.core.logging import configure_logging
 from app.llm.tracing import llm_trace
+from app.workflows.asset_thesis.economic.graph import EconomicThesisGraph
 from evals.economic.relay import RelayChatClient
 from evals.economic.render import render
 

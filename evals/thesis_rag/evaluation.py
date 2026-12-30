@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.domain.schemas.thesis_rag import FilingResearchAnswer
+from app.workflows.asset_thesis.rag.schemas import FilingResearchAnswer
 from evals.thesis_rag.judges import SemanticJudges as SemanticJudges
 from evals.thesis_rag.models import (
     CheckResult,

@@ -19,10 +19,10 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.agents.asset_thesis.consensus.figures import consensus_figures
-from app.agents.asset_thesis.state import PreparedThesisData
-from app.api.dependencies import get_thesis_data_preparation_graph
+from app.composition.thesis import get_thesis_data_preparation_graph
 from app.core.logging import configure_logging
+from app.workflows.asset_thesis.consensus.figures import consensus_figures
+from app.workflows.asset_thesis.state import PreparedThesisData
 from evals.thesis.models import DATASET, CompanyCase, FreezeManifest, FrozenCase
 
 

@@ -7,8 +7,8 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
-from app.domain.schemas.thesis_rag import FilingResearchAnswer
 from app.llm.base import BaseChatModelClient
+from app.workflows.asset_thesis.rag.schemas import FilingResearchAnswer
 from evals.thesis_rag.models import (
     JUDGE_RUBRIC_VERSION,
     JudgeFinding,

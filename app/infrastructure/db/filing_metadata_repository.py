@@ -8,13 +8,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.asset_thesis.rag.identity import (
+from app.filings.identity import (
     corpus_published_through,
     make_chunk_id,
     make_corpus_id,
     make_document_id,
 )
-from app.domain.schemas.thesis_rag import (
+from app.filings.schemas import (
     FilingChunk,
     FilingCorpusCleanup,
     FilingCorpusManifest,

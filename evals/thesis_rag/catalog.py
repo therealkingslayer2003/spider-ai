@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
-from app.domain.schemas.thesis_rag import Cik, Sha256, Text
+from app.filings.schemas import Cik, Sha256, Text
 
 
 class PreparedCorpusEntry(BaseModel):
