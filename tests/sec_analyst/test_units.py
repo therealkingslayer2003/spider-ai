@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents.sec_analyst.units import with_units
+from app.workflows.sec_analyst.units import with_units
 
 THOUSANDS = """(In thousands)
 Strip resorts: 2022 = $3,142,308; 2021 = $1,738,211

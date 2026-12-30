@@ -1,9 +1,9 @@
 import pytest
 
-from app.domain.schemas.sec_analyst import SecAnswer
-from evals.sec_questions import grade
-from evals.sec_questions.answers import AnswerScore
-from evals.sec_questions.grade import (
+from app.workflows.sec_analyst.schemas import SecAnswer
+from evals.sec_analyst import grade
+from evals.sec_analyst.answers import AnswerScore
+from evals.sec_analyst.grade import (
     GradedAnswer,
     Judgement,
     agreement,

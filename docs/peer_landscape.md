@@ -9,7 +9,7 @@ persisted provider evidence are unchanged.
 
 ## Output Contract
 
-[`PeerRelationship`](../app/domain/schemas/asset_snapshot.py) contains:
+[`PeerRelationship`](../app/workflows/asset_snapshot/schemas.py) contains:
 
 ```python
 class PeerRelationship(BaseModel):
@@ -42,7 +42,7 @@ those concrete links to the target.
 
 The optional ticker allows genuinely name-only peers; schema enforcement therefore
 cannot prevent the model from omitting a supplied ticker. During stock finalization,
-[`restore_peer_tickers`](../app/agents/asset_snapshot/stock/peer_identity.py) restores
+[`restore_peer_tickers`](../app/workflows/asset_snapshot/stock/peer_identity.py) restores
 missing/blank tickers only when the generated name uniquely matches a supplied name,
 an enriched profile name, or a supplied ticker used as the name. Matching ignores
 case, whitespace and punctuation, but does not strip legal suffixes, use fuzzy

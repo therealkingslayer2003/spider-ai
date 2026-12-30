@@ -2,25 +2,24 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agents.asset_thesis.generation import GenerationPolicy
-from app.agents.asset_thesis.rag.context_builder import SecFilingContextBuilder
-from app.agents.sec_analyst.answer import (
+from app.filings.context_builder import SecFilingContextBuilder
+from app.filings.schemas import FilingEvidenceBundle, FilingEvidenceExcerpt
+from app.grounding.generation import GenerationPolicy
+from app.llm.tokenization import EstimatedChatTokenCounter
+from app.workflows.sec_analyst.answer import (
     JUDGEMENT,
     NO_PRICE_FORECAST,
     NOT_FOUND,
     ONE_CANDIDATE,
     SecAnswerWriter,
 )
-from app.domain.schemas.sec_analyst import (
+from app.workflows.sec_analyst.schemas import (
     DraftAnswer,
     DraftCandidate,
     DraftFact,
     DraftJudgement,
     SecAnswer,
 )
-from app.domain.schemas.thesis_rag import FilingEvidenceBundle, FilingEvidenceExcerpt
-from app.llm.prompts.thesis_filing_prompt_builder import ThesisFilingPromptBuilder
-from app.llm.tokenization import EstimatedChatTokenCounter
 from tests.sec_analyst.test_search import _excerpt, _request
 
 JOBS = "We cut approximately 220 employees, or 12% of the workforce."
@@ -41,7 +40,6 @@ def _writer(llm: AsyncMock) -> SecAnswerWriter:
         llm,
         SecFilingContextBuilder(
             EstimatedChatTokenCounter("test"),
-            ThesisFilingPromptBuilder(),
             context_window_tokens=8000,
             reserved_output_tokens=1000,
             safety_margin_tokens=100,

@@ -8,17 +8,17 @@ from textual.content import Content
 from textual.widget import Widget
 from textual.widgets import Link, Static
 
-from app.agents.sec_analyst.analyst import CompanyAnswer
 from app.cli.commands import COMMANDS
 from app.cli.setup import SetupField
 from app.cli.theme import GRAY, LIGHT, WHITE
-from app.domain.schemas.asset_snapshot import (
+from app.workflows.asset_snapshot.schemas import (
     PeerRelationship,
     StockAssetSnapshot,
     StructuralDriver,
     StructuralRisk,
 )
-from app.domain.schemas.sec_analyst import AnswerSource
+from app.workflows.sec_analyst.analyst import CompanyAnswer
+from app.workflows.sec_analyst.schemas import AnswerSource
 
 _MATERIALITY = {"high": "●●●", "medium": "●●○", "low": "●○○"}
 _PEER_TYPES = {

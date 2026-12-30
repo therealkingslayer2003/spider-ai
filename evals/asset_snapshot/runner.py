@@ -6,8 +6,8 @@ from collections.abc import Sequence
 from uuid import uuid4
 
 from app.llm.base import BaseChatModelClient
-from app.llm.prompts.company_peer_projection import PeerContextMode
-from app.llm.prompts.feature_snapshot_prompt import ASSET_SNAPSHOT_PROMPT
+from app.workflows.asset_snapshot.prompts.peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.prompts.snapshot import ASSET_SNAPSHOT_PROMPT
 from evals.asset_snapshot.frozen import build_frozen_execution
 from evals.asset_snapshot.graders import (
     DeterministicGrader,

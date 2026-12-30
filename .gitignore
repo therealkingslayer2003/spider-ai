@@ -60,8 +60,9 @@ data/*
 !data/.gitkeep
 instance/
 evals/reports/
-/tests/rag/rag_pipeline_test_runs/
-/tests/rag/rag_retrieval_test_runs/
+# Runs of the developer tools in tests/, which hold filing text
+rag_pipeline_test_runs/
+rag_retrieval_test_runs/
 
 # Python wheel metadata
 pip-wheel-metadata/

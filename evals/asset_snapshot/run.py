@@ -7,10 +7,9 @@ from typing import get_args
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.llm.ollama_client import OllamaChatClient
-from app.llm.prompts.company_peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.prompts.peer_projection import PeerContextMode
 from evals.asset_snapshot.comparison import PromptComparisonEvaluator
 from evals.asset_snapshot.comparison_reporting import write_comparison_report
-from evals.asset_snapshot.config import get_eval_settings
 from evals.asset_snapshot.dataset import (
     DATASET_VERSION,
     DEFAULT_DATASET_PATH,
@@ -18,11 +17,12 @@ from evals.asset_snapshot.dataset import (
     load_dataset,
     select_cases,
 )
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
 from evals.asset_snapshot.judge import default_semantic_graders
 from evals.asset_snapshot.pairwise import PairwiseSnapshotJudge
 from evals.asset_snapshot.reporting import write_report
 from evals.asset_snapshot.runner import StockSnapshotEvaluator
+from evals.common.config import get_eval_settings
+from evals.common.judge_client import EvalOllamaClient
 
 logger = logging.getLogger(__name__)
 

@@ -1,23 +1,23 @@
 import logging
 from dataclasses import dataclass, field
 
-from app.agents.asset_snapshot.router.graph import AssetSnapshotRouterGraph
-from app.agents.asset_snapshot.runner import AssetSnapshotGraphRunner
-from app.agents.asset_snapshot.stock.graph import StockSnapshotSubgraph
-from app.agents.asset_snapshot.tools import (
-    CompanyFundamentalsTool,
-    CompanyPeersTool,
-    CompanyProfileTool,
-)
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )
 from app.domain.schemas.company_peer_context import CompanyPeersContext
 from app.llm.base import BaseChatModelClient
-from app.llm.prompts.company_peer_projection import PeerContextMode
-from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
+from app.workflows.asset_snapshot.prompts.builder import StockSnapshotPromptBuilder
+from app.workflows.asset_snapshot.prompts.peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.router.graph import AssetSnapshotRouterGraph
+from app.workflows.asset_snapshot.runner import AssetSnapshotGraphRunner
+from app.workflows.asset_snapshot.stock.graph import StockSnapshotSubgraph
+from app.workflows.asset_snapshot.tools import (
+    CompanyFundamentalsTool,
+    CompanyPeersTool,
+    CompanyProfileTool,
+)
 from evals.asset_snapshot.models import StockSnapshotEvalCase
 
 logger = logging.getLogger(__name__)

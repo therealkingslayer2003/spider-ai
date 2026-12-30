@@ -4,16 +4,16 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import (
-    AssetSnapshotRequest,
-    AssetType,
-    StockAssetSnapshot,
-)
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.company_fundamentals_context import (
     CompanyFundamentalsContext,
 )
 from app.domain.schemas.company_peer_context import CompanyPeersContext
-from app.llm.prompts.company_peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.prompts.peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.schemas import (
+    AssetSnapshotRequest,
+    StockAssetSnapshot,
+)
 
 ReviewStatus = Literal["pending_manual_review", "approved", "rejected"]
 Provenance = Literal[

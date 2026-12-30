@@ -5,7 +5,7 @@
 The 2026-09-16 audit and pilot below are historical. The subsequent
 [peer-landscape change](peer_landscape.md) intentionally changes both the output
 schema and stable-knowledge policy. The production prompt is
-[`feature_snapshot_prompt.py`](../app/llm/prompts/feature_snapshot_prompt.py).
+[`snapshot.py`](../app/workflows/asset_snapshot/prompts/snapshot.py).
 The verbose eval reference in
 [`original_feature_prompt.py`](../evals/asset_snapshot/original_feature_prompt.py)
 is now rebased to that same new contract, not an untouched historical baseline.
@@ -34,7 +34,7 @@ was added; these are character measurements, not token estimates. Dynamic-contex
 reduction from the separate peer-projection change is not credited here.
 
 The only production wiring addition is a `feature_prompt` constructor argument on
-[`StockSnapshotPromptBuilder`](../app/llm/prompts/feature_snapshot_prompt_builder.py),
+[`StockSnapshotPromptBuilder`](../app/workflows/asset_snapshot/prompts/builder.py),
 defaulting to the compressed prompt. Evals inject the original through the same
 builder. Providers, enrichment, projection, cache, graph, model selection,
 `num_ctx`, persistence, and API behavior are not changed by this compression.

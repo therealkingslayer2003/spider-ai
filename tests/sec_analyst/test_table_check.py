@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents.sec_analyst.table_check import table_problems
+from app.workflows.sec_analyst.table_check import table_problems
 
 LOSS = (
     "(in millions)\n"

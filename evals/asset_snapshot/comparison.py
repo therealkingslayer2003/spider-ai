@@ -4,11 +4,11 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
-from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.llm.base import BaseChatModelClient
-from app.llm.prompts.company_peer_projection import PeerContextMode
-from app.llm.prompts.feature_snapshot_prompt import ASSET_SNAPSHOT_PROMPT
-from app.llm.prompts.system_prompts import BASE_SYSTEM_PROMPT
+from app.llm.system_prompts import BASE_SYSTEM_PROMPT
+from app.workflows.asset_snapshot.prompts.peer_projection import PeerContextMode
+from app.workflows.asset_snapshot.prompts.snapshot import ASSET_SNAPSHOT_PROMPT
+from app.workflows.asset_snapshot.schemas import StockAssetSnapshot
 from evals.asset_snapshot.judge import LLMJudgeGrader
 from evals.asset_snapshot.models import StockSnapshotEvalCase, StockSnapshotEvalReport
 from evals.asset_snapshot.original_feature_prompt import (

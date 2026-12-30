@@ -3,10 +3,10 @@ import asyncio
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from evals.sec_questions.answers import AnswerScore
-from evals.sec_questions.cost import Cost, Tokens, measured, total
-from evals.sec_questions.grade import GradedAnswer
-from evals.sec_questions.report import SetRun, render
+from evals.sec_analyst.answers import AnswerScore
+from evals.sec_analyst.cost import Cost, Tokens, measured, total
+from evals.sec_analyst.grade import GradedAnswer
+from evals.sec_analyst.report import SetRun, render
 
 
 def _reply(text: str) -> AIMessage:

@@ -5,7 +5,18 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.agents.sec_analyst.search import (
+from app.filings.schemas import (
+    FilingChunk,
+    FilingCorpusManifest,
+    FilingCorpusVersion,
+    FilingDocument,
+    FilingDocumentVersion,
+    FilingEvidenceBundle,
+    FilingEvidenceExcerpt,
+    FilingEvidenceSource,
+    FilingRetrievalRequest,
+)
+from app.workflows.sec_analyst.search import (
     ForecastSubject,
     QuestionKind,
     SearchPhrases,
@@ -17,21 +28,10 @@ from app.agents.sec_analyst.search import (
     with_tables_above,
     without_filing_name,
 )
-from app.agents.sec_analyst.topics import (
+from app.workflows.sec_analyst.topics import (
     OPINION_TOPICS,
     TOPICS_VERSION,
     best_per_topic,
-)
-from app.domain.schemas.thesis_rag import (
-    FilingChunk,
-    FilingCorpusManifest,
-    FilingCorpusVersion,
-    FilingDocument,
-    FilingDocumentVersion,
-    FilingEvidenceBundle,
-    FilingEvidenceExcerpt,
-    FilingEvidenceSource,
-    FilingRetrievalRequest,
 )
 
 AS_OF = datetime(2026, 12, 17, tzinfo=UTC)

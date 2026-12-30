@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agents.sec_analyst.figure_reader import (
+from app.workflows.sec_analyst.figure_reader import (
     FigureReader,
     FigureReading,
     has_figures,

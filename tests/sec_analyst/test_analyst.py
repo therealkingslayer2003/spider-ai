@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agents.asset_thesis.rag.corpus_selector import CorpusSelection
-from app.agents.sec_analyst.analyst import CompanyFilingsReader, SecAnalyst
-from app.domain.schemas.thesis_data import SecEntity
-from app.domain.schemas.thesis_rag import FilingCorpusManifest
+from app.domain.schemas.sec_entity import SecEntity
+from app.filings.corpus_selector import CorpusSelection
+from app.filings.schemas import FilingCorpusManifest
+from app.workflows.sec_analyst.analyst import CompanyFilingsReader, SecAnalyst
 from tests.sec_analyst.test_search import AS_OF, VERSION
 
 CIK = "0000000123"

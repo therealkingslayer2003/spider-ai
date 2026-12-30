@@ -5,18 +5,18 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from app.agents.sec_analyst.analyst import CompanyAnswer
 from app.cli.app import Session
 from app.cli.models import Feature, LocalModel
 from app.core.progress import report_step
-from app.domain.schemas.asset_snapshot import (
-    AssetType,
+from app.domain.schemas.asset_type import AssetType
+from app.workflows.asset_snapshot.schemas import (
     PeerRelationship,
     StockAssetSnapshot,
     StructuralDriver,
     StructuralRisk,
 )
-from app.domain.schemas.sec_analyst import AnswerFact, AnswerSource, SecAnswer
+from app.workflows.sec_analyst.analyst import CompanyAnswer
+from app.workflows.sec_analyst.schemas import AnswerFact, AnswerSource, SecAnswer
 
 SNAPSHOT = StockAssetSnapshot(
     asset="TEST",
