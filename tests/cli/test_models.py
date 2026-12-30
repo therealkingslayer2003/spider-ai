@@ -4,10 +4,13 @@ import httpx
 import pytest
 from dotenv import dotenv_values
 
-from app.api import dependencies
 from app.cli.app import Header
 from app.cli.models import LocalModel, ModelScreen, find_model
 from app.cli.research import LocalResearch
+from app.composition import sec_analyst as sec_analyst_setup
+from app.composition import shared as shared_setup
+from app.composition import snapshot as snapshot_setup
+from app.composition import terminal as terminal_setup
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ServiceError
 from tests.cli.samples import MODELS, FakeResearch
@@ -102,10 +105,10 @@ def clean_settings(monkeypatch):
     monkeypatch.setenv("SEC_ANALYST_ANSWER_MODEL", "old:1b")
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", "shared:14b")
     monkeypatch.setenv("OLLAMA_CHAT_REASONING", "true")
-    dependencies.reload_models()
+    terminal_setup.reload_models()
     yield
     monkeypatch.undo()
-    dependencies.reload_models()
+    terminal_setup.reload_models()
 
 
 async def test_models_are_separate_saved_and_used_without_a_restart(
@@ -114,23 +117,23 @@ async def test_models_are_separate_saved_and_used_without_a_restart(
     env_file = tmp_path / ".env"
     env_file.write_text("OLLAMA_CHAT_MODEL=shared:14b\n")
     research = LocalResearch(env_file)
-    research._dependencies = dependencies
-    assert dependencies.get_snapshot_llm_client()._llm.model == "shared:14b"
+    research._dependencies = terminal_setup
+    assert snapshot_setup.get_snapshot_llm_client()._llm.model == "shared:14b"
 
     await research.use_model("snapshot", LocalModel("plain:1b", 1, thinks=False))
-    snapshot = dependencies.get_snapshot_llm_client()._llm
+    snapshot = snapshot_setup.get_snapshot_llm_client()._llm
     assert (snapshot.model, snapshot.reasoning) == ("plain:1b", False)
     assert get_settings().sec_analyst_answer_model == "old:1b"
 
     await research.use_model("sec", LocalModel("thinker:8b", 1, thinks=True))
-    answer = dependencies.get_sec_answer_writer()._llm._llm
+    answer = sec_analyst_setup.get_sec_answer_writer()._llm._llm
     assert (answer.model, answer.reasoning) == ("thinker:8b", True)
-    assert dependencies.get_ollama_client()._llm.model == "shared:14b"
+    assert shared_setup.get_ollama_client()._llm.model == "shared:14b"
     # The second reading of figures runs on the same model, which knows no levels.
-    reader = dependencies.get_sec_answer_writer()._figures._llm._llm
+    reader = sec_analyst_setup.get_sec_answer_writer()._figures._llm._llm
     assert (reader.model, reader.reasoning) == ("thinker:8b", False)
     await research.use_model("sec", LocalModel("gpt-oss:20b", 1, thinks=True))
-    reader = dependencies.get_sec_answer_writer()._figures._llm._llm
+    reader = sec_analyst_setup.get_sec_answer_writer()._figures._llm._llm
     assert (reader.model, reader.reasoning) == ("gpt-oss:20b", "low")
 
     saved = dotenv_values(env_file)

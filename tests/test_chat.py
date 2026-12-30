@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.agents.sec_analyst.analyst import CompanyAnswer
-from app.api.dependencies import get_chat_service
+from app.composition.chat import get_chat_service
 from app.core.exceptions import ServiceError
-from app.domain.schemas.sec_analyst import AnswerFact, AnswerSource, SecAnswer
 from app.main import app
-from app.services.chat_service import ChatService, answer_text
+from app.workflows.chat.service import ChatService, answer_text
+from app.workflows.sec_analyst.analyst import CompanyAnswer
+from app.workflows.sec_analyst.schemas import AnswerFact, AnswerSource, SecAnswer
 
 
 @pytest.fixture

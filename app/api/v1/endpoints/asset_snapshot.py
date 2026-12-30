@@ -1,10 +1,13 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.routing import APIRouter
 
-from app.api.dependencies import get_asset_snapshot_service
+from app.composition.snapshot import get_asset_snapshot_service
 from app.core.exceptions import ServiceError, UnsupportedAssetTypeError
-from app.domain.schemas.asset_snapshot import AssetSnapshotRequest, StockAssetSnapshot
-from app.services.asset_snapshot_service import AssetSnapshotService
+from app.workflows.asset_snapshot.schemas import (
+    AssetSnapshotRequest,
+    StockAssetSnapshot,
+)
+from app.workflows.asset_snapshot.service import AssetSnapshotService
 
 router = APIRouter()
 

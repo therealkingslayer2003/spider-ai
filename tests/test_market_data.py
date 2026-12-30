@@ -5,11 +5,11 @@ from urllib.parse import urlencode
 
 import pytest
 
-from app.agents.asset_snapshot.tools import CompanyProfileTool
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 from app.market_data.fmp_provider import FmpProvider
 from app.market_data.yfinance_provider import YFinanceCompanyProfileProvider
+from app.workflows.asset_snapshot.tools import CompanyProfileTool
 
 
 def raw_yfinance_info() -> dict[str, Any]:

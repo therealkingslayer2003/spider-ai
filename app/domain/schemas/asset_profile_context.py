@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 
 
 class AssetProfileContext(BaseModel):

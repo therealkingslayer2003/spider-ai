@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents.sec_analyst.checks import (
+from app.workflows.sec_analyst.checks import (
     clean,
     quarter_problems,
     readable_amounts,

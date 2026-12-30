@@ -2,11 +2,11 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from app.domain.schemas.asset_profile_context import AssetProfileContext
-from app.domain.schemas.asset_snapshot import AssetType
+from app.domain.schemas.asset_type import AssetType
 from app.domain.schemas.company_fundamentals_context import CompanyFundamentalsContext
 from app.domain.schemas.company_peer_context import CompanyPeersContext
-from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
-from app.llm.prompts.system_prompts import BASE_SYSTEM_PROMPT
+from app.llm.system_prompts import BASE_SYSTEM_PROMPT
+from app.workflows.asset_snapshot.prompts.builder import StockSnapshotPromptBuilder
 from evals.asset_snapshot.models import PromptMeasurements
 
 # Empty fallback contexts have no source timestamp; keep this clock noise out of A/B.

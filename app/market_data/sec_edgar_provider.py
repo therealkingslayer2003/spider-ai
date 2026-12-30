@@ -9,9 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.core.exceptions import ServiceError
-from app.domain.schemas.thesis_data import SecEntity
-
-PERIODIC_FORMS = frozenset({"10-K", "10-K/A", "10-Q", "10-Q/A"})
+from app.domain.schemas.sec_entity import SecEntity
 
 
 @dataclass(frozen=True)
@@ -123,14 +121,6 @@ class SecEdgarClient:
             rows.extend(_columnar_rows(historical))
         return entity, [row for row in rows if filing_available(row, as_of)]
 
-    async def company_facts(self, cik: str) -> dict[str, Any]:
-        try:
-            return await self._get(
-                f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-            )
-        except SecSourceNotFoundError:
-            return {"facts": {}}
-
     async def document(self, url: str) -> bytes:
         """Filing HTML as published, without SEC's per-response edge script."""
         return strip_sec_edge_script(await self._get(url))
@@ -215,18 +205,6 @@ def filing_available(row: dict[str, Any], as_of: datetime) -> bool:
     if accepted_at.tzinfo is None:
         accepted_at = accepted_at.replace(tzinfo=eastern)
     return accepted_at <= as_of
-
-
-def latest_periodic_accession(rows: list[dict[str, Any]]) -> str | None:
-    """Latest 10-K/10-Q or amendment among already as_of-filtered rows."""
-    periodic = [row for row in rows if row.get("form") in PERIODIC_FORMS]
-    if not periodic:
-        return None
-    latest = max(
-        periodic,
-        key=lambda row: (row["filingDate"], row.get("acceptanceDateTime", "")),
-    )
-    return str(latest["accessionNumber"])
 
 
 def archive_base(cik: str, accession: str) -> str:

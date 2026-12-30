@@ -3,9 +3,9 @@ from urllib.parse import unquote
 
 import pytest
 
-from app.agents.asset_thesis.rag.html_parser import SecHtmlFilingParser
-from app.agents.sec_analyst.links import PassageLinker, page_pieces, passage_target
-from app.domain.schemas.sec_analyst import AnswerFact, SecAnswer
+from app.filings.html_parser import SecHtmlFilingParser
+from app.workflows.sec_analyst.links import PassageLinker, page_pieces, passage_target
+from app.workflows.sec_analyst.schemas import AnswerFact, SecAnswer
 from tests.sec_analyst.test_answer import _bundle
 from tests.sec_analyst.test_search import _excerpt
 

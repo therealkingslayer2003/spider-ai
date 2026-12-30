@@ -4,8 +4,8 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
 
-from app.api.dependencies import get_database
 from app.api.v1.router import api_v1_router
+from app.composition.shared import get_database
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 

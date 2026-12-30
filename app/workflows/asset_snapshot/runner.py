@@ -1,0 +1,60 @@
+import logging
+
+from app.core.config import get_settings
+from app.core.exceptions import ServiceError
+from app.workflows.asset_snapshot.router.graph import AssetSnapshotRouterGraph
+from app.workflows.asset_snapshot.schemas import (
+    AssetSnapshotRequest,
+    AssetSnapshotRunResult,
+    StockAssetSnapshot,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class AssetSnapshotGraphRunner:
+    def __init__(self, router_graph: AssetSnapshotRouterGraph) -> None:
+        self._router_graph = router_graph
+
+    async def run(
+        self,
+        request: AssetSnapshotRequest,
+    ) -> StockAssetSnapshot:
+        result = await self.run_result(request)
+        return result.snapshot
+
+    async def run_result(
+        self,
+        request: AssetSnapshotRequest,
+    ) -> AssetSnapshotRunResult:
+        settings = get_settings()
+
+        if settings.app_log_flow_steps:
+            logger.info(
+                "asset_snapshot.router.run.start asset=%s asset_type=%s",
+                request.asset,
+                request.asset_type.value,
+            )
+
+        final_state = await self._router_graph.ainvoke({"request": request})
+
+        validated_output = final_state.get("validated_output")
+        evidence = final_state.get("evidence")
+        error = final_state.get("error")
+
+        if settings.app_log_flow_steps:
+            logger.info(
+                "asset_snapshot.router.run.end success=%s error=%s",
+                validated_output is not None,
+                error,
+            )
+
+        if validated_output is None or evidence is None:
+            logger.error("asset_snapshot.router.run.failed error=%s", error)
+            raise ServiceError("Asset snapshot generation failed. Please try again.")
+
+        return AssetSnapshotRunResult(
+            snapshot=validated_output,
+            evidence=evidence,
+            research_artifact_id=final_state.get("research_artifact_id"),
+        )

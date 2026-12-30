@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from app.domain.schemas.sec_analyst import SecAnswer
-from app.domain.schemas.thesis_rag import (
+from app.filings.schemas import (
     FilingDocumentVersion,
     FilingEvidenceExcerpt,
     FilingEvidenceSource,
 )
-from evals.sec_questions import judgement, models
-from evals.sec_questions.answers import AnswerScore
-from evals.sec_questions.models import (
+from app.workflows.sec_analyst.schemas import SecAnswer
+from evals.sec_analyst import judgement, models
+from evals.sec_analyst.answers import AnswerScore
+from evals.sec_analyst.models import (
     PUBLIC_SETS,
     SecQuestion,
     approved_questions,
@@ -22,10 +22,10 @@ from evals.sec_questions.models import (
     load_questions,
     report_folder,
 )
-from evals.sec_questions.public import join, load_notes
-from evals.sec_questions.rewording import QUESTIONS, RememberingReranker
-from evals.sec_questions.run import totals
-from evals.sec_questions.scoring import score_question
+from evals.sec_analyst.public import join, load_notes
+from evals.sec_analyst.rewording import QUESTIONS, RememberingReranker
+from evals.sec_analyst.run import totals
+from evals.sec_analyst.scoring import score_question
 
 
 def _source(quote: str) -> dict:

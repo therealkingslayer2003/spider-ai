@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_chat_service
+from app.composition.chat import get_chat_service
 from app.core.exceptions import ServiceError
-from app.domain.schemas.chat import ChatRequest, ChatResponse
-from app.services.chat_service import ChatService
+from app.workflows.chat.schemas import ChatRequest, ChatResponse
+from app.workflows.chat.service import ChatService
 
 router = APIRouter()
 

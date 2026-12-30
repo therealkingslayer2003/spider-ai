@@ -4,9 +4,9 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
-from app.domain.schemas.asset_snapshot import PeerRelationship, StockAssetSnapshot
 from app.domain.schemas.company_peer_context import CompanyPeer
-from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
+from app.workflows.asset_snapshot.prompts.builder import StockSnapshotPromptBuilder
+from app.workflows.asset_snapshot.schemas import PeerRelationship, StockAssetSnapshot
 from evals.asset_snapshot.models import EvalMetricResult, StockSnapshotEvalCase
 
 

@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from app.api import dependencies
 from app.cli import research
+from app.composition import snapshot as snapshot_setup
 from app.core.exceptions import ServiceError
 from app.core.progress import progress_listener, report_step
-from app.services.asset_snapshot_service import AssetSnapshotService
+from app.workflows.asset_snapshot.service import AssetSnapshotService
 
 
 def _ollama(monkeypatch: pytest.MonkeyPatch, handler) -> None:
@@ -63,7 +63,9 @@ async def test_question_goes_to_the_sec_analyst(monkeypatch) -> None:
 
 
 def test_snapshot_service_is_built_without_a_request() -> None:
-    assert isinstance(dependencies.build_asset_snapshot_service(), AssetSnapshotService)
+    assert isinstance(
+        snapshot_setup.build_asset_snapshot_service(), AssetSnapshotService
+    )
 
 
 def test_steps_are_reported_only_inside_a_listener() -> None:

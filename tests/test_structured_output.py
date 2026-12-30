@@ -9,15 +9,15 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, field_validator
 
-from app.agents.asset_snapshot.router.graph import AssetSnapshotRouterGraph
-from app.agents.asset_snapshot.runner import AssetSnapshotGraphRunner
-from app.agents.asset_snapshot.stock.graph import StockSnapshotSubgraph
 from app.core.exceptions import ServiceError
-from app.domain.schemas.asset_snapshot import StockAssetSnapshot
 from app.llm.ollama_client import OllamaChatClient
-from app.llm.prompts.feature_snapshot_prompt_builder import StockSnapshotPromptBuilder
-from evals.asset_snapshot.eval_llm import EvalOllamaClient
-from tests.test_graph import (
+from app.workflows.asset_snapshot.prompts.builder import StockSnapshotPromptBuilder
+from app.workflows.asset_snapshot.router.graph import AssetSnapshotRouterGraph
+from app.workflows.asset_snapshot.runner import AssetSnapshotGraphRunner
+from app.workflows.asset_snapshot.schemas import StockAssetSnapshot
+from app.workflows.asset_snapshot.stock.graph import StockSnapshotSubgraph
+from evals.common.judge_client import EvalOllamaClient
+from tests.asset_snapshot.test_graph import (
     llm_response,
     make_empty_fundamentals,
     make_empty_peers,
