@@ -1,4 +1,4 @@
-"""Automatic Thesis corpus selection: which SEC documents a run indexes.
+"""Automatic corpus selection: which SEC documents a run indexes.
 
 Selection follows the fixed research boundary: the latest 10-K, the latest
 10-Q filed after it, and 8-Ks (with HTML exhibits) from the 90 days before

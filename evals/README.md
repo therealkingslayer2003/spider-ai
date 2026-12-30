@@ -2,38 +2,12 @@
 
 ## Run evaluations
 
-Run these from the repository root after `uv sync --group eval` and configuring
+Run these from the repository root after `uv sync` and configuring
 the Ollama models in `.env`.
 
 ```bash
 # Stock Snapshot: approved cases; writes JSON and Markdown to evals/reports/stock_snapshot/
 .venv/bin/python -m evals.asset_snapshot.run
-
-# Thesis RAG: prepare isolated corpora, then evaluate every case in retrieval mode
-.venv/bin/python -m evals.thesis_rag.prepare
-.venv/bin/python -m evals.thesis_rag.run_all --all
-
-# Thesis RAG: reproduce the dense-only retrieval baseline
-THESIS_RAG_RETRIEVAL_HYBRID_ENABLED=false \
-  .venv/bin/python -m evals.thesis_rag.run_all --all --mode retrieval
-
-# Thesis RAG: one case through retrieval and generation
-.venv/bin/python -m evals.thesis_rag.run_all --asset MA \
-  --case ma_q2_net_revenue --mode end_to_end
-
-# Check the Thesis RAG judge against manually labelled examples
-.venv/bin/python -m evals.thesis_rag.calibrate \
-  --output evals/reports/thesis_rag_judge_calibration.json
-```
-
-Thesis v1 (the full Thesis graph on 15 frozen companies; E1 behaviour and E2
-faithfulness) has its own flow in [`thesis/README.md`](thesis/README.md):
-
-```bash
-.venv/bin/python -m evals.thesis.freeze --as-of 2026-12-17T16:30:00-05:00
-.venv/bin/python -m evals.thesis.run \
-  --freeze evals/datasets/thesis_v1_freeze_2026-12-17.json --run-id <id>
-.venv/bin/python -m evals.thesis.judge --run evals/reports/thesis_v1/<id>
 ```
 
 The SEC analyst has three separate tests. They never share a score, a report folder or
@@ -511,22 +485,9 @@ wrong ones are `f_ev_losses` (last year's column given as this year's),
 two holdings counted). The code check confirms that a figure is printed in the cited
 passage, not which period or line it belongs to, so it passed all three.
 
-Thesis RAG scoring uses `EVAL_THESIS_RAG_MODEL` and optionally
-`EVAL_THESIS_RAG_BASE_URL` (otherwise `OLLAMA_BASE_URL`). Its prepared catalog
-supplies the output location and corpus paths. Reviewed chunk mappings are
-required for Hit@k and MRR; see [the Thesis RAG guide](thesis_rag/README.md)
-for mapping setup and report details. The 30 current Thesis cases are approved;
-`--include-pending` is only needed for future provisional additions. Approval
-alone does not establish a quality baseline.
-
 This directory contains project-owned, local-first evaluation harnesses. The
-Stock Asset Snapshot evaluation is runnable. The Thesis RAG harness under
-[`thesis_rag/`](thesis_rag/README.md) validates source-grounded gold data,
-records real service executions, and scores ranking, Ragas metrics, and two
-claim-level judges when configured.
-Its prepared `corpora.json` supplies per-ticker SQL/Chroma and index defaults;
-`python -m evals.thesis_rag.run_all --asset TICKER` or `--all` writes individual
-reports plus one consolidated Markdown/JSON report.
+Stock Asset Snapshot evaluation is runnable. The SEC
+analyst's evals are described above.
 
 The dependency direction is intentionally one-way:
 

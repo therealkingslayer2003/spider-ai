@@ -2,7 +2,6 @@ import logging
 import time
 from typing import cast, overload
 
-from langchain_core.exceptions import OutputParserException
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
@@ -12,13 +11,6 @@ from app.llm.base import BaseChatModelClient
 logger = logging.getLogger(__name__)
 
 
-class JudgeOutputError(OutputParserException):
-    """A reply that did not parse, with the reasoning and text it did contain."""
-
-    def __init__(self, message: str, *, reasoning: str | None, raw_output: str):
-        super().__init__(message)
-        self.reasoning = reasoning
-        self.raw_output = raw_output
 
 
 class EvalOllamaClient(BaseChatModelClient):
@@ -110,26 +102,6 @@ class EvalOllamaClient(BaseChatModelClient):
             )
         return output
 
-    async def generate_with_reasoning[T: BaseModel](
-        self, message: str, *, response_schema: type[T]
-    ) -> tuple[T, str | None]:
-        """Structured output plus the model's reasoning, when it returns any.
-
-        ``include_raw`` keeps the reply message, where a thinking model puts its
-        reasoning; parse failures are re-raised like ``generate`` raises them.
-        """
-        structured = self._llm.with_structured_output(response_schema, include_raw=True)
-        result = await structured.ainvoke(message)
-        raw = result["raw"]
-        reasoning = raw.additional_kwargs.get("reasoning_content")
-        if result["parsing_error"] is not None or result["parsed"] is None:
-            # Keep what the model did produce, so a failed call can be read.
-            raise JudgeOutputError(
-                str(result["parsing_error"] or "The judge returned no output."),
-                reasoning=reasoning,
-                raw_output=str(raw.content),
-            )
-        return response_schema.model_validate(result["parsed"]), reasoning
 
     @property
     def model_name(self) -> str:

@@ -97,8 +97,6 @@ class Settings(BaseSettings):
     # True returns a thinking model's reasoning with its answer (needed for
     # traces); None keeps the model default. Non-thinking models need None.
     ollama_chat_reasoning: bool | None = None
-    # Plain-text LLM traces, one file per Thesis run; None writes none.
-    llm_trace_dir: Path | None = None
     fmp_enabled: bool = False
     fmp_api_key: str | None = None
     fmp_base_url: str = "https://financialmodelingprep.com/stable"
@@ -106,24 +104,6 @@ class Settings(BaseSettings):
     sec_requests_per_second: float = Field(default=5, gt=0, le=10)
     thesis_llm_infra_retries: int = Field(default=2, ge=0)
     thesis_llm_infra_backoff_seconds: float = Field(default=1.0, ge=0)
-    thesis_market_quote_max_age_minutes: int = Field(default=15, gt=0)
-    thesis_market_history_period: str = "5y"
-    thesis_market_benchmark: str = "SPY"
-    thesis_freshness_lookback_days: int = Field(default=30, gt=0)
-    thesis_freshness_min_reaction: float = Field(default=2.0, gt=0)
-    thesis_freshness_caught_up_share: float = Field(default=0.5, gt=0, le=1)
-    thesis_freshness_volatility_days: int = Field(default=60, ge=20)
-    thesis_stance_min_analysts: int = Field(default=3, ge=1)
-    thesis_stance_guidance_tolerance: float = Field(default=0.02, ge=0, lt=0.5)
-    thesis_expectations_max_age_minutes: int = Field(default=60, gt=0)
-    thesis_expectations_target_window_days: int = Field(default=365, gt=0)
-    thesis_expectations_split_min_firms: int = Field(default=8, ge=4)
-    thesis_expectations_max_option_spread: float = Field(default=0.25, gt=0, le=1)
-    thesis_expectations_earnings_moves: int = Field(default=8, gt=0)
-    thesis_expectations_revenue_base_tolerance: float = Field(
-        default=0.01, ge=0, lt=0.1
-    )
-    thesis_section_retrieval_top_k: int = Field(default=6, gt=0)
     sec_analyst_phrases: int = Field(default=3, ge=0)
     sec_analyst_reword_model: str = "granite4.2:3b"
     sec_analyst_reword_can_think: bool = True
@@ -157,15 +137,6 @@ class Settings(BaseSettings):
         bool | Literal["low", "medium", "high"] | None
     ) = "low"
     sec_analyst_filings_max_age_minutes: int = Field(default=60, gt=0)
-    economic_letter_max_chars: int = Field(default=36000, gt=0)
-    economic_passages_max_chars: int = Field(default=26000, gt=0)
-    economic_new_passages_max_chars: int = Field(default=12000, gt=0)
-    economic_letter_excerpt_max_chars: int = Field(default=10000, gt=0)
-    economic_fast_growth: float = Field(default=0.2, gt=0)
-    economic_cyclical_drop: float = Field(default=0.1, gt=0, lt=1)
-    economic_peer_candidates: int = Field(default=8, ge=0)
-    economic_peers: int = Field(default=4, ge=0)
-    economic_events: int = Field(default=4, ge=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -184,7 +155,6 @@ class Settings(BaseSettings):
         "asset_snapshot_reasoning",
         "sec_analyst_answer_reasoning",
         "sec_analyst_check_figures_reasoning",
-        "llm_trace_dir",
         mode="before",
     )
     @classmethod

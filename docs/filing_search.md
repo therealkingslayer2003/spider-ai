@@ -1,32 +1,9 @@
 # SEC filing search
 
-## Isolated LangGraph workflow (stage 5)
+The code in `app/filings/` stores, indexes and searches SEC filings and packs passages
+into a prompt. The SEC analyst uses it; so does Thesis, on branch `feature/v2/thesis-mode`.
 
-`SecFilingRagGraph` in `app/workflows/asset_thesis/rag/graph.py` compiles a
-four-node workflow: `prepare_corpus` → `retrieve` → `build_context` →
-`generate`. Each node delegates to the existing independent service. The caller
-provides a fixed asset, issuer, research ID, `as_of`, document-version selection,
-question, result limit, and analytical task. Document HTML must already be in
-the raw store with matching SQL metadata; the graph reads it by version instead
-of checkpointing large HTML bytes. Chunk text remains in SQL and vectors in
-Chroma. Stage outputs are serialized as plain dictionaries for LangGraph
-checkpoints and validated back into Pydantic contracts at the next node.
-
-The isolated graph is intentionally sequential. It has no reducers or branch
-join; the parent Thesis graph's analytical branches belong to the later
-integration stage. No application dependency or HTTP route invokes this graph
-yet. To resume a failed stage, construct it with a LangGraph checkpointer, call
-`ainvoke(initial_state, config={"configurable": {"thread_id": run_id}})`, then
-call `ainvoke(None, config=same_config)` after the failure is resolved. A
-completed preparation checkpoint prevents generation retries from repeating
-document embedding or vector writes. The compiled graph tests use a frozen
-answer provider and embedding response with isolated SQLite, raw-file, and
-Chroma stores; they verify source references, state transitions, and resume.
-
-The SEC filing RAG boundary supports storage, explicit-document ingestion,
-retrieval, and fixed-evidence analytical generation. The Thesis analysis
-subgraphs use retrieval and packing through `SectionRetriever`; the isolated
-`SecFilingRagGraph` is not part of the Thesis endpoint.
+## Indexing and storage
 
 `app/filings/schemas.py` holds filing-document, parsed-block, chunk,
 corpus-manifest, and retrieved-evidence contracts. One accession may contain a
@@ -49,10 +26,9 @@ splitting, embeddings, raw-file storage, SQL metadata, and vector indexing.
 `services.py` exposes independent ingestion and retrieval entry points for
 future CLI commands, tests, and graph nodes. `ingest_documents` accepts
 an explicit document selection. `SecFilingCorpusSelector`
-(`corpus_selector.py`) chooses a Thesis run's documents (latest 10-K, the later
+(`corpus_selector.py`) chooses a run's documents (latest 10-K, the later
 10-Q, 8-Ks with HTML exhibits from the last 90 days) through `SecEdgarClient` and
-indexes them with `ingest_documents`; Thesis data preparation calls it. Company
-Facts and market data are prepared separately by the data preparation tools.
+indexes them with `ingest_documents`.
 
 Storage is now implemented. `FileRawFilingStore` preserves the SEC document
 bytes under a SHA-256-derived path and checks the hash on read. Stable keys
@@ -90,8 +66,7 @@ and filesystem operations run off the async event loop.
 
 The storage paths are configurable with `SPIDER_AI_SEC_FILINGS_PATH` and
 `SPIDER_AI_CHROMA_PATH`; the existing `SPIDER_AI_DB_PATH` holds the SQL records.
-These adapters are independently callable and are not wired into the Thesis
-graph.
+These adapters are independently callable.
 
 Stage 3 adds `SecHtmlFilingParser`, `SecFilingChunkSplitter`, and
 `OllamaFilingEmbeddingGenerator`. The parser walks visible Inline XBRL HTML in
@@ -106,9 +81,7 @@ prose in row order, keeping row locators. Filings use such tables for page
 layout (MA's FY2025 10-K lays out an Item 1 section this way, with a
 1,290-character prose cell as the "header"). Every document v4 could split
 produces identical chunk text, positions, and locators under v5; only the
-version, and therefore chunk, index, and corpus IDs, changed. The reviewed eval
-chunk maps were translated to the v5 index by recomputing IDs for those
-unchanged chunks (see `evals/datasets/thesis_rag_chunk_maps/README.md`).
+version, and therefore chunk, index, and corpus IDs, changed.
 `FilingChunk.token_count` and overlap use text-only counts from the pinned
 Nomic v1.5 BERT tokenizer. The splitter and embedding adapter share one local
 counter. With the Nomic embedding model, inputs use its `search_document:` and
@@ -271,7 +244,7 @@ the unit where the model copied "$3,142,308" without it or guessed it, if every 
 table that prints the number states one and the same unit.
 
 A table row in plain text, `EBIT | (1,410) | (1,058)`, leaves the model to count columns
-across several heading rows, and it picked the wrong year. `rag/table_labels.py` uses the
+across several heading rows, and it picked the wrong year. `app/filings/table_labels.py` uses the
 column positions the parser keeps and writes
 `EBIT: Third Quarter 2025 = (1,410); Third Quarter 2026 = (1,058)`. Search adds this last,
 as `labelled_text` on a passage, read from the stored filing through the row's
@@ -319,8 +292,7 @@ a note in the trace, "fact 1: cited E23".
 
 When both attempts have problems, the one that keeps the better answer after the repairs
 is used: first whether it still answers the question, then how many facts survive. A retry
-without problems is always used, so the model may still decline. The Thesis sections keep
-the older rule, fewer problems.
+without problems is always used, so the model may still decline.
 
 At most five facts are shown. A draft with more than eight is a copy of the passages, and
 its first five need not answer the question, so it goes back to the model once.
@@ -354,9 +326,8 @@ The no-lookahead guarantee stays with each run, not with the corpus ID:
 - retrieval rejects a corpus whose `as_of` is after the request `as_of` and
   still checks every member document's `published_at` against the request.
 
-For MA, a second `tests.thesis.rag.thesis_prepare_cli` run with a later `as_of` and no
-new filings returns the same corpus ID without embedding (13 s instead of 32 s
-end to end, including SEC and market-data fetches). Reuse across days depends on
+For MA, a second run with a later `as_of` and no new filings returns the same corpus ID
+without embedding. Reuse across days depends on
 removing SEC's rotating edge script before hashing (see Storage above); without
 it, all four MA documents got new hashes two days apart. Corpora built under the earlier scheme (which
 hashed the research `as_of`) remain in the stores under their old IDs but are no
@@ -375,7 +346,7 @@ it.
 - **What is superseded:** other corpora of the same issuer whose document
   version set equals the new corpus's, in any status. Corpora over a different
   document set (for example an earlier selection before a new 10-Q) are kept,
-  because a run with an earlier `as_of` or a follow-up on an earlier thesis may
+  because a run with an earlier `as_of` or a follow-up on earlier research may
   still need them.
 - **SQL first, in one transaction:** `delete_superseded_corpora` deletes their
   `filing_corpus`, `filing_corpus_document`, and `filing_corpus_chunk` rows, then
@@ -489,8 +460,7 @@ the local tokenizer cache. The CLI injects those settings into both
 components. Chunk limits must not exceed embedding input limits; invalid
 combinations fail during configuration loading. Changing the input limits or
 chunk settings changes the processing version and creates a new
-corpus identity. The current implementation does not automatically discover or
-select SEC filings. Parsing one
+corpus identity. Parsing one
 filing preserves representative passages but does not
 establish retrieval quality.
 
@@ -564,10 +534,9 @@ pre-existing `UP042` in `app/workflows/asset_snapshot/schemas.py`; with that
 rule ignored, the whole `app/` and `tests/` tree passes. Chroma emits one
 upstream Python 3.14 deprecation warning in the test suite.
 
-## Retrieval and analytical generation
+## Retrieval and context packing
 
-The baseline has three independently callable components under
-`app/filings/`. `SecFilingRetrievalService.retrieve` accepts an
+`SecFilingRetrievalService.retrieve` accepts an
 internal `FilingRetrievalRequest`: research ID, question, asset/CIK, the
 research `as_of`, selected corpus/index version, and `top_k`. It checks a ready
 corpus, its asset/issuer, that the corpus `as_of` is not after the research
@@ -598,7 +567,7 @@ The embedding adapter applies the model's query prompt once and refuses truncati
 `SecFilingContextBuilder` deduplicates chunk IDs and whitespace-normalized
 text in rank order, then packs complete chunks. It assigns `E1`, `E2`, ...
 and retains a mapping to original ranked chunks. It counts the **entire**
-prompt rendered by `ThesisFilingPromptBuilder`, including instructions,
+prompt a workflow supplies (`PackablePrompt`), including instructions,
 question, source labels, metadata, context, and the generation model's
 single-user chat template, against `OLLAMA_NUM_CTX` minus reserved output and a
 safety margin. The structured-output schema is sent as Ollama's `format`
@@ -613,87 +582,10 @@ path was used.
 Oversized chunks are excluded whole, never truncated. Chunk text already
 contains its table headers, periods, units and section context.
 
-`SecFilingAnalyticalGenerator` consumes only `FilingPackedContext` and returns
-`FilingResearchAnswer` through the existing structured `BaseChatModelClient`.
-The result separates a cited answer and supported factual claims from
-interpretations, assumptions, uncertainties, and missing data. Each narrative
-entry has structured `text` and `evidence_ids`; inline `E` labels must also
-appear in that entry's IDs. It checks every citation against the packed `E`
-map and returns an explicit
-`insufficient_evidence` answer without an LLM call when nothing fits. Prompts
-treat filing text as data, not instructions, and forbid financial arithmetic.
-The `thesis-filing-grounded-v3` prompt shows only citation ID, form, publication
-and reporting dates, and section in the model-facing source header. Full
-document IDs, hashes, URLs, and HTML locators remain in the citation mapping.
-Optional narrative lists may be empty; `partial_evidence` identifies a missing
-requested component, while `answered` requires a cited answer and no missing
-data. Numeric answers must state the reported unit, including table-scale
-units. Citation IDs are validated in code against the packed mapping; semantic
-support still requires review or evaluation.
-If a model omits the optional answer field but supplies a cited supported
-claim, validation uses the first such claim as the answer.
-`SecFilingRagPipeline` composes the three services without LangGraph and
-returns all stage outputs together as `FilingRagRun`: question, ranked excerpts,
-packed context, response, references, corpus/parser/splitter/embedding/prompt/
-model versions, and estimated input/output token diagnostics. The returned object can be
-serialized for later evaluation without introducing a production dump writer.
+The composition root (`app/composition/filings.py`) wires the shared settings, listed in
+`.env.example`, into these constructors.
 
-The composition root wires shared settings into these constructors.
-`THESIS_RAG_RETRIEVAL_TOP_K`,
-`THESIS_RAG_RETRIEVAL_CANDIDATE_K`,
-`THESIS_RAG_RETRIEVAL_RERANK_ENABLED`,
-`THESIS_RAG_GENERATION_RESERVED_OUTPUT_TOKENS`,
-`THESIS_RAG_GENERATION_SAFETY_MARGIN_TOKENS`,
-`THESIS_RAG_GENERATION_FALLBACK_SAFETY_MARGIN_TOKENS`, chat tokenizer
-identity/revision,
-and `OLLAMA_NUM_CTX` live in
-`.env.example`. The public request remains asset name/type. No Thesis graph
-node calls this pipeline yet, and no Ragas suite was added.
-
-Verify the local tokenizer against the exact LangChain/Ollama structured-output
-call using two prompts and one output token per call:
-
-```sh
-.venv/bin/python -m tests.thesis.rag.test_verify_thesis_chat_tokenizer_cli
-```
-
-The command requires the matching local tokenizer and prints local counts,
-Ollama `prompt_eval_count`, and differences;
-it fails if a difference exceeds the configured safety margin. On the local
-`qwen3:14b` model, the short request counted 10 locally versus 12 in Ollama;
-the longer structured research prompt counted 1,223 versus 1,225. Re-run this check after changing
-models, tokenizer revisions, or Ollama templates.
-
-With the configured Ollama embedding and chat models available, run an
-isolated live smoke test against the MA fixture:
-
-```sh
-.venv/bin/python -m tests.thesis.rag.test_thesis_rag_smoke_cli \
-  --fixture MA \
-  --question "What was Net Revenue for the three months ended June 30, 2026?" \
-  --task answer --top-k 4 --json
-```
-
-The runner writes SQL, raw HTML and Chroma only in a temporary directory. Each
-successful invocation saves one complete JSON report under
-`tests/thesis/rag/rag_retrieval_test_runs/<report_id>.json`, including the fixture,
-task, question, retrieval, packed context, answer, references and versions.
-The directory is gitignored. `--json` prints that same report to stdout;
-without it, the CLI prints a short summary and answer. The report path goes to
-stderr. It does not create debug dump files. The existing
-`--dump-debug` inspection flag remains the only path for persistent full
-pipeline dumps under `tests/filings/rag_pipeline_test_runs/`. Offline tests cover
-scope/version gating, SQL/Chroma retrieval, ranking, context budgets,
-deduplication, empty evidence, and citation validation. An isolated live run
-with the configured local Ollama models retrieved four chunks and returned the
-cited answer “$9,277 million” for that question. This checks execution, not
-retrieval quality or factual consistency across other questions. Exact chat
-token parity across arbitrary prompts remains unverified; diagnostics identify
-the local tokenizer and preserve the measured buffer. The updated live smoke
-run packed four excerpts, counted 2,029 local prompt tokens, and returned the
-cited answer `$9,277 million` with no optional narrative additions.
-
-## Retrieval and generation quality check
+## Retrieval quality check
 
 The labeled `tests/fixtures/sec/MA/retrieval_cases.json` set distinguishes
 similar revenue measures and three- versus six-month periods. It is a regression
@@ -721,24 +613,3 @@ had matching parser/splitter/embedding/index versions, so this was a dense
 ranking issue rather than a scope or version mismatch. The configured embedding
 revision is manually declared; a local Ollama tag digest is not checked on
 every request.
-
-The original CLI trace's four excerpts used 4,383 source-header characters out
-of 6,730 total context characters (65.1%). With the compact headers, the same
-excerpts use 745 header characters out of 3,092 (24.1%); the matching Qwen
-tokenizer estimates 1,585 prompt tokens versus 3,632 for the earlier rendering.
-Context packing and generation call the same prompt builder.
-
-`tests/fixtures/sec/MA/generation_cases.json` holds fixed source excerpts so
-generation can be checked separately from retrieval. Run, for example:
-
-```sh
-.venv/bin/python -m tests.thesis.rag.test_thesis_rag_generation_eval_cli \
-  --fixture MA --case direct_net_revenue
-```
-
-The four fixed-context live cases returned the expected $9,277 million and
-$966 million answers, a partial answer with the second requested metric missing,
-and an insufficient-evidence result for an unrelated cover page. A full
-retrieval-to-generation run with prompt v3 returned `$9,277 million` with a
-valid evidence ID and empty optional lists. These outcomes demonstrate the
-configured local models on this fixture, not general semantic grounding.

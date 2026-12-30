@@ -62,8 +62,6 @@ def _supported(value: float, before: str, allowed: set[float]) -> bool:
     return rose is None or _FELL.search(rose[0]) is not None
 
 
-_AMOUNT = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?(billion|million|[BM])\b")
-_SCALE = {"billion": 1e9, "B": 1e9, "million": 1e6, "M": 1e6}
 _YEAR = re.compile(
     r"\b(?:FY\s?\d{2,4}|fiscal (?:year )?\d{4}|full[- ]year|annual)\b", re.IGNORECASE
 )
@@ -71,50 +69,6 @@ _QUARTER = re.compile(
     r"\b(?:Q[1-4]|quarter\w*|three[- ]months?|three-month)\b", re.IGNORECASE
 )
 _SENTENCE = re.compile(r"(?<=[.;!?])\s+")
-
-
-_DOLLARS = re.compile(
-    r"\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(trillion|billion|million|[TBM])\b)?"
-)
-_DOLLAR_SCALE = {"trillion": 1e12, "T": 1e12, **_SCALE}
-
-
-def unsupported_dollars(text: str, inputs: str) -> list[str]:
-    """Dollar figures the inputs do not print, allowing for rounding and units.
-
-    "$2.0-$3.0 billion" leaves its first number without a unit, so a number
-    without one is compared as printed.
-    """
-    known = _DOLLARS.findall(inputs)
-    printed = [float(number.replace(",", "")) for number, _ in known]
-    scaled = [
-        value * _DOLLAR_SCALE.get(unit, 1)
-        for value, (_, unit) in zip(printed, known, strict=True)
-    ]
-    found = []
-    for match in _DOLLARS.finditer(text):
-        number, unit = match.groups()
-        value = float(number.replace(",", ""))
-        scale = _DOLLAR_SCALE.get(unit, 1)
-        rounding = 0.501 * 10 ** -len(number.partition(".")[2]) * scale
-        candidates = scaled if unit else [*scaled, *printed]
-        if not any(abs(value * scale - known) <= rounding for known in candidates):
-            found.append(match[0])
-    return found
-
-
-def quarters_called_years(text: str, quarter_amounts: Iterable[float]) -> list[str]:
-    """Amounts of one quarter in a sentence that speaks only of a fiscal year."""
-    known = [abs(amount) for amount in quarter_amounts if amount]
-    found = []
-    for sentence in _SENTENCE.split(text):
-        if not _YEAR.search(sentence) or _QUARTER.search(sentence):
-            continue
-        for match in _AMOUNT.finditer(sentence):
-            value = float(match[1].replace(",", "")) * _SCALE[match[2]]
-            if any(abs(value / amount - 1) < 0.002 for amount in known):
-                found.append(match[0])
-    return found
 
 
 _MOVE = re.compile(

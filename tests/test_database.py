@@ -168,7 +168,7 @@ async def test_database_initialization_creates_file_schema_and_pragmas(
             "filing_corpus_document",
             "filing_corpus_chunk",
             "source_data_record",
-            "thesis_research_artifact",
+            "thesis_research_artifact",  # unused here; made by an applied migration
         } <= tables
         assert foreign_keys == 1
         assert str(journal_mode).lower() == "wal"

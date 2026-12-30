@@ -86,10 +86,6 @@ class ResearchArtifactModel(Base):
         back_populates="research_artifact",
         uselist=False,
     )
-    thesis: Mapped["ThesisResearchArtifactModel | None"] = relationship(
-        back_populates="research_artifact",
-        uselist=False,
-    )
 
 
 class EvidenceModel(Base):
@@ -133,25 +129,6 @@ class SnapshotResearchArtifactModel(Base):
         back_populates="snapshot"
     )
     evidence: Mapped[EvidenceModel] = relationship(back_populates="snapshot")
-
-
-class ThesisResearchArtifactModel(Base):
-    __tablename__ = "thesis_research_artifact"
-
-    research_artifact_id: Mapped[int] = mapped_column(
-        ForeignKey("research_artifact.id", ondelete="RESTRICT"),
-        primary_key=True,
-    )
-    research_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    corpus_id: Mapped[str | None] = mapped_column(String)
-    valuation_policy_version: Mapped[str] = mapped_column(String, nullable=False)
-    prompt_versions_json: Mapped[str] = mapped_column(Text, nullable=False)
-    dropped_claims_json: Mapped[str] = mapped_column(Text, nullable=False)
-    output_json: Mapped[str] = mapped_column(Text, nullable=False)
-
-    research_artifact: Mapped[ResearchArtifactModel] = relationship(
-        back_populates="thesis"
-    )
 
 
 class FilingDocumentModel(Base):
@@ -239,21 +216,3 @@ class FilingCorpusChunkModel(Base):
     chunk_id: Mapped[str] = mapped_column(
         ForeignKey("filing_chunk.chunk_id", ondelete="RESTRICT"), primary_key=True
     )
-
-
-class SourceDataRecordModel(Base):
-    __tablename__ = "source_data_record"
-    __table_args__ = (
-        Index("ix_source_data_record_lookup", "asset", "kind", "observed_at_utc"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    asset: Mapped[str] = mapped_column(String, nullable=False)
-    issuer_cik: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    source: Mapped[str] = mapped_column(String, nullable=False)
-    kind: Mapped[str] = mapped_column(String, nullable=False)
-    observed_at_utc: Mapped[str] = mapped_column(String, nullable=False)
-    retrieved_at_utc: Mapped[str] = mapped_column(String, nullable=False)
-    payload_version: Mapped[str] = mapped_column(String, nullable=False)
-    source_version: Mapped[str | None] = mapped_column(String, nullable=True)
-    payload_json: Mapped[str] = mapped_column(Text, nullable=False)

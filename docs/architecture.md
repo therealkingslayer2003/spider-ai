@@ -46,7 +46,7 @@ app/cli (SpiderApp -> LocalResearch) -> composition root (app/composition/termin
   - `research.py` is its only link to the features. `LocalResearch` builds the services from the composition root after the screen is drawn, because importing them takes seconds, and checks that Ollama runs and has the models before a request starts.
   - `setup.py` holds the `/setup` fields and writes `.env` in one go at the end. The app then returns the saved values and `__main__.py` replaces the process, because settings and services are cached. Values never reach the chat, the input history or the log.
   - `trust.py` asks once per launch folder and remembers a yes in the user's home (`SPIDER_AI_TRUST_PATH`). Nothing reads files from that folder yet; a feature that does must rely on this answer.
-  - `models.py` is the `/model` list. `LocalResearch.use_model` saves `ASSET_SNAPSHOT_MODEL` or `SEC_ANALYST_ANSWER_MODEL` with its reasoning switch in `.env`, and `reload_models` in the composition root rebuilds only the services that hold a model, so the chat goes on without a restart. The filings model also reads each figure a second time, so its thinking switch for that step is saved too: a level for gpt-oss, off for others. SEC question rewording keeps `SEC_ANALYST_REWORD_MODEL` and Thesis `OLLAMA_CHAT_MODEL`.
+  - `models.py` is the `/model` list. `LocalResearch.use_model` saves `ASSET_SNAPSHOT_MODEL` or `SEC_ANALYST_ANSWER_MODEL` with its reasoning switch in `.env`, and `reload_models` in the composition root rebuilds only the services that hold a model, so the chat goes on without a restart. The filings model also reads each figure a second time, so its thinking switch for that step is saved too: a level for gpt-oss, off for others. SEC question rewording keeps `SEC_ANALYST_REWORD_MODEL`.
   - It calls `SecAnalyst` directly instead of `ChatService`, so a ticker the SEC does not list is refused, never answered without sources.
   - A new feature needs a command, an action, a `Research` method and a block.
 - **Progress**: long steps call `report_step` (`app/core/progress.py`). An interface that opened a `progress_listener` shows them; otherwise the call does nothing.
@@ -159,26 +159,6 @@ Without a ticker, or with one the SEC does not list, only `answer` and `model` a
 and the text comes from the model alone.
 
 Note: `/chat` without the `/api/v1` prefix will return 404. The chat endpoint expects `POST`, not `GET`.
-
-Thesis Mode runs at `POST /api/v1/asset/thesis`: `AssetThesisService` invokes
-`AssetThesisGraphRunner`, which runs `AssetThesisGraph` and returns a validated
-`StockAssetThesis`; the service then saves it. See [Thesis Mode v1](thesis_mode_v1.md)
-for the contract and [the workflow](thesis_langgraph_workflow.md) for the graph.
-
-`EconomicThesisGraph` (`app/workflows/asset_thesis/economic/`) is its intended
-replacement and is not behind a route yet. It reuses issuer lookup, Company Facts,
-and filing retrieval, then runs one model call per section:
-
-```text
-resolve_issuer -> index_filings | read_recent | load_history | load_calendar
-  -> load_peers -> write_facts -> read_letters -> write_overview -> write_changes
-  -> write_catalysts -> write_plans -> write_risks -> write_conclusions -> assemble
-```
-
-Code computes every figure and writes it as a numbered sentence (`F1`); filing
-passages are `E1`. A section's facts must match the references they cite, and its
-readings may only use numbers the prompt contains. `generate_checked` retries once
-with the problems listed and then drops only the items that still fail.
 
 ## Asset Snapshot workflow
 
@@ -552,11 +532,15 @@ to `<project-root>/data/spider-ai.db`. `Database.initialize()` applies the
 readable SQL scripts in `app/infrastructure/db/migrations/`; the persistence
 service also calls it defensively when used outside FastAPI startup.
 
-Thesis filing storage uses migration `002` in the same database for versioned
+Filing storage uses migration `002` in the same database for versioned
 SEC documents, chunks, corpus membership, and index readiness. Original HTML
 bytes live under `SPIDER_AI_SEC_FILINGS_PATH`; Chroma vectors live under
 `SPIDER_AI_CHROMA_PATH`. The storage service checks both stores before publishing
-a ready corpus. These adapters are not yet connected to the Thesis graph.
+a ready corpus. The SEC analyst indexes and searches through these stores.
+
+Migrations `004` to `006` belong to Thesis, which is parked on branch
+`feature/v2/thesis-mode`. They stay because applied migrations are never removed; their
+tables are unused here.
 
 ```mermaid
 erDiagram

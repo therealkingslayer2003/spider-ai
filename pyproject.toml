@@ -35,9 +35,6 @@ dev = [
     "mypy>=1.11.0",
     "import-linter>=2.18",
 ]
-eval = [
-    "ragas==0.4.3",
-]
 
 [tool.ruff]
 line-length = 88
@@ -74,10 +71,6 @@ layers = [
     "core",
     "domain",
 ]
-# The Thesis contract quotes the snapshot it was built from.
-ignored_imports = [
-    "app.domain.schemas.asset_thesis -> app.workflows.asset_snapshot.schemas",
-]
 
 [[tool.importlinter.contracts]]
 name = "Workflows do not import each other"
@@ -85,12 +78,6 @@ type = "independence"
 modules = [
     "app.workflows.asset_snapshot",
     "app.workflows.sec_analyst",
-    "app.workflows.asset_thesis",
-]
-# Thesis starts from a snapshot.
-ignored_imports = [
-    "app.domain.schemas.asset_thesis -> app.workflows.asset_snapshot.schemas",
-    "app.workflows.asset_thesis.** -> app.workflows.asset_snapshot.**",
 ]
 
 [[tool.importlinter.contracts]]

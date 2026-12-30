@@ -1,4 +1,4 @@
-"""Independent Thesis filing RAG entry points."""
+"""Entry points for indexing and searching SEC filings."""
 
 import hashlib
 import logging
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 class SecFilingIngestionService:
     """Index an explicit SEC document selection.
 
-    ``SecFilingCorpusSelector`` chooses the documents for a Thesis run.
+    ``SecFilingCorpusSelector`` chooses the documents for a run.
     """
 
     def __init__(
