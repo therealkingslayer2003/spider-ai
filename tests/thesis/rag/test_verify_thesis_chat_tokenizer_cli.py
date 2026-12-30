@@ -22,7 +22,7 @@ async def _run() -> None:
     if counter.count_kind != "local_tokenizer":
         raise RuntimeError(
             "A matching local chat tokenizer is required for verification; "
-            "see docs/thesis_rag_skeleton.md"
+            "see docs/filing_search.md"
         )
     request = FilingRetrievalRequest(
         research_id="tokenizer-verification",

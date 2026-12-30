@@ -70,7 +70,7 @@ def _load_chat_tokenizer(tokenizer_id: str, revision: str, cache_dir: str) -> An
     except (ImportError, OSError, ValueError) as exc:
         raise ChatTokenizerUnavailableError(
             "Pinned chat tokenizer assets are unavailable locally; "
-            "run the setup in docs/thesis_rag_skeleton.md"
+            "run the setup in docs/filing_search.md"
         ) from exc
     if not tokenizer.is_fast or not tokenizer.chat_template:
         raise ChatTokenizerUnavailableError(
@@ -188,7 +188,7 @@ def _load_tokenizer(cache_dir: str) -> Any:
     except OSError as exc:
         raise RuntimeError(
             "Pinned Nomic tokenizer assets are unavailable locally; "
-            "run the one-time setup in docs/thesis_rag_skeleton.md"
+            "run the one-time setup in docs/filing_search.md"
         ) from exc
     if (
         not tokenizer.is_fast

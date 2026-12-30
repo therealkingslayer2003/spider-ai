@@ -30,7 +30,7 @@ RUN_LIVE_LLM_RESOLVER_TESTS=true uv run pytest tests/asset_snapshot/test_resolve
 ```
 
 - Ruff: line length 88, rules `E,F,I,UP`; pre-commit runs ruff and ruff-format. pytest uses `asyncio_mode = "auto"`, and `tests/conftest.py` uses a temp SQLite DB with LangSmith disabled.
-- Tests mirror the packages: `tests/<workflow>/`, `tests/filings/`, `tests/cli/`, `tests/evals/`. Some `*_cli.py` files in `tests/filings/` and `tests/thesis/rag/` are also developer CLIs (`python -m tests.filings.<name> --fixture MA ...`); see `docs/thesis_rag_skeleton.md`.
+- Tests mirror the packages: `tests/<workflow>/`, `tests/filings/`, `tests/cli/`, `tests/evals/`. Some `*_cli.py` files in `tests/filings/` and `tests/thesis/rag/` are also developer CLIs (`python -m tests.filings.<name> --fixture MA ...`); see `docs/filing_search.md`.
 - Evals are never run by pytest and need judge models in `.env`: `python -m evals.asset_snapshot.run [--validate-only|--deterministic-only|--case ID]`, `python -m evals.thesis_rag.prepare`, then `python -m evals.thesis_rag.run_all --all [--mode retrieval|end_to_end]`. Only `approved` cases run by default. Thesis v1 evals (frozen inputs, E1 behaviour, E2 judge): `python -m evals.thesis.freeze|run|judge|calibrate`; see `evals/thesis/README.md`. Economic thesis: `python -m evals.economic.run --run-id ID [--relay] TICKERS` writes readable theses to `evals/reports/economic/ID/`; `--relay` hands the production prompts to another model through files, and `evals/economic/judge_rubric.md` is the scoring guide.
 
 ## Architecture
@@ -70,7 +70,7 @@ Use vertical feature packages with shared infrastructure. HTTP endpoints call se
 
 ## Working rules
 
-Read `docs/architecture.md` for boundaries and `docs/product definition.md` for product intent. Feature docs: `docs/peer_landscape.md`, `docs/thesis_mode_v1.md`, `docs/thesis_langgraph_workflow.md` (Thesis graph), `docs/thesis_implementation_plan.md` (phased Thesis build plan), `docs/thesis_valuation_explained.md` (beginner guide to the parked v2 DCF valuation), `docs/thesis_v1_replan.md` (local only, gitignored; current v1 direction: multi-view expectations and evals; supersedes the DCF for v1; the DCF backtest is parked on branch `feature/v2-valuation`), `docs/thesis_rag_skeleton.md` (RAG implementation and CLIs), `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
+Read `docs/architecture.md` for boundaries and `docs/product definition.md` for product intent. Feature docs: `docs/peer_landscape.md`, `docs/thesis_mode_v1.md`, `docs/thesis_langgraph_workflow.md` (Thesis graph), `docs/thesis_implementation_plan.md` (phased Thesis build plan), `docs/thesis_valuation_explained.md` (beginner guide to the parked v2 DCF valuation), `docs/thesis_v1_replan.md` (local only, gitignored; current v1 direction: multi-view expectations and evals; supersedes the DCF for v1; the DCF backtest is parked on branch `feature/v2-valuation`), `docs/filing_search.md` (RAG implementation and CLIs), `evals/README.md`. Treat implementation as evidence of current behavior and plans as intended work.
 
 Complete the requested scope; reuse existing paths before introducing abstractions. Update affected docs/contracts and report changes, checks actually run, and remaining gaps. Keep this file focused on repository-wide rules; detailed feature plans belong in their own documents.
 After an implementation finished provide a clear design overview to a user so it's easy to understand what was done and why.

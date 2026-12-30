@@ -1,4 +1,4 @@
-# Thesis SEC filings RAG skeleton
+# SEC filing search
 
 ## Isolated LangGraph workflow (stage 5)
 

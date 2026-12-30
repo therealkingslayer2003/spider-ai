@@ -31,7 +31,7 @@ def _load(model: str, revision: str, file: str, cache_dir: str, threads: int) ->
     ]
     if not all(isinstance(path, str) for path in paths):
         raise RerankerUnavailableError(
-            f"Reranker {model} is not cached; see docs/thesis_rag_skeleton.md"
+            f"Reranker {model} is not cached; see docs/filing_search.md"
         )
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = threads
